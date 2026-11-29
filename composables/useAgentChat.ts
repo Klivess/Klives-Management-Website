@@ -184,6 +184,7 @@ export function useAgentChat(options: { agentReady: Ref<boolean>; threadEl: Ref<
     msg.statusNote = data.statusNote;
     if (data.status) msg.status = data.status;
     if (data.stopReason !== undefined) msg.stopReason = data.stopReason;
+    if (data.outcome !== undefined) msg.outcome = data.outcome;
     // A part the server left out (null) is unchanged since this copy's sequence: keep it. Activity with
     // activityFrom is the new lines only; should this copy be shorter than that, ask for the whole run next poll.
     if (Array.isArray(data.activity)) {
@@ -302,11 +303,32 @@ export function useAgentChat(options: { agentReady: Ref<boolean>; threadEl: Ref<
     }
   }
 
+  // Which engine this chat runs on: 'v1', 'v2', or null for the server's KliveAgent_Engine setting. A new chat's
+  // choice goes with its first message; an existing chat's is saved at once.
+  const engine = ref<'v1' | 'v2' | null>(null);
+  const engineError = ref('');
+  async function setEngine(value: 'v1' | 'v2' | null) {
+    const before = engine.value;
+    engine.value = value;
+    engineError.value = '';
+    if (!conversationId.value || !messages.value.length) return;
+    try {
+      const res = await RequestPOSTFromKliveAPI('/kliveagent/conversations/engine',
+        JSON.stringify({ conversationId: conversationId.value, engine: value ?? 'default' }), true, true);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    } catch (err: any) {
+      engine.value = before;
+      engineError.value = `Could not switch the engine (${err?.message || err}).`;
+    }
+  }
+
   function newChat() {
     conversationLoadGeneration += 1;
     detachLocalRun();
     messages.value = [];
     conversationId.value = null;
+    engine.value = null;
+    engineError.value = '';
     conversationError.value = '';
     inputMessage.value = '';
     liveApproval.value = null;
@@ -378,13 +400,13 @@ export function useAgentChat(options: { agentReady: Ref<boolean>; threadEl: Ref<
       let path = activeRequestId ? '/kliveagent/chat/steer' : '/kliveagent/chat';
       let payload: any = activeRequestId
         ? { requestId: activeRequestId, message: msg, senderName: 'Website', clientMessageId }
-        : { message: msg, conversationId: targetConversationId, senderName: 'Website', clientMessageId, attachmentIds: uploaded.map(file => file.id) };
+        : { message: msg, conversationId: targetConversationId, senderName: 'Website', clientMessageId, attachmentIds: uploaded.map(file => file.id), engine: engine.value ?? undefined };
       let { response: res, data, rawText } = await postAgentJsonWithRetry(path, payload);
 
       // The run may seal between typing and POST: the guidance becomes a fresh turn with the same key.
       if (activeRequestId && res.status === 409) {
         path = '/kliveagent/chat';
-        payload = { message: msg, conversationId: targetConversationId, senderName: 'Website', clientMessageId, attachmentIds: uploaded.map(file => file.id) };
+        payload = { message: msg, conversationId: targetConversationId, senderName: 'Website', clientMessageId, attachmentIds: uploaded.map(file => file.id), engine: engine.value ?? undefined };
         ({ response: res, data, rawText } = await postAgentJsonWithRetry(path, payload));
       }
       if (!res.ok) throw new Error(data?.response || data?.reason || data?.error || data?.errorMessage || rawText || `KliveAgent API request failed with HTTP ${res.status}`);
@@ -482,6 +504,7 @@ export function useAgentChat(options: { agentReady: Ref<boolean>; threadEl: Ref<
         message.phase = 'final';
         message.status = data.status;
         message.stopReason = data.stopReason || null;
+        message.outcome = data.outcome || finalResponse?.outcome || null;
         message.timestamp = data.completedAt || new Date().toISOString();
         if (finalResponse) {
           conversationId.value = finalResponse.conversationId || data.conversationId || conversationId.value;
@@ -524,6 +547,7 @@ export function useAgentChat(options: { agentReady: Ref<boolean>; threadEl: Ref<
       }
 
       conversationId.value = data.conversationId || convId;
+      engine.value = data.engine === 'v1' || data.engine === 'v2' ? data.engine : null;
       rememberConversation(conversationId.value);
       const recentRuns = Array.isArray(data.recentRuns) ? data.recentRuns : [];
       const finishedRuns = new Map(recentRuns.filter((run: any) => run?.requestId && run.status !== 'Running').map((run: any) => [run.requestId, run]));
@@ -532,7 +556,7 @@ export function useAgentChat(options: { agentReady: Ref<boolean>; threadEl: Ref<
         const message: any = {
           messageId: m.messageId, requestId: m.requestId, role, senderName: m.senderName, content: m.content,
           attachments: m.attachments || [], scripts: m.scriptResults || (m.scriptResult ? [m.scriptResult] : []),
-          timestamp: m.timestamp, deliveryStatus: m.deliveryStatus,
+          timestamp: m.timestamp, deliveryStatus: m.deliveryStatus, outcome: m.outcome || null,
         };
         // The run record keeps the activity, token counts and how the turn actually ended.
         const run: any = role === 'KliveAgent' ? finishedRuns.get(m.requestId) : null;
@@ -540,6 +564,7 @@ export function useAgentChat(options: { agentReady: Ref<boolean>; threadEl: Ref<
           message.activity = Array.isArray(run.activity) ? run.activity : [];
           message.status = run.status;
           message.stopReason = run.stopReason || null;
+          message.outcome = run.outcome || message.outcome || null;
           message.promptTokens = run.promptTokens;
           message.completionTokens = run.completionTokens;
           message.iteration = run.iteration;
@@ -698,6 +723,7 @@ export function useAgentChat(options: { agentReady: Ref<boolean>; threadEl: Ref<
     talk, talkResumable, lastAgentIndex, currentTurnScripts,
     chooseAttachments, removeAttachment, onDragEnter, onDragOver, onDragLeave, onDrop, autoGrowInput,
     sendMessage, stopRun, submitApproval, resolveTakeover, newChat, loadConversation, adoptRunningRun, downloadCsv,
+    engine, engineError, setEngine,
     enterTalkMode, exitTalkMode, toggleTalkMode, dismissLive, toggleLive, scrollToBottom, start, stop,
   };
 }

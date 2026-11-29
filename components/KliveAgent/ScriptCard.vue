@@ -6,7 +6,8 @@
         <KliveAgentIcon :name="script.success === false ? 'x' : 'check'" />{{ script.success === false ? 'Failed' : 'Ran' }}
       </span>
       <span class="kax-script__peek">{{ peek }}</span>
-      <span v-if="language === 'csharp'" class="kax-chip" data-tone="neutral" title="Written before KliveAgent's scripts became JavaScript (22 Nov 2026)">C#</span>
+      <span v-if="language === 'csharp'" class="kax-chip" data-tone="neutral" title="A C# script">C#</span>
+      <span v-else-if="language === 'call'" class="kax-chip" data-tone="neutral" title="A tool call">call</span>
       <span v-if="script.executionTimeMs != null" class="kax-script__ms">{{ fmtMs(script.executionTimeMs) }}</span>
       <span class="kax-iconbtn kax-iconbtn--sm" role="button" tabindex="0" title="Copy the code" aria-label="Copy the code"
         @click.stop="copy" @keydown.enter.stop="copy"><KliveAgentIcon :name="copied ? 'check' : 'copy'" /></span>

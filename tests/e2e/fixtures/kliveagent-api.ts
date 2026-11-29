@@ -76,6 +76,50 @@ function conversationDetail(id: string) {
   };
 }
 
+/** A conversation on the v2 engine (29 Nov 2026): pinned with "engine", and its run ended needing Klives.
+ * Opened by URL only, so the rail's counts in the other tests stay as they are. */
+export const V2_CONVERSATION = 'conv_v2_space';
+
+function v2ConversationDetail(engine: string | null) {
+  return {
+    conversationId: V2_CONVERSATION,
+    sourceChannel: 'API',
+    lastUpdated: iso(5 * MIN),
+    ...(engine ? { engine } : {}),
+    messages: [
+      { messageId: 'v2m1', requestId: 'rv2', role: 'User', senderName: 'Website', content: 'Free up space on the D drive.', timestamp: iso(8 * MIN), deliveryStatus: 'completed' },
+      {
+        messageId: 'v2m2', requestId: 'rv2', role: 'KliveAgent', content: 'Delete the 40 GB of old logs in D:\\logs?', timestamp: iso(5 * MIN), deliveryStatus: 'completed', outcome: 'needs_you',
+        scriptResults: [
+          { code: 'shell host: Get-ChildItem D:\\ -Directory | Measure-Object', output: '12 folders', success: true, executionTimeMs: 900 },
+          { code: 'var sizes = Disk.Usage("D:\\", 2);\nLog(sizes);', output: 'D:\\logs 40.2 GB', success: true, executionTimeMs: 4_100 },
+          { code: 'call_route DELETE /files/logs', errorMessage: 'Held for Klives: it deletes data, and the request did not ask for that.', success: false, executionTimeMs: 3, failureKind: 'held' },
+        ],
+      },
+    ],
+    recentRuns: [{ requestId: 'rv2', status: 'Completed', outcome: 'needs_you', promptTokens: 30_000, completionTokens: 900, iteration: 4, activity: [] }],
+  };
+}
+
+/** GET /kliveagent/stats/goals, in the shape V2GoalJournal.BuildStats produces. */
+function goalsPayload(days: number) {
+  return {
+    days, runs: 5, goals: 4, chats: 1,
+    outcomes: { done: 3, needs_you: 1 },
+    doneRate: 0.75, doneWithoutPush: 0.75, pushes: 0, asked: 1,
+    doneSeconds: { median: 41.5, p90: 170, max: 170 },
+    stepsPerGoal: { median: 6, p90: 14 },
+    cacheRate: 0.912, tokens: { prompt: 410_000, cached: 374_000, completion: 9_000 },
+    toolCalls: 37, toolFailureRate: 0.081, failuresByTool: { run_csharp: 2, call_route: 1 },
+    verifierRefusals: 1, textNudges: 0,
+    recent: [
+      { atUtc: iso(5 * MIN), conversationId: V2_CONVERSATION, request: 'Free up space on the D drive.', goal: true, outcome: 'needs_you', seconds: 95.2, steps: 4, toolCalls: 3, toolFailures: 0, pushed: false, suite: null, cacheRate: 0.9 },
+      { atUtc: iso(HOUR), conversationId: 'conv_mine_recent', request: 'Join voice channel 1463678795113300000 in the hypixel discord server', goal: true, outcome: 'done', seconds: 41.5, steps: 6, toolCalls: 7, toolFailures: 1, pushed: false, suite: null, cacheRate: 0.93 },
+      { atUtc: iso(2 * HOUR), conversationId: 'conv_mine_recent', request: 'thanks', goal: false, outcome: 'done', seconds: 2, steps: 1, toolCalls: 0, toolFailures: 0, pushed: false, suite: null, cacheRate: 0.8 },
+    ],
+  };
+}
+
 /** GET /kliveagent/stats/scripts, in the shape KliveAgentStats.BuildScriptHealth produces. */
 function scriptHealthPayload(days: number, providerSlow: boolean) {
   const slice = (extra: Record<string, unknown>) => ({
@@ -243,6 +287,7 @@ export async function installAgentApiMock(page: Page, options: AgentMockOptions 
     // What the server's own watch files when the provider is slow: no conversation behind it.
     ...(options.providerSlow ? [{ notificationId: 'hlt-provider', kind: 'health-provider', title: 'The model provider is slow', body: 'The model provider is slow right now: a median of 47 s for each reply to start (9 calls).', conversationId: null, createdAt: iso(4 * MIN), readAt: iso(3 * MIN) }] : []),
   ];
+  let v2Engine: string | null = 'v2';
   const state: AgentApiMock = {
     requestedPaths: [], directGets: [], batchCalls: [], posts: [],
     unread: new Set(['run-unread']),
@@ -283,6 +328,7 @@ export async function installAgentApiMock(page: Page, options: AgentMockOptions 
       case '/kliveagent/conversations': return { status: 200, body: CONVERSATIONS() };
       case '/kliveagent/conversations/get': {
         const id = url.searchParams.get('id') ?? '';
+        if (id === V2_CONVERSATION) return { status: 200, body: v2ConversationDetail(v2Engine) };
         return CONVERSATIONS().some(c => c.conversationId === id) ? { status: 200, body: conversationDetail(id) } : { status: 404, body: { error: 'Conversation not found.' } };
       }
       case '/kliveagent/stats': return { status: 200, body: statsPayload() };
@@ -290,6 +336,9 @@ export async function installAgentApiMock(page: Page, options: AgentMockOptions 
       case '/kliveagent/stats/scripts': return options.legacyServer
         ? { status: 404, body: { error: 'Route not found' } }
         : { status: 200, body: scriptHealthPayload(Number(url.searchParams.get('days')) || 30, !!options.providerSlow) };
+      case '/kliveagent/stats/goals': return options.legacyServer
+        ? { status: 404, body: { error: 'Route not found' } }
+        : { status: 200, body: goalsPayload(Number(url.searchParams.get('days')) || 30) };
       case '/kliveagent/stats/tools': return options.legacyServer
         ? { status: 404, body: { error: 'Route not found' } }
         : { status: 200, body: toolSpeedPayload() };
@@ -360,6 +409,12 @@ export async function installAgentApiMock(page: Page, options: AgentMockOptions 
       case '/kliveagent/memories/delete':
         await fulfilJson(route, { success: true });
         return;
+      case '/kliveagent/conversations/engine': {
+        if (body?.conversationId !== V2_CONVERSATION) { await fulfilJson(route, { error: 'Conversation not found.' }, 404); return; }
+        v2Engine = body.engine === 'default' ? null : body.engine;
+        await fulfilJson(route, { conversationId: body.conversationId, engine: body.engine });
+        return;
+      }
       default:
         await fulfilJson(route, { success: true });
     }

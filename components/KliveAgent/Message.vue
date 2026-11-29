@@ -25,7 +25,7 @@
         <span class="kax-chip kax-chip--dot" :data-tone="phaseTone" :data-pulse="message.pending || undefined" data-testid="msg-phase">{{ phaseLabel }}</span>
         <span v-if="message.iteration" class="kax-chip" data-tone="neutral">step {{ message.iteration }}</span>
         <span v-if="tokens" class="kax-chip" data-tone="neutral" :title="`${fmtInt(message.promptTokens)} prompt · ${fmtInt(message.completionTokens)} output tokens`">{{ tokens }}</span>
-        <span v-if="scripts.length" class="kax-chip" :data-tone="failedScripts ? 'warn' : 'neutral'">{{ scripts.length }} script{{ scripts.length === 1 ? '' : 's' }}<template v-if="failedScripts"> · {{ failedScripts }} failed</template></span>
+        <span v-if="scripts.length" class="kax-chip" :data-tone="failedScripts ? 'warn' : 'neutral'">{{ scripts.length }} {{ stepWord }}{{ scripts.length === 1 ? '' : 's' }}<template v-if="failedScripts"> · {{ failedScripts }} failed</template></span>
         <span v-if="message.pending && note" class="kax-run__note" :title="note">{{ note }}</span>
         <button v-if="message.pending" class="kax-btn kax-btn--xs kax-btn--danger" type="button" data-testid="msg-stop" @click="emit('stop')"><KliveAgentIcon name="stop" />Stop</button>
       </div>
@@ -83,7 +83,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { renderMarkdown } from '~/scripts/agentMarkdown';
+import { renderMarkdown, scriptLanguage } from '~/scripts/agentMarkdown';
 import { RequestGETFromKliveAPI } from '~/scripts/APIInterface';
 import { OUTCOME_LABELS, PHASE_LABELS, fmtCompact, fmtInt, fmtSize, ledgerSummary, readRunLedger, runOutcome } from '~/scripts/agentConsole';
 import KliveAgentIcon from '~/components/KliveAgent/Icon.vue';
@@ -104,6 +104,8 @@ const isSpoken = computed(() => isUser.value && (props.message.spoken
 const activity = computed<any[]>(() => (Array.isArray(props.message.activity) ? props.message.activity : []));
 const scripts = computed<any[]>(() => (Array.isArray(props.message.scripts) ? props.message.scripts : []));
 const failedScripts = computed(() => scripts.value.filter(s => s.success === false).length);
+// A v2 run records every tool call, not only scripts.
+const stepWord = computed(() => (scripts.value.some(s => scriptLanguage(s.code) === 'call') ? 'call' : 'script'));
 const attachments = computed<any[]>(() => (Array.isArray(props.message.attachments) ? props.message.attachments : []));
 
 const ledger = computed(() => (isUser.value ? null : readRunLedger(props.message.ledger)));
@@ -131,7 +133,10 @@ const phaseTone = computed(() => {
     if (phase === 'observing') return 'info';
     return 'accent';
   }
-  return { completed: 'ok', 'stopped-by-you': 'neutral', stopped: 'warn', interrupted: 'warn', failed: 'crit', running: 'accent' }[outcome.value];
+  return {
+    completed: 'ok', 'stopped-by-you': 'neutral', stopped: 'warn', interrupted: 'warn', failed: 'crit', running: 'accent',
+    'needs-you': 'accent', partial: 'warn', blocked: 'warn',
+  }[outcome.value];
 });
 const note = computed(() => {
   const text = String(props.message.statusNote || '').replace(/^[_\s…]+|[_\s]+$/g, '').trim();
@@ -140,7 +145,7 @@ const note = computed(() => {
 const stepsSummary = computed(() => {
   const parts: string[] = [];
   if (activity.value.length) parts.push(`${activity.value.length} step${activity.value.length === 1 ? '' : 's'}`);
-  if (scripts.value.length) parts.push(`${scripts.value.length} script${scripts.value.length === 1 ? '' : 's'}${failedScripts.value ? ` (${failedScripts.value} failed)` : ''}`);
+  if (scripts.value.length) parts.push(`${scripts.value.length} ${stepWord.value}${scripts.value.length === 1 ? '' : 's'}${failedScripts.value ? ` (${failedScripts.value} failed)` : ''}`);
   return parts.join(' · ');
 });
 const time = computed(() => {

@@ -154,18 +154,26 @@ export const PHASE_LABELS: Record<string, string> = {
   waiting: 'Waiting', retrying: 'Retrying', steering: 'Steering', final: 'Done',
 };
 
-export type RunOutcome = 'running' | 'completed' | 'stopped-by-you' | 'stopped' | 'failed' | 'interrupted';
+export type RunOutcome = 'running' | 'completed' | 'stopped-by-you' | 'stopped' | 'failed' | 'interrupted' | 'needs-you' | 'partial' | 'blocked';
 
-export function runOutcome(message: { pending?: boolean; status?: string; deliveryStatus?: string; stopReason?: string | null }): RunOutcome {
+export function runOutcome(message: { pending?: boolean; status?: string; deliveryStatus?: string; stopReason?: string | null; outcome?: string | null }): RunOutcome {
   if (message.pending) return 'running';
   const status = String(message.status || message.deliveryStatus || 'completed').toLowerCase();
   if (status === 'cancelled') return message.stopReason === 'user' ? 'stopped-by-you' : 'stopped';
   if (status === 'failed' || status === 'interrupted') return status;
-  return 'completed';
+  // A v2 run (29 Nov 2026) says how the goal went; its status only says that the run ended.
+  switch (String(message.outcome || '').toLowerCase()) {
+    case 'needs_you': return 'needs-you';
+    case 'partial': return 'partial';
+    case 'blocked': return 'blocked';
+    case 'failed': return 'failed';
+    default: return 'completed';
+  }
 }
 
 export const OUTCOME_LABELS: Record<RunOutcome, string> = {
   running: 'Working', completed: 'Done', 'stopped-by-you': 'Stopped', stopped: 'Stopped', failed: 'Failed', interrupted: 'Interrupted',
+  'needs-you': 'Needs you', partial: 'Partly done', blocked: 'Blocked',
 };
 
 // ───────────────────────────── results (notifications) ─────────────────────────────

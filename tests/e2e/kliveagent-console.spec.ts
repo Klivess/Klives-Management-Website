@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { openKliveAgent } from './fixtures/kliveagent-api';
+import { V2_CONVERSATION, openKliveAgent } from './fixtures/kliveagent-api';
 
 /**
  * The KliveAgent console against a fake server shaped like the live one (11 Nov 2026): Klives's own
@@ -42,6 +42,34 @@ test('opens on your own conversations and loads one with its run details', async
   expect(api.directGets.filter(path => path.startsWith('/kliveagent/tasks') || path.startsWith('/kliveagent/jobs') || path.startsWith('/kliveagent/notifications'))).toEqual([]);
   // A run the page watched is not marked read by the page: the server does that itself.
   expect(api.posts.filter(p => p.path === '/kliveagent/notifications/read')).toEqual([]);
+});
+
+test('a v2 run says how its goal ended and counts its tool calls, and the chat can go back to the default engine', async ({ page }) => {
+  const api = await openKliveAgent(page, { path: `/kliveagent?conversation=${V2_CONVERSATION}` });
+
+  const agentMsg = page.getByTestId('msg-agent');
+  await expect(agentMsg.getByTestId('msg-phase')).toHaveText('Needs you');
+  await expect(agentMsg).toContainText('3 calls · 1 failed');
+  await expect(agentMsg).toContainText('Delete the 40 GB of old logs');
+
+  await expect(page.getByTestId('kax-engine-v2')).toHaveAttribute('aria-pressed', 'true');
+  await page.getByTestId('kax-engine-default').click();
+  await expect.poll(() => api.posts.find(p => p.path === '/kliveagent/conversations/engine')?.body)
+    .toEqual({ conversationId: V2_CONVERSATION, engine: 'default' });
+  await expect(page.getByTestId('kax-engine-default')).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('a new chat switched to v2 sends its first message with the engine it chose', async ({ page }) => {
+  const api = await openKliveAgent(page);
+
+  await page.getByTestId('kax-engine-v2').click();
+  await expect(page.getByTestId('kax-engine-v2')).toHaveAttribute('aria-pressed', 'true');
+  // Nothing to save until the conversation exists: the choice goes with the first message.
+  expect(api.posts.filter(p => p.path === '/kliveagent/conversations/engine')).toEqual([]);
+
+  await page.getByTestId('kax-input').fill('How many strategies are deployed on OmniTrader?');
+  await page.getByTestId('kax-send').click();
+  await expect.poll(() => api.posts.find(p => p.path === '/kliveagent/chat')?.body?.engine).toBe('v2');
 });
 
 test('results, scheduled tasks and the computer sit beside the thread', async ({ page }) => {
@@ -121,6 +149,30 @@ test('Insights reads the history once and labels the flat-fee model honestly', a
   await expect.poll(() => api.directGets.filter(p => p.startsWith('/kliveagent/stats/prompt-cache')).length).toBeGreaterThanOrEqual(2);
   expect(api.directGets.filter(p => p === '/kliveagent/stats').length).toBe(1);
   await expect(page).toHaveURL(/view=insights/);
+});
+
+test('Insights says how goals on v2 ended, and a goal opens in its chat', async ({ page }) => {
+  await openKliveAgent(page);
+  await page.getByTestId('view-insights').click();
+
+  const card = page.getByTestId('kax-goals');
+  await expect(card.getByTestId('goals-done')).toContainText('75%');
+  await expect(card.getByTestId('goals-done')).toContainText('of 4 goals done');
+  await expect(card).toContainText('91%');
+  // Goals only: the "thanks" chat is left out of the list.
+  await expect(card.getByTestId('goal-row')).toHaveCount(2);
+  await expect(card.getByTestId('goal-row').first()).toContainText('Needs you');
+  await expect(card.getByTestId('goal-row').nth(1)).toContainText('1 failed');
+
+  await card.getByTestId('goal-row').first().getByRole('button').click();
+  await expect(page).toHaveURL(new RegExp(`conversation=${V2_CONVERSATION}`));
+  await expect(page.getByTestId('msg-agent').getByTestId('msg-phase')).toHaveText('Needs you');
+});
+
+test('a server without the goal record says so in Insights', async ({ page }) => {
+  await openKliveAgent(page, { legacyServer: true });
+  await page.getByTestId('view-insights').click();
+  await expect(page.getByTestId('kax-goals').getByTestId('goals-empty')).toHaveText('Not reported by this server yet.');
 });
 
 test('Insights says how scripts are doing and where a model call spends its time', async ({ page }) => {

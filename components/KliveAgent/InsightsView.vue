@@ -334,6 +334,32 @@
           </section>
         </div>
 
+        <!-- KliveAgent v2 (29 Nov 2026): how goals ended, what the switch from v1 is judged on. -->
+        <section class="kax-card" data-testid="kax-goals">
+          <header class="kax-card__head">
+            <h3 class="kax-card__title"><KliveAgentIcon name="flag" />Goals on v2</h3>
+            <span class="kax-card__meta">{{ goalsMeta }}</span>
+          </header>
+          <div v-if="!goals || !goals.runs" class="kax-card__empty" data-testid="goals-empty">{{ goalsEmpty }}</div>
+          <div v-else class="kax-card__body">
+            <div class="kax-goals__stats">
+              <div data-testid="goals-done"><b>{{ pctOf(goals.doneRate) }}</b><span>of {{ fmtInt(goals.goals) }} goals done</span></div>
+              <div><b>{{ pctOf(goals.doneWithoutPush) }}</b><span>done without a push</span></div>
+              <div><b>{{ secondsOf(goals.doneSeconds?.median) }}</b><span>median to done · p90 {{ secondsOf(goals.doneSeconds?.p90) }}</span></div>
+              <div><b>{{ goals.stepsPerGoal?.median ?? '—' }}</b><span>steps per goal</span></div>
+              <div><b>{{ pctOf(goals.cacheRate) }}</b><span>of the prompt cached</span></div>
+              <div><b>{{ pctOf(goals.toolFailureRate) }}</b><span>of {{ fmtInt(goals.toolCalls) }} tool calls failed</span></div>
+            </div>
+            <ol class="kax-goals__list">
+              <li v-for="(g, i) in goalRows" :key="i" class="kax-goals__row" data-testid="goal-row">
+                <span class="kax-chip" :data-tone="GOAL_OUTCOMES[g.outcome]?.tone ?? 'neutral'">{{ GOAL_OUTCOMES[g.outcome]?.label ?? g.outcome }}</span>
+                <button class="kax-goals__req" type="button" :title="g.request" @click="emit('open', g.conversationId)">{{ g.request }}</button>
+                <span class="kax-goals__meta">{{ secondsOf(g.seconds) }} · {{ g.steps }} step{{ g.steps === 1 ? '' : 's' }}<template v-if="g.toolFailures"> · {{ g.toolFailures }} failed</template><template v-if="g.pushed"> · after a push</template></span>
+              </li>
+            </ol>
+          </div>
+        </section>
+
         <div class="kax-grid-3">
           <section class="kax-card" data-testid="kax-cache">
             <header class="kax-card__head">
@@ -401,7 +427,7 @@ import KliveAgentIcon from '~/components/KliveAgent/Icon.vue';
 import KliveAgentSpark from '~/components/KliveAgent/Spark.vue';
 
 const props = defineProps<{ stats: UsageStats | null; loading: boolean; now: number }>();
-const emit = defineEmits<{ refresh: [] }>();
+const emit = defineEmits<{ refresh: []; open: [conversationId: string] }>();
 
 const range = ref<UsageRangeId>('30D');
 const buckets = computed(() => bucketsFor(props.stats, range.value, props.now));
@@ -609,12 +635,57 @@ function stateTone(name: string): AgentTone {
   return ({ 'model.queued': 'warn', 'model.awaiting': 'info', 'model.reasoning': 'accent', 'model.streaming': 'ok', 'model.retrying': 'crit' } as Record<string, AgentTone>)[name] ?? 'neutral';
 }
 
+// ── goals on v2: read on their own, per range ──
+const GOAL_OUTCOMES: Record<string, { label: string; tone: AgentTone }> = {
+  done: { label: 'Done', tone: 'ok' }, partial: { label: 'Partly done', tone: 'warn' }, blocked: { label: 'Blocked', tone: 'warn' },
+  failed: { label: 'Failed', tone: 'crit' }, needs_you: { label: 'Needs you', tone: 'accent' }, stopped: { label: 'Stopped', tone: 'neutral' },
+};
+const goals = ref<any | null>(null);
+const goalsLoading = ref(false);
+const goalsError = ref('');
+/** False on a server from before /kliveagent/stats/goals (404). */
+const goalsSupported = ref(true);
+const goalsMemo = new Map<number, any>();
+const goalRows = computed<any[]>(() => (Array.isArray(goals.value?.recent) ? goals.value.recent.filter((g: any) => g.goal).slice(0, 12) : []));
+const goalsMeta = computed(() => (goals.value?.runs ? `${fmtInt(goals.value.runs)} run${goals.value.runs === 1 ? '' : 's'} · last ${goals.value.days} days` : ''));
+const goalsEmpty = computed(() => {
+  if (goalsLoading.value) return 'Reading the goal record…';
+  if (goalsError.value) return goalsError.value;
+  if (!goalsSupported.value) return 'Not reported by this server yet.';
+  return 'No v2 runs in this range yet. Switch a chat to v2 to try it.';
+});
+const pctOf = (v: unknown) => (typeof v === 'number' ? `${Math.round(v * 100)}%` : '—');
+const secondsOf = (v: unknown) => (typeof v !== 'number' ? '—' : v < 60 ? `${Math.round(v)} s` : fmtMs(Math.round(v) * 1000));
+
+async function loadGoals(force = false) {
+  const days = scriptDays.value;
+  if (!force && goalsMemo.has(days)) { goals.value = goalsMemo.get(days); return; }
+  goalsLoading.value = true;
+  goalsError.value = '';
+  try {
+    const response = await RequestGETFromKliveAPI(`/kliveagent/stats/goals?days=${days}`, false, false);
+    if (response.status === 404) { goalsSupported.value = false; goals.value = null; return; }
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data) throw new Error(data?.error || `HTTP ${response.status}`);
+    goalsSupported.value = true;
+    goalsMemo.set(days, data);
+    if (days === scriptDays.value) goals.value = data;
+  } catch (error: any) {
+    goalsError.value = `Could not read the goal record: ${error?.message ?? error}`;
+  } finally {
+    goalsLoading.value = false;
+  }
+}
+watch(scriptDays, () => void loadGoals(), { immediate: true });
+
 function refresh() {
   cacheMemo.clear();
   scriptsMemo.clear();
+  goalsMemo.clear();
   emit('refresh');
   void loadCache(true);
   void loadScripts(true);
+  void loadGoals(true);
   void loadToolSpeed();
 }
 </script>

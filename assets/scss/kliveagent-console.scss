@@ -640,6 +640,20 @@
 /* Written with the .kax prefix throughout: the page's resets (.kax h4, .kax button, .kax ol) are one
    class and one element, so a bare class loses to them. */
 /* Fastest tool per goal (Insights): each goal, then its tools fastest first, the first one in green. */
+/* Goals on v2 (Insights): six figures, then the latest goals with how each ended. */
+.kax .kax-goals__stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px 16px; margin-bottom: 12px; }
+.kax .kax-goals__stats > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.kax .kax-goals__stats b { font-size: 18px; font-variant-numeric: tabular-nums; }
+.kax .kax-goals__stats span { font-size: 12px; color: var(--kax-ink-3); }
+.kax .kax-goals__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.kax .kax-goals__row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 6px 0; border-top: 1px solid var(--kax-line); }
+.kax .kax-goals__req { all: unset; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.kax .kax-goals__req:hover, .kax .kax-goals__req:focus-visible { text-decoration: underline; }
+.kax .kax-goals__meta { font-size: 12px; color: var(--kax-ink-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+@media (max-width: 640px) {
+  .kax .kax-goals__row { grid-template-columns: auto minmax(0, 1fr); }
+  .kax .kax-goals__meta { grid-column: 2; white-space: normal; }
+}
 .kax .kax-rank { list-style: none; margin: 0; padding: 2px 12px 12px; display: flex; flex-direction: column; gap: 8px; }
 .kax .kax-rank__item { display: flex; flex-direction: column; gap: 3px; padding-bottom: 8px; border-bottom: 1px solid var(--kax-line); }
 .kax .kax-rank__item:last-child { border-bottom: 0; padding-bottom: 0; }

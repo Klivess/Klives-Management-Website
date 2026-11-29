@@ -69,6 +69,10 @@
           </div>
           <span v-if="chat.loading.value" class="kax-chip kax-chip--dot" data-tone="accent" data-pulse="true" data-testid="kax-chat-running">running</span>
           <div class="kax-chat__tools">
+            <div class="kax-seg" role="group" aria-label="Engine" :title="chat.engineError.value || 'Which engine this chat runs on. Default follows the KliveAgent_Engine setting.'" data-testid="kax-engine">
+              <button v-for="e in ENGINES" :key="e.label" class="kax-seg__opt" type="button" :aria-pressed="chat.engine.value === e.value"
+                :data-testid="`kax-engine-${e.label.toLowerCase()}`" @click="chat.setEngine(e.value)">{{ e.label }}</button>
+            </div>
             <button class="kax-btn kax-btn--sm" :class="{ 'kax-btn--ghost': !chat.liveOpen.value }" type="button" :aria-pressed="chat.liveOpen.value" title="KliveAgent's computer, live" data-testid="kax-live-toggle" @click="chat.toggleLive()">
               <KliveAgentIcon name="screen" />Computer<span v-if="chat.liveApproval.value" class="kax-unread-dot" style="background: var(--kax-warn)"></span>
             </button>
@@ -204,7 +208,7 @@
 
     <!-- ── insights / library ── -->
     <div v-if="view === 'insights'" class="kax-work kax-work--full">
-      <KliveAgentInsightsView :stats="agent.stats.value" :loading="agent.statsLoading.value" :now="agent.now.value" @refresh="agent.loadStats(true)" />
+      <KliveAgentInsightsView :stats="agent.stats.value" :loading="agent.statsLoading.value" :now="agent.now.value" @refresh="agent.loadStats(true)" @open="openConversation" />
     </div>
     <div v-if="libraryVisited" v-show="view === 'library'" class="kax-work kax-work--full">
       <KliveAgentLibraryView ref="library" :can-manage="agent.allowed.value.memoriesManage" :can-read="agent.allowed.value.memories || agent.allowed.value.history" :now="agent.now.value"
@@ -304,6 +308,11 @@ import 'highlight.js/styles/github-dark.css';
 
 definePageMeta({ layout: 'navbar' });
 useHead({ title: 'KliveAgent' });
+
+// The per-chat engine switch (29 Nov 2026): Default follows the server's KliveAgent_Engine setting.
+const ENGINES: { label: string; value: 'v1' | 'v2' | null }[] = [
+  { label: 'Default', value: null }, { label: 'v1', value: 'v1' }, { label: 'v2', value: 'v2' },
+];
 
 const route = useRoute();
 const router = useRouter();

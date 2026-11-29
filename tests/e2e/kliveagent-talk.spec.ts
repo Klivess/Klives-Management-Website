@@ -187,6 +187,13 @@ test('a spoken conversation runs over WebRTC with GPT-Live, and KliveAgent answe
     await expect(page.getByTestId('talk-state')).toContainText('Speaking');
     await expect(page.getByTestId('talk-caption')).toContainText('The trader is up.'); // the voice's words while it speaks
 
+    // The server says what it heard only once his last words are transcribed, which can be after the voice has
+    // started answering: the voice's words stay up while it speaks (the usage after it shows it was handled).
+    server.socket!.send(JSON.stringify({ t: 'heard', text: 'Check the trader.' }));
+    server.socket!.send(JSON.stringify({ t: 'usage', seconds: 60, costUsd: 0.05, final: false }));
+    await expect(page.getByTestId('talk-usage')).toContainText('1.0 min · $0.05');
+    await expect(page.getByTestId('talk-caption')).toContainText('The trader is up.');
+
     // Escape asks the server to hush the voice.
     await page.keyboard.press('Escape');
     await expect.poll(() => server.messages.some(m => m.t === 'hush')).toBe(true);

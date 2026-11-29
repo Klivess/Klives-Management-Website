@@ -95,6 +95,8 @@ export function useTalkMode(handlers: TalkHandlers = {}) {
     let standby = false;
     let heardText = '';
     let voiceText = '';
+    /** The voice spoke while his words were still arriving: its words take the caption once he is quiet. */
+    let voiceCaptionWaiting = false;
 
     onMounted(() => Object.assign(prefs, loadTalkPrefs()));
     onBeforeUnmount(() => {
@@ -225,13 +227,30 @@ export function useTalkMode(handlers: TalkHandlers = {}) {
             lastVoiceAt = now;
             noteVoiceStarted(now);
         }
+        showVoiceCaption(now);
         refreshState(now);
+    }
+
+    function voiceSpeaking(now: number) {
+        return now - lastVoiceAt < SPEAKING_HOLD_MS;
+    }
+
+    /** While the voice speaks its words are the caption, except while his are still arriving: then his keep
+     *  it, and the voice's take over once he has been quiet SPEAKING_HOLD_MS (his transcript lags his voice,
+     *  so a short answer can land entirely inside that hold). If the voice stopped meanwhile (he talked over
+     *  it), his words were the last said and stay. */
+    function showVoiceCaption(now: number) {
+        if (!voiceCaptionWaiting || now - lastHeardAt <= SPEAKING_HOLD_MS) return;
+        voiceCaptionWaiting = false;
+        if (!voiceSpeaking(now)) return;
+        caption.value = voiceText.trim();
+        captionFinal.value = true;
     }
 
     function refreshState(now = performance.now()) {
         if (!active.value || !connected.value || state.value === 'error') return;
         let next: TalkState;
-        if (now - lastVoiceAt < SPEAKING_HOLD_MS) next = 'speaking';
+        if (voiceSpeaking(now)) next = 'speaking';
         else if (now - lastHeardAt < SPEAKING_HOLD_MS) next = 'hearing';
         else if (toolState) next = toolState;
         else if (standby) next = 'standby';
@@ -318,6 +337,9 @@ export function useTalkMode(handlers: TalkHandlers = {}) {
                 toolState = 'thinking';
                 break;
             case 'heard':
+                // What KliveAgent took his request to be. It comes once his last words are transcribed, which can
+                // be after the voice has started answering: then the voice's words stay up.
+                if (voiceSpeaking(performance.now())) break;
                 caption.value = m.text ?? '';
                 captionFinal.value = true;
                 break;
@@ -423,6 +445,7 @@ export function useTalkMode(handlers: TalkHandlers = {}) {
         try { peer?.close(); } catch { /* closed */ }
         toolState = null;
         standby = false;
+        voiceCaptionWaiting = false;
     }
 
     function onLiveEvent(raw: string) {
@@ -447,7 +470,8 @@ export function useTalkMode(handlers: TalkHandlers = {}) {
                 voiceText += e.delta ?? '';
                 lastVoiceAt = now;
                 noteVoiceStarted(now);
-                if (now - lastHeardAt > SPEAKING_HOLD_MS) { caption.value = voiceText.trim(); captionFinal.value = true; }
+                voiceCaptionWaiting = true;
+                showVoiceCaption(now);
                 break;
             case 'session.input_audio.muted':
                 muted.value = true;

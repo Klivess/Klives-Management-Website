@@ -29,6 +29,11 @@
             <div><strong>Analysis is switched off for this person.</strong>
                 <span class="muted">Their messages stay in the archive, but nothing is worked out from them. Switch it back on under Data controls.</span></div>
         </div>
+        <div v-else-if="d?.countsPhase === 'messages'" class="omni-banner info" role="status" data-testid="person-counting">
+            <span class="glyph" aria-hidden="true">↻</span>
+            <div><strong>These counts are still being made.</strong>
+                <span class="muted">Every message <template v-if="d.countedSinceMs">since <OmniscienceV3Time :ms="d.countedSinceMs" mode="absolute" /></template><template v-else>of the last few minutes</template> is counted, and new ones as they arrive; older days may still be short, so totals, first seen and the last 90 days can still rise.</span></div>
+        </div>
         <div v-else-if="d?.staleEvidence" class="omni-banner info" role="status">
             <span class="glyph" aria-hidden="true">ℹ</span>
             <div><strong>The newest evidence is old.</strong><span class="muted">Their last message was <OmniscienceV3Time :ms="d.newestEvidenceMs" mode="age" />.</span></div>

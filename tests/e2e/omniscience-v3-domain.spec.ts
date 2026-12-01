@@ -94,6 +94,21 @@ test('people: someone under 18 shows no routine, facts or look-alikes, and analy
     expect(state.errors).toEqual([]);
 });
 
+test('people: counts still being made from a backlog say how far back they are complete', async ({ page }) => {
+    const state = await mockV3(page);
+    await loadPage(page, `${BASE}/people/person-b`);
+    await expect(page.getByTestId('person-counting')).toContainText('These counts are still being made.', BOOT);
+    await expect(page.getByTestId('person-counting')).toContainText('older days may still be short');
+    await expect(page.getByText('The newest evidence is old.')).toHaveCount(0);
+
+    // Without a backlog there is no such line.
+    await go(page, `${BASE}/people/person-a`);
+    await expect(page.getByTestId('person-kpis')).toBeVisible(BOOT);
+    await expect(page.getByTestId('person-counting')).toHaveCount(0);
+    expect(state.unknown).toEqual([]);
+    expect(state.errors).toEqual([]);
+});
+
 test('signals: verdicts and bulk state on alerts, a snoozed reply, notices in words, a new watch rule, a check-in', async ({ page }) => {
     const state = await mockV3(page);
     await page.setViewportSize({ width: 1600, height: 1000 });

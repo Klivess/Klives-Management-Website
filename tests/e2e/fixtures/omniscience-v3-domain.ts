@@ -60,6 +60,8 @@ function dossier(c: PersonCardDto): DossierDto {
             validToEarliestMs: null, validToLatestMs: null, assertedAtMs: NOW - 20 * DAY, recordedAtMs: NOW - 19 * DAY, modality: 'stated', sourceKind: 'live' }],
         coverage: { platforms: c.platforms, conversations: 2, guilds: 1, firstMs: c.firstSeenMs, lastMs: c.lastSeenMs },
         today: '2026-07-01', newestEvidenceMs: c.lastSeenMs ?? NOW, staleEvidence: c.personId === 'person-c', analysisOff: c.personId === 'person-e',
+        // The counts of person-b are still being made from a backlog (served with the rollups' coverage).
+        ...(c.personId === 'person-b' ? { countsPhase: 'messages', countedSinceMs: NOW - 40 * DAY } : {}),
     };
 }
 

@@ -66,6 +66,9 @@ export function findingText(kind: string, data: unknown, who?: string | null, ot
     }
 }
 
+/** A day as the archive's days are written (UTC), for "counted back to". */
+const utcDay = (ms: number | null) => (ms === null ? '?' : new Date(ms).toISOString().slice(0, 10));
+
 export function healthText(kind: string, detail: unknown, subject?: string | null): string {
     const d = bag(detail);
     // A source by its label; its id or the subject only when they are words ("legacy_v2"), never an id nobody can read.
@@ -82,6 +85,13 @@ export function healthText(kind: string, detail: unknown, subject?: string | nul
             return `${omniCount(num(d.failed))} of ${omniCount(num(d.calls))} model calls failed in the last hour.`;
         case 'llm_circuit':
             return str(d.reason) ?? 'The model circuit breaker is open; background model work is paused.';
+        case 'llm_held':
+            // Refused by KliveLLM's own policy (paused from the KliveLLM page, over budget): the work waits, it is not lost.
+            return `Background model work is waiting${num(d.sinceMs) ? ` (for ${omniDuration(Date.now() - (num(d.sinceMs) ?? Date.now()))})` : ''}: ${str(d.reason) ?? 'KliveLLM refuses these calls'} Nothing is failed meanwhile; it carries on when the calls are allowed again.`;
+        case 'counts_catching_up':
+            return str(d.phase) === 'messages'
+                ? `Counts are being rebuilt from a backlog of ${omniCount(num(d.backlogChanges))} changes, newest days first: everything since ${num(d.countedSinceMs) ? utcDay(num(d.countedSinceMs)) : 'the last few minutes'} is counted, older days may still be short. New messages are counted as they arrive.`
+                : `Every message is counted; older edits, reactions and merges from a backlog of ${omniCount(num(d.backlogChanges))} changes are still being applied.`;
         case 'cache_floor':
             // What is measured is what was sent a second time (a later question over evidence the model had already been
             // sent), not the plain hit rate: evidence read for the first time can never come from a cache.

@@ -1,6 +1,7 @@
 import type {
     AlertDto, AnalysisOffPersonDto, BackupDto, CommunitiesDto, DigestDto, DigestSubscriptionDto, DossierDto, ForgetPreviewDto, ForgetRunDto, HealthListDto,
-    InboxItemDto, LinkDto, LinkShareDto, LinkTrackDto, LookupLabelsDto, LookupOptionDto, LookupPageDto, MonitorEventDto, MonitorRuleDto, NoticeDto, PairDetailDto, PeopleMapDto, PersonBriefDto, PersonCardDto, PersonLinksDto,
+    InboxItemDto, LinkDto, LinkShareDto, LinkTrackDto, LookupLabelsDto, LookupOptionDto, LookupPageDto, MapHistoryDto, MapResemblanceDto, MapTiesDto, MonitorEventDto, MonitorRuleDto,
+    NoticeDto, PairDetailDto, PeopleMapDto, PersonBriefDto, PersonCardDto, PersonCardsDto, PersonLinksDto,
     PersonRelationshipsDto, ReadModelDto, RetentionDto, SimilarPeopleDto, SpaceCardDto, SpacePageDto, TopicStatusDto, TranslateStatusDto, WatchRuleDto,
     WellbeingSuggestionDto,
 } from '../../../scripts/omniscience/contracts';
@@ -28,6 +29,9 @@ export const PEOPLE: PersonCardDto[] = [
     card('person-d', 'Synthetic Dee', { tier: 'watch', ageBand: 'Minor', msgs: 300, msgs30: 25 }),
     card('person-e', 'Synthetic Eli', { msgs: 510, msgs30: 12 }),
 ];
+
+/** The people on the map: everyone but Klives and the minor (Ada, Bo, Cy, Eli, in that order). */
+export const MAPPED = PEOPLE.filter(x => x.ageBand !== 'Minor' && !x.isSelf);
 
 function dossier(c: PersonCardDto): DossierDto {
     const restricted = c.ageBand === 'Minor' || c.ageBand === 'LikelyMinor';
@@ -188,6 +192,11 @@ export async function handleDomain(key: string, p: URLSearchParams, body: any, d
     const person = (id: string | null) => PEOPLE.find(x => x.personId === id);
     switch (key) {
         // ── people ─────────────────────────────────────────────────────
+        case 'GET people/cards': {
+            const ids = list(p, 'ids');
+            const cards: PersonCardsDto = { cards: ids.map(id => person(id)).filter((x): x is PersonCardDto => !!x) };
+            await json(cards); return true;
+        }
         case 'GET people': {
             const q = lower(p.get('q'));
             const tiers = [...list(p, 'tiers'), ...list(p, 'tier')], platforms = list(p, 'platforms');
@@ -407,7 +416,8 @@ export async function handleDomain(key: string, p: URLSearchParams, body: any, d
         case 'GET insights/communities': {
             const dto: CommunitiesDto = {
                 communities: [
-                    { communityId: 'c1', size: 14, weight: 0.6, top: [{ personId: 'person-a', name: 'Synthetic Ada', strength: 0.9 }, { personId: 'person-b', name: 'Synthetic Bo', strength: 0.7 }] },
+                    { communityId: 'c1', size: 14, weight: 0.6, top: [{ personId: 'person-a', name: 'Synthetic Ada', strength: 0.9 }, { personId: 'person-b', name: 'Synthetic Bo', strength: 0.7 }],
+                        label: 'Synthetic Ada, Synthetic Bo and 12 others', place: 'Synthetic Server', placeId: 'guild-1' },
                     { communityId: 'c2', size: 6, weight: 0.2, top: [{ personId: 'person-c', name: 'Synthetic Cy', strength: 0.5 }] },
                 ],
                 bridges: [{ personId: 'person-b', name: 'Synthetic Bo', communityId: 'c1', bridgeTo: 'c2', outsideShare: 0.34 }],
@@ -416,11 +426,57 @@ export async function handleDomain(key: string, p: URLSearchParams, body: any, d
             await json(dto); return true;
         }
         case 'GET insights/map': {
+            // Ada and Bo in one circle and one neighbourhood, Cy and Eli in the other; Bo bridges to Cy's circle and moved since the night before.
+            const at = (i: number) => ({ x: Math.cos(i) * 10, y: Math.sin(i) * 10 });
             const map: PeopleMapDto = {
-                points: PEOPLE.filter(x => x.ageBand !== 'Minor' && !x.isSelf).map((x, i) => ({ personId: x.personId, name: x.displayName, x: Math.cos(i) * 10, y: Math.sin(i) * 10, communityId: i % 2 ? 'c2' : 'c1', messages: x.msgs })),
+                points: MAPPED.map((x, i) => ({
+                    personId: x.personId, name: x.displayName, ...at(i), communityId: i < 2 ? 'c1' : 'c2', messages: x.msgs,
+                    hood: i < 2 ? 'h1' : 'h2', near: MAPPED.map((_, j) => j).filter(j => j !== i).slice(0, 2), traitIndex: [0, 1], traitZ: [i < 2 ? 1.8 : -1.4, i % 2 ? 1.2 : -0.6],
+                    places: [0], platforms: x.platforms, tier: x.tier, pinned: x.pinned, isSelf: false, lastSeenMs: x.lastSeenMs, msgs30: x.msgs30, msgs90: x.msgs90,
+                    mood: i === 0 ? 0.3 : -0.1, closeness: i === 0 ? 0.12 : null, trend: i === 0 ? 'closer' : null, bridgeTo: i === 1 ? 'c2' : null, outsideShare: i === 1 ? 0.34 : 0.05,
+                    prevX: at(i).x - (i === 1 ? 3 : 0), prevY: at(i).y, laidOut: true,
+                })),
                 asOfMs: NOW - DAY, people: 4,
+                circles: [
+                    { communityId: 'c1', label: 'Synthetic Ada, Synthetic Bo and 12 others', place: 'Synthetic Server', placeId: 'guild-1', size: 14, onMap: 2 },
+                    { communityId: 'c2', label: 'Synthetic Cy and 5 others', place: null, placeId: null, size: 6, onMap: 2 },
+                ],
+                hoods: [
+                    { hoodId: 'h1', label: 'long messages · up at night', traits: ['long messages', 'up at night'], size: 2, x: 7.7, y: 4.2 },
+                    { hoodId: 'h2', label: 'short messages', traits: ['short messages'], size: 2, x: -7, y: 5.25 },
+                ],
+                traitKeys: [
+                    { trait: 'words_per_message', group: 'style', high: 'long messages', low: 'short messages' },
+                    { trait: 'night_share', group: 'rhythm', high: 'up at night', low: 'never up at night' },
+                ],
+                places: [{ guildId: 'guild-1', name: 'Synthetic Server' }], unplaced: 3, minMessages: 50, historyDays: 90, prevDay: '2026-06-29',
             };
             await json(map); return true;
+        }
+        case 'GET insights/map/ties': {
+            const ties: MapTiesDto = {
+                ties: [
+                    { a: 'person-a', b: 'person-b', interactions: 300, recent: 40, closeness: 0.62, trend: 'closer', tension: 0.05 },
+                    { a: 'person-c', b: 'person-e', interactions: 60, recent: 4, closeness: 0.2, trend: 'drifting', tension: 0.1 },
+                ], asOfMs: NOW - DAY,
+            };
+            await json(ties); return true;
+        }
+        case 'GET insights/map/resemblance': {
+            const id = p.get('personId') ?? '';
+            const others = MAPPED.filter(x => x.personId !== id);
+            const dto: MapResemblanceDto = {
+                personId: id, name: person(id)?.displayName ?? null,
+                people: others.map((x, n) => ({ personId: x.personId, overall: 0.8 - n * 0.25, content: 0.7 - n * 0.2, tone: 0.6, style: 0.5 - n * 0.1, rhythm: 0.4 })),
+            };
+            await json(dto); return true;
+        }
+        case 'GET insights/map/history': {
+            const dto: MapHistoryDto = {
+                days: ['2026-06-29', '2026-06-30'],
+                people: MAPPED.map((x, i) => ({ personId: x.personId, x: [Math.cos(i) * 10 - (i === 1 ? 3 : 0), Math.cos(i) * 10], y: [Math.sin(i) * 10, Math.sin(i) * 10] })),
+            };
+            await json(dto); return true;
         }
 
         // ── links ──────────────────────────────────────────────────────

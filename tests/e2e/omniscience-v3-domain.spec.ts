@@ -216,9 +216,144 @@ test('communities: a place page, a place without one yet, circles and the people
 
     await page.getByTestId('communities-tab-circles').click();
     await expect(page.getByTestId('circles')).toContainText('Synthetic Cy');
+    // A circle is named by its best-connected members and the server most of them share; the second, sent without a name, says its size.
+    await expect(page.getByTestId('circles')).toContainText('Synthetic Ada, Synthetic Bo and 12 others');
+    await expect(page.getByTestId('circles')).toContainText('mostly in Synthetic Server');
+    await expect(page.getByTestId('circles')).toContainText('6 people');
     await expect(page.getByText('34% of their ties reach another circle')).toBeVisible();
     await page.getByTestId('communities-tab-map').click();
     await expect(page.getByTestId('people-map').locator('circle')).toHaveCount(4);
+
+    // A circle's "On the map" opens the map with that circle on its own.
+    await page.getByTestId('communities-tab-circles').click();
+    await page.getByTestId('circle-on-map-c1').click();
+    await expect(page).toHaveURL(/only=c1/);
+    await expect(page.getByTestId('people-map').locator('circle.dim')).toHaveCount(2);
+    expect(state.unknown).toEqual([]);
+    expect(state.errors).toEqual([]);
+});
+
+test('people map: names, a legend that filters, a hover card, find, pick, likeness, ties, movement, compare and a list', async ({ page }) => {
+    const state = await mockV3(page);
+    await page.setViewportSize({ width: 1600, height: 1000 });
+    await loadPage(page, `${BASE}/communities?tab=map`);
+    const map = page.getByTestId('people-map');
+    await expect(map.locator('circle')).toHaveCount(4, BOOT);
+
+    // People are named on the map; circles and neighbourhoods by what they are, and nothing shows an id.
+    await expect(page.getByTestId('map-labels')).toContainText('Synthetic Ada');
+    const legend = page.getByTestId('map-legend');
+    await expect(legend).toContainText('Synthetic Ada, Synthetic Bo and 12 others');
+    await expect(legend).toContainText('Position is likeness');
+    await expect(page.getByTestId('map-captions')).toContainText('long messages · up at night');
+    const panel = page.getByTestId('map-panel');
+    await expect(panel).toContainText('3 not placed');
+    await expect(page.getByTestId('map-panel-moved')).toContainText('Synthetic Bo');
+    const explorer = page.getByTestId('people-map-explorer');
+    await expect(explorer).not.toContainText('person-');
+    await expect(explorer).not.toContainText('guild-');
+    await shot(page, 'people-map');
+
+    // The legend shows one circle on its own (kept in the link), and everyone again.
+    await page.getByTestId('legend-c1').click();
+    await expect(page).toHaveURL(/only=c1/);
+    await expect(map.locator('circle.dim')).toHaveCount(2);
+    await page.getByTestId('legend-all').click();
+    await expect(map.locator('circle.dim')).toHaveCount(0);
+
+    // Pointing at someone says who they are and what sets them apart.
+    const centre = async (n: number) => {
+        const b = (await map.locator('circle').nth(n).boundingBox())!;
+        return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+    };
+    const ada = await centre(0);
+    await page.mouse.move(ada.x, ada.y);
+    const hover = page.getByTestId('map-hovercard');
+    await expect(hover).toContainText('Synthetic Ada');
+    await expect(hover).toContainText('long messages');
+    await expect(hover).toContainText('Closeness to you 12%');
+
+    // Find picks someone; the panel says who they are like, and who they talk to.
+    await page.getByTestId('map-find').fill('ada');
+    await page.getByTestId('map-find').press('Enter');
+    await expect(page).toHaveURL(/person=person-a/);
+    await expect(page.getByTestId('map-panel-name')).toHaveText('Synthetic Ada');
+    await expect(page.getByTestId('map-panel-similar')).toContainText('Synthetic Bo');
+    await expect(page.getByTestId('map-panel-ties')).toContainText('Synthetic Bo');
+
+    // Everyone coloured by likeness to them.
+    await page.getByTestId('map-like').click();
+    await expect(page).toHaveURL(/colour=like/);
+    await expect(legend).toContainText('alike');
+    await expect.poll(() => state.requests.some(r => r.startsWith(`GET ${V3}/insights/map/resemblance?`) && r.includes('personId=person-a'))).toBe(true);
+
+    // Ties and movement, drawn when asked for.
+    await page.getByTestId('map-layers').click();
+    await page.getByTestId('map-layer-ties').check();
+    await page.getByTestId('map-layer-trails').check();
+    await expect(page.locator('.ties line')).toHaveCount(2);
+    await expect(page.getByTestId('map-replay')).toBeVisible();
+    await page.keyboard.press('Escape');
+
+    // Shift-click a second person: two are picked, and compared side by side. (Finding Ada zoomed in on her: fit everyone first.)
+    await page.getByTestId('map-fit').click();
+    await page.waitForTimeout(500);
+    const bo = await centre(1);
+    await page.keyboard.down('Shift');
+    await page.mouse.click(bo.x, bo.y);
+    await page.keyboard.up('Shift');
+    await expect(page.getByTestId('map-panel-group')).toHaveText('2 people picked');
+    await page.getByTestId('map-compare').click();
+    const compare = page.getByTestId('pair-compare');
+    await expect(compare).toContainText('Interactions', BOOT);
+    expect(state.requests.some(r => r.startsWith(`GET ${V3}/people/cards?`) && r.includes('person-a') && r.includes('person-b'))).toBe(true);
+    await page.keyboard.press('Escape');
+    await expect(compare).toHaveCount(0);
+
+    // The same people as a list, and the whole view survives a reload from its link.
+    await page.getByTestId('map-as-list').click();
+    await expect(page.getByTestId('map-list').locator('tbody tr')).toHaveCount(4);
+    const url = new URL(page.url());
+    await loadPage(page, url.pathname + url.search);
+    await expect(page.getByTestId('map-list').locator('tbody tr')).toHaveCount(4, BOOT);
+    await expect(page.getByTestId('map-panel-group')).toHaveText('2 people picked');
+    expect(state.unknown).toEqual([]);
+    expect(state.errors).toEqual([]);
+});
+
+test('people map: a map from an older server (positions only) still draws, named and coloured by circle', async ({ page }) => {
+    const state = await mockV3(page);
+    await page.setViewportSize({ width: 1600, height: 1000 });
+    await page.route(/\/omniscience\/v3\/insights\/map\?/, route => route.fulfill({
+        json: {
+            points: [['person-a', 'Synthetic Ada', 'c1'], ['person-b', 'Synthetic Bo', 'c1'], ['person-c', 'Synthetic Cy', 'c2'], ['person-e', 'Synthetic Eli', null]]
+                .map(([personId, name, communityId], i) => ({ personId, name, x: Math.cos(i), y: Math.sin(i), communityId, messages: 100 * (i + 1) })),
+            asOfMs: NOW - DAY, people: 4,
+        },
+    }));
+    await loadPage(page, `${BASE}/communities?tab=map`);
+    const map = page.getByTestId('people-map');
+    await expect(map.locator('circle')).toHaveCount(4, BOOT);
+    await expect(page.getByTestId('map-labels')).toContainText('Synthetic Eli');
+    // The circles' names come from the communities read; someone in no circle is a ring.
+    await expect(page.getByTestId('map-legend')).toContainText('Synthetic Ada, Synthetic Bo and 12 others');
+    await expect(page.getByTestId('map-legend')).toContainText('In no circle');
+    await expect(map.locator('circle.hollow')).toHaveCount(1);
+    // Only what the data supports is offered.
+    await expect(page.getByTestId('map-colour').locator('option')).toHaveText(['Circle']);
+    expect(state.unknown).toEqual([]);
+    expect(state.errors).toEqual([]);
+});
+
+test('a person page links to them on the map, which opens with them picked', async ({ page }) => {
+    const state = await mockV3(page);
+    await page.setViewportSize({ width: 1600, height: 1000 });
+    await loadPage(page, `${BASE}/people/person-b`);
+    await page.getByTestId('person-on-map').click();
+    await expect(page).toHaveURL(/tab=map/);
+    await expect(page).toHaveURL(/person=person-b/);
+    await expect(page.getByTestId('map-panel-name')).toHaveText('Synthetic Bo', BOOT);
+    await expect(page.getByTestId('map-panel')).toContainText('bridges to Synthetic Cy and 5 others');
     expect(state.unknown).toEqual([]);
     expect(state.errors).toEqual([]);
 });

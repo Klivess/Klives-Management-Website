@@ -10,6 +10,7 @@
                 <button class="omni-btn ghost" type="button" :disabled="dossier.refreshing.value" @click="refreshAll()">Refresh</button>
                 <button class="omni-btn" type="button" @click="useInTactic()">Run a tactic on this person</button>
                 <NuxtLink v-if="canAsk" class="omni-btn ghost" :to="`${OMNI_BASE}/ask?person=${encodeURIComponent(personId)}`">Ask about them…</NuxtLink>
+                <NuxtLink class="omni-btn ghost" :to="`${OMNI_BASE}/communities?tab=map&person=${encodeURIComponent(personId)}`" data-testid="person-on-map">Show on the map</NuxtLink>
                 <NuxtLink v-if="canReplica" class="omni-btn ghost" :to="`${OMNI_BASE}/replicas/${encodeURIComponent(personId)}`">Replica…</NuxtLink>
                 <NuxtLink v-if="canManage" class="omni-btn ghost" :to="`${OMNI_BASE}/data?person=${encodeURIComponent(personId)}`">Data controls…</NuxtLink>
             </div>

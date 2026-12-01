@@ -60,6 +60,7 @@
             <NuxtLink class="omni-btn primary" :to="page" data-testid="peek-open">Open their page</NuxtLink>
             <NuxtLink class="omni-btn" :to="`${page}?tab=knowledge`">What is known</NuxtLink>
             <NuxtLink class="omni-btn" :to="`${page}?tab=timeline`">Timeline</NuxtLink>
+            <NuxtLink v-if="!onMap" class="omni-btn" :to="`${OMNI_BASE}/communities?tab=map&person=${encodeURIComponent(personId ?? '')}`">On the map</NuxtLink>
             <span class="omni-muted hint"><kbd>Esc</kbd> closes</span>
         </template>
     </OmniscienceV3Drawer>
@@ -78,7 +79,7 @@ import { useOmniResource, useOmniTime } from '~/composables/useOmniscienceV3';
  * A person at a glance, without leaving the list they were found in: how much they write, when they
  * were last seen, what is known, who they talk to. The same read model the full page uses.
  */
-const props = defineProps<{ personId: string | null }>();
+const props = defineProps<{ personId: string | null; /** Opened from the people map, which needs no link back to itself. */ onMap?: boolean }>();
 defineEmits<{ close: [] }>();
 
 const { at, age } = useOmniTime();

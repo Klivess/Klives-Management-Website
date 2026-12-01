@@ -127,7 +127,12 @@
                     <p class="omni-muted">{{ circles.data.value.note }}</p>
                     <div class="circles" data-testid="circles">
                         <div v-for="c in circles.data.value.communities" :key="c.communityId" class="circle">
-                            <strong>{{ c.size }} people</strong>
+                            <span class="circle-head">
+                                <strong>{{ c.label ?? `${c.size} people` }}</strong>
+                                <span class="omni-muted">{{ c.size }} people<template v-if="c.place"> · mostly in
+                                    <NuxtLink v-if="c.placeId && omniPlaceLink('guild', c.placeId)" :to="omniPlaceLink('guild', c.placeId)!">{{ c.place }}</NuxtLink><template v-else>{{ c.place }}</template></template></span>
+                                <NuxtLink class="onmap" :to="{ query: { tab: 'map', only: c.communityId } }" :data-testid="`circle-on-map-${c.communityId}`">On the map →</NuxtLink>
+                            </span>
                             <span class="omni-muted"><template v-for="(m, i) in c.top" :key="m.personId"><template v-if="i">, </template>
                                 <NuxtLink :to="personLink(m.personId)">{{ omniPersonLabel(m.name) }}</NuxtLink></template></span>
                         </div>
@@ -143,18 +148,14 @@
 
         <!-- ── map (N16) ────────────────────────────────────────────────── -->
         <template v-else>
-            <OmniscienceV3Panel title="People map" :subtitle="map.data.value ? `${omniCount(map.data.value.points.length)} of ${omniCount(map.data.value.people)} people` : undefined"
+            <OmniscienceV3Panel title="People map" :subtitle="mapSubtitle"
                                 :loading="map.loading.value" :error="map.error.value" :has-data="!!map.data.value"
                                 :empty="!!map.data.value && !map.data.value.points.length" empty-title="No map yet"
-                                empty-text="People are placed by what they talk about, their tone, style and rhythm; similar people sit close together." @retry="map.refresh()">
-                <template v-if="map.data.value && map.data.value.points.length">
-                    <svg class="map" :viewBox="`${box.x0} ${box.y0} ${box.w} ${box.h}`" role="img" aria-label="People placed by similarity" data-testid="people-map">
-                        <a v-for="pt in map.data.value.points" :key="pt.personId" :href="personLink(pt.personId)" @click.prevent="router.push(personLink(pt.personId))">
-                            <circle :cx="pt.x" :cy="pt.y" :r="radius(pt.messages)" :fill="colour(pt.communityId)"><title>{{ omniPersonLabel(pt.name) }} · {{ omniCount(pt.messages) }} messages</title></circle>
-                        </a>
-                    </svg>
-                    <p class="omni-muted">Colour is the circle a person belongs to; size is how much they write. Positions carry over between rebuilds, so a person who moves really changed.</p>
+                                empty-text="People are placed by what they talk about, their tone, style and rhythm; similar people sit close together. The map is laid out each night." @retry="map.refresh()">
+                <template v-if="canManage" #controls>
+                    <button class="omni-btn ghost sm" type="button" :disabled="busy !== null" title="Recomputes the circles, then lays the map out again" @click="refreshCircles()">Rebuild the map</button>
                 </template>
+                <OmniscienceV3PeopleMapExplorer v-if="map.data.value && map.data.value.points.length" :map="map.data.value" :communities="circles.data.value" />
             </OmniscienceV3Panel>
         </template>
     </OmniscienceV3Shell>
@@ -162,7 +163,6 @@
 
 <script setup lang="ts">
 import { computed, watch } from 'vue';
-import { useRouter } from 'vue-router';
 import { OMNI_BASE, omniGet, omniPost } from '~/scripts/omniscience/api';
 import type { CommunitiesDto, InsightsRefreshDto, PeopleMapDto, SpaceListDto, SpacePageDto } from '~/scripts/omniscience/contracts';
 import { omniCount, omniPercent } from '~/scripts/omniscience/format';
@@ -178,9 +178,7 @@ useHead({ title: 'Omniscience v3 · Communities' });
 type Tab = 'places' | 'circles' | 'map';
 const TABS: { value: Tab; label: string }[] = [{ value: 'places', label: 'Places' }, { value: 'circles', label: 'Circles' }, { value: 'map', label: 'People map' }];
 const TONE = ['positive', 'neutral', 'negative'];
-const PALETTE = ['#58a6ff', '#3fb950', '#d29922', '#bc8cff', '#f778ba', '#39c5cf', '#ff7b72', '#a5d6ff', '#7ee787', '#e3b341'];
 
-const router = useRouter();
 const { can } = useAccess();
 const canManage = computed(() => can('omniscience.engine.manage'));
 const { busy, run } = useOmniAction();
@@ -239,27 +237,15 @@ function change(now: number, before: number): string {
 }
 function trend(now: number, before: number): string { return now > before * 1.2 ? 'pos' : now < before * 0.8 ? 'neg' : ''; }
 
-const box = computed(() => {
-    const pts = map.data.value?.points ?? [];
-    if (!pts.length) return { x0: 0, y0: 0, w: 1, h: 1 };
-    const xs = pts.map(q => q.x), ys = pts.map(q => q.y);
-    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
-    const pad = Math.max(x1 - x0, y1 - y0, 1e-6) * 0.06;
-    return { x0: x0 - pad, y0: y0 - pad, w: x1 - x0 + 2 * pad, h: y1 - y0 + 2 * pad };
+const mapSubtitle = computed(() => {
+    const m = map.data.value;
+    if (!m) return undefined;
+    const parts = [`${omniCount(m.points.length)} ${m.points.length === 1 ? 'person' : 'people'}`];
+    if (m.circles) parts.push(`${omniCount(m.circles.filter(c => c.onMap > 0).length)} circles`);
+    if (m.hoods) parts.push(`${omniCount(m.hoods.length)} neighbourhoods`);
+    if (m.unplaced) parts.push(`${omniCount(m.unplaced)} with too few messages to place`);
+    return parts.join(' · ');
 });
-const maxMessages = computed(() => Math.max(1, ...(map.data.value?.points ?? []).map(q => q.messages)));
-function radius(messages: number): number { return Math.max(box.value.w, box.value.h) * (0.004 + 0.012 * Math.sqrt(messages / maxMessages.value)); }
-const communityIndex = computed(() => {
-    const index = new Map<string, number>();
-    for (const c of circles.data.value?.communities ?? []) index.set(c.communityId, index.size);
-    return index;
-});
-function colour(communityId?: string | null): string {
-    if (!communityId) return 'var(--omni-muted, #8b949e)';
-    let i = communityIndex.value.get(communityId);
-    if (i === undefined) i = [...communityId].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7);
-    return PALETTE[i % PALETTE.length]!;
-}
 </script>
 
 <style scoped>
@@ -279,7 +265,6 @@ function colour(communityId?: string | null): string {
 .events { margin: 0; padding-left: 18px; font-size: 13px; }
 .faction, .circle { display: flex; flex-direction: column; gap: 2px; padding: 6px 0; border-bottom: 1px solid var(--omni-line); font-size: 13px; }
 .circles { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 0 16px; }
-.map { width: 100%; height: min(70vh, 640px); background: var(--omni-surface-2); border-radius: 6px; }
-.map circle { opacity: 0.85; cursor: pointer; }
-.map circle:hover { opacity: 1; stroke: var(--omni-text); stroke-width: 0.002; }
+.circle-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.circle-head .onmap { margin-left: auto; font-size: 12px; }
 </style>

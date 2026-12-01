@@ -298,6 +298,41 @@
   .omni-check { display: inline-flex; align-items: center; gap: var(--omni-space-2); font-size: 12.5px; color: var(--omni-text-2); cursor: pointer; }
   .omni-check input { accent-color: #9f8fff; }
 
+  /* An on/off switch: a checkbox drawn as a track and a knob, with its words beside it. */
+  .omni-switch { display: inline-flex; align-items: center; gap: var(--omni-space-2); font-size: 12.5px; color: var(--omni-text-2); cursor: pointer; }
+  .omni-switch input { appearance: none; position: relative; flex: 0 0 auto; width: 28px; height: 16px; margin: 0; border-radius: 8px; border: 1px solid var(--omni-line-strong); background: var(--omni-inset); cursor: pointer; transition: background var(--omni-fast), border-color var(--omni-fast); }
+  .omni-switch input::after { content: ''; position: absolute; top: 2px; left: 2px; width: 10px; height: 10px; border-radius: 50%; background: var(--omni-muted); transition: transform var(--omni-fast), background var(--omni-fast); }
+  .omni-switch input:checked { background: var(--omni-accent-soft); border-color: rgba(159, 143, 255, 0.6); }
+  .omni-switch input:checked::after { transform: translateX(12px); background: var(--omni-accent); }
+  .omni-switch input:focus-visible { outline: var(--omni-focus) solid var(--omni-accent); outline-offset: var(--omni-focus-offset); }
+
+  /* A slider, with its value said beside it by the page. */
+  .omni-range { appearance: none; width: 100%; height: 18px; margin: 0; background: transparent; cursor: pointer; }
+  .omni-range::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: var(--omni-line-strong); }
+  .omni-range::-moz-range-track { height: 4px; border-radius: 2px; background: var(--omni-line-strong); }
+  .omni-range::-webkit-slider-thumb { appearance: none; width: 14px; height: 14px; margin-top: -5px; border-radius: 50%; border: 2px solid var(--omni-accent); background: var(--omni-surface-3); }
+  .omni-range::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--omni-accent); background: var(--omni-surface-3); }
+  .omni-range:focus-visible { outline: var(--omni-focus) solid var(--omni-accent); outline-offset: 2px; }
+
+  /* A colour key: a swatch and what it stands for, with how many; a row that is a button filters by it. */
+  .omni-swatch { display: inline-block; flex: 0 0 auto; width: 10px; height: 10px; border-radius: 50%; background: var(--swatch, var(--omni-muted)); }
+  .omni-swatch.hollow { background: transparent; box-shadow: inset 0 0 0 1.5px var(--swatch, var(--omni-muted)); }
+  .omni-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; font-size: 12px; color: var(--omni-text-2); }
+  .omni-legend .row { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 24px; padding: 0 7px; border-radius: 6px; border: 1px solid transparent; }
+  .omni-legend .row .text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .omni-legend .row .n { color: var(--omni-muted); font-size: 11px; }
+  .omni-legend .row.off { opacity: 0.4; }
+  .omni-legend .scale { display: inline-flex; align-items: center; gap: 8px; }
+  .omni-legend .scale .bar { width: 150px; height: 8px; border-radius: 4px; }
+  .omni-legend .note { color: var(--omni-muted); font-size: 11.5px; }
+
+  /* A card that follows the pointer over a picture (the people map): who or what is under it. */
+  .omni-hovercard { position: absolute; z-index: 3; width: max-content; max-width: 280px; padding: 9px 11px; border: 1px solid var(--omni-line-strong); border-radius: 10px; background: rgba(28, 32, 48, 0.97); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5); font-size: 12px; line-height: 1.45; pointer-events: none; }
+  .omni-hovercard .who { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 650; color: var(--omni-text); }
+  .omni-hovercard .line { color: var(--omni-text-2); }
+  .omni-hovercard .muted { color: var(--omni-muted); }
+  .omni-hovercard .tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+
   .omni-filterbar { display: flex; align-items: center; gap: var(--omni-space-2); flex-wrap: wrap; padding: 8px var(--omni-space-3); margin-bottom: var(--omni-space-3); border: 1px solid var(--omni-line); border-radius: var(--omni-radius); background: var(--omni-surface); }
   .omni-filterbar .grow { flex: 1 1 auto; }
   .omni-filterbar .summary { display: inline-flex; align-items: center; gap: var(--omni-space-2); font-size: 12px; color: var(--omni-muted); }
@@ -486,6 +521,9 @@
   .omni-filterchip { display: inline-flex; align-items: center; cursor: pointer; gap: var(--omni-space-1); height: var(--omni-control-sm); padding: 0 var(--omni-space-2); border-radius: var(--omni-radius-sm); border: 1px solid rgba(159, 143, 255, 0.45); background: var(--omni-accent-soft); color: var(--omni-text); font-size: 11.5px; }
   .omni-filterchip:hover { border-color: var(--omni-accent); }
   .omni-filterchip .x { color: var(--omni-muted); font-weight: 700; }
+  .omni-legend button.row { cursor: pointer; }
+  .omni-legend button.row:hover { border-color: var(--omni-line-strong); background: var(--omni-surface-2); color: var(--omni-text); }
+  .omni-legend button.row[aria-pressed='true'] { border-color: rgba(159, 143, 255, 0.5); background: var(--omni-accent-soft); color: var(--omni-text); }
 
   /* A filter on the bar: what it is, what it is set to, and (when set) a way to clear it. */
   .omni-pill { display: inline-flex; align-items: stretch; max-width: 100%; min-width: 0; height: var(--omni-control); overflow: hidden; border: 1px solid var(--omni-line-strong); border-radius: var(--omni-radius-sm); background: var(--omni-inset); transition: border-color var(--omni-fast), background var(--omni-fast); }

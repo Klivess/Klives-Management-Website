@@ -102,6 +102,53 @@ test.describe('OmniDefence console', () => {
     await expect.poll(() => posts(api, '/omnidefence/ip/status').map(post => post.body)).toEqual([{ ip: '198.51.100.17', status: 'Watch' }]);
   });
 
+  test('a region rule shows as saving the moment it is drawn, and comes off without a reload', async ({ page }) => {
+    await page.setViewportSize({ width: 1600, height: 1000 });
+    const api = await openDefence(page);
+    // A slow server: each region write is held until the test lets it go.
+    const held: Array<() => Promise<void>> = [];
+    const hold = (answer: (body: any) => any) => async (route: any) => {
+      const body = JSON.parse(route.request().postData() ?? 'null');
+      api.posts.push({ path: new URL(route.request().url()).pathname, body });
+      held.push(() => route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json' }, body: JSON.stringify(answer(body)) }));
+    };
+    await page.route('**/omnidefence/regions/add', hold(body => ({ ok: true, id: 7, blockedCount: 0, region: { id: 7, ...body, createdUtc: Math.floor(Date.now() / 1000), createdBy: 'Klives' } })));
+    await page.route('**/omnidefence/regions/remove', hold(() => ({ ok: true, unblockedCount: 0 })));
+
+    await page.getByTestId('map-box').click();
+    const stage = page.locator('.odx-map__stage');
+    await expect(stage.locator('.odx-map__veil')).toBeHidden();
+    const box = (await stage.boundingBox())!;
+    const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
+    await page.mouse.move(cx - 120, cy - 80);
+    await page.mouse.down();
+    await page.mouse.move(cx - 20, cy, { steps: 8 });
+    await page.mouse.up();
+    await page.getByTestId('odx-boxpop-confirm').click();
+
+    // No waiting on the server: the popup closes and the rule is drawn as saving.
+    await expect(page.getByTestId('odx-boxpop')).toBeHidden();
+    await expect(page.getByTestId('odx-region-saving')).toBeVisible();
+    await expect(page.locator('path.odx-region-saving')).toHaveCount(1);
+    await expect.poll(() => held.length).toBe(1);
+    await held.shift()!();
+    await expect(page.getByTestId('odx-region-saving')).toBeHidden();
+    await expect(page.getByTestId('odx-toast').first()).toContainText('Region blocked');
+
+    // Removable straight away, from the id the server answered (no reload, no wait for the next poll).
+    await page.getByTestId('tab-traps').click();
+    const rows = page.locator('section[aria-label="Blocked regions"] tbody tr');
+    await expect(rows).toHaveCount(2);
+    await rows.filter({ hasText: '#7' }).getByTitle('Remove this rule').click();
+    await page.getByRole('button', { name: 'Remove the rule' }).click();
+    // Gone before the server has answered.
+    await expect(rows).toHaveCount(1);
+    await expect.poll(() => held.length).toBe(1);
+    await held.shift()!();
+    await expect.poll(() => posts(api, '/omnidefence/regions/remove').map(post => post.body.id)).toEqual([7]);
+    await expect(rows).toHaveCount(1);
+  });
+
   test('the address sheet shows why, and will not block the owner', async ({ page }) => {
     const api = await openDefence(page);
     await page.getByTestId('tab-addresses').click();

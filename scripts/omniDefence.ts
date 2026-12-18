@@ -373,6 +373,8 @@ export interface DefenceRegion {
   reason: string;
   createdUtc: number;
   createdBy: string | null;
+  /** Drawn and in force on the page, but the server has not answered yet. */
+  saving?: boolean;
 }
 
 export function normalizeRegion(row: any): DefenceRegion {

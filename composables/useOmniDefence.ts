@@ -371,7 +371,7 @@ export function useOmniDefence() {
       const rg = results.get('/omnidefence/regions');
       if (rg?.status === 200) {
         const body = parseBody<unknown[]>(rg.body);
-        if (Array.isArray(body)) regions.value = body.map(normalizeRegion);
+        if (Array.isArray(body)) regions.value = mergeRegions(body.map(normalizeRegion));
       }
 
       if (list) {
@@ -393,13 +393,16 @@ export function useOmniDefence() {
 
   let mapInFlight = false;
   let mapFullAt = 0;
+  /** A forced read asked for while another was running: that one may predate the change, so read again after it. */
+  let mapAgain = false;
 
   /**
    * Every known IP, for the map and the address table. A server with the compact form answers
    * columns instead of one named object per IP; with `since` it answers only what changed.
    */
   async function refreshMap(force = false): Promise<void> {
-    if (mapInFlight || !allowed.value.overview || routesMissing.value) return;
+    if (mapInFlight) { if (force) mapAgain = true; return; }
+    if (!allowed.value.overview || routesMissing.value) return;
     // Without the compact form every read is the whole record set (megabytes): half as often.
     const every = mapCompact.value || !mapLoadedAt.value ? MAP_MS : MAP_MS * 2;
     if (!force && Date.now() - mapLoadedAt.value < every - 2_000) return;
@@ -445,6 +448,7 @@ export function useOmniDefence() {
     } finally {
       mapInFlight = false;
       setBusy('map', false);
+      if (mapAgain) { mapAgain = false; void refreshMap(true); }
     }
   }
 
@@ -683,22 +687,112 @@ export function useOmniDefence() {
     if (result) notify('ok', cls ? `${ip} labelled ${classes.value.find(c => c.id === cls)?.label ?? cls}` : `${ip} back to automatic`);
   }
 
+  // ── region rules: drawn and applied on the page at once, the server confirms behind ──
+
+  /** Rules added here that the server's list may not show yet (a temporary negative id while saving). */
+  const regionAdds = new Map<number, DefenceRegion>();
+  /** Rules removed here that the server's list may still show. */
+  const regionRemovals = new Set<number>();
+  let regionTempId = 0;
+
+  /** The server's rules with this page's own changes laid over them, so a read already in flight cannot undo them. */
+  function mergeRegions(server: DefenceRegion[]): DefenceRegion[] {
+    const ids = new Set(server.map(region => region.id));
+    for (const id of [...regionAdds.keys()]) if (id > 0 && ids.has(id)) regionAdds.delete(id);
+    for (const id of [...regionRemovals]) if (!ids.has(id)) regionRemovals.delete(id);
+    const own = [...regionAdds.values()].filter(region => !ids.has(region.id));
+    return [...own, ...server.filter(region => !regionRemovals.has(region.id))];
+  }
+
+  const inBox = (ip: DefenceIp, box: { latMin: number; latMax: number; lonMin: number; lonMax: number }) =>
+    ip.latitude != null && ip.longitude != null
+    && ip.latitude >= box.latMin && ip.latitude <= box.latMax && ip.longitude >= box.lonMin && ip.longitude <= box.lonMax;
+
+  /** Changes many IPs in one go (one new index, not one per address); returns what they were. */
+  function patchMany(change: (ip: DefenceIp) => Partial<DefenceIp> | null): DefenceIp[] {
+    const before: DefenceIp[] = [];
+    const next = new Map(ipIndex.value);
+    for (const ip of ipIndex.value.values()) {
+      const patch = change(ip);
+      if (!patch) continue;
+      before.push(ip);
+      next.set(ip.ip, { ...ip, ...patch });
+    }
+    if (before.length) {
+      ipIndex.value = next;
+      const open = detail.value?.ip ? next.get(detail.value.ip) : undefined;
+      if (open && detail.value?.record) detail.value = { ...detail.value, record: { ...detail.value.record, ...open } };
+    }
+    return before;
+  }
+
+  function restoreMany(before: DefenceIp[]) {
+    if (!before.length) return;
+    const next = new Map(ipIndex.value);
+    for (const ip of before) {
+      const now = next.get(ip.ip);
+      if (now) next.set(ip.ip, { ...now, status: ip.status, lastBlockReason: ip.lastBlockReason });
+    }
+    ipIndex.value = next;
+  }
+
   async function addRegion(box: { latMin: number; latMax: number; lonMin: number; lonMax: number }, reason: string) {
-    const result = await post('/omnidefence/regions/add', { ...box, reason: reason.trim() || 'Region block' });
-    if (!result.ok) { notify('crit', `Region block failed: ${failText(result)}`); return null; }
-    const blocked = Number(result.json?.blockedCount ?? 0);
-    notify('ok', `Region blocked${blocked ? `: ${blocked} known address${blocked === 1 ? '' : 'es'} blocked now` : ''}`);
-    await Promise.all([refreshFast(), refreshMap(true)]);
+    const text = reason.trim() || 'Region block';
+    const tempId = -(++regionTempId);
+    const temp: DefenceRegion = { id: tempId, ...box, reason: text, createdUtc: Math.floor(Date.now() / 1000), createdBy: null, saving: true };
+    regionAdds.set(tempId, temp);
+    regions.value = [temp, ...regions.value];
+    // The rule's effect, shown now: what the server does to the known addresses in the box.
+    const before = patchMany(ip => !ip.isKlives && ip.status !== 'Blocked' && inBox(ip, box)
+      ? { status: 'Blocked', lastBlockReason: `Region block: ${text}` } : null);
+
+    const result = await post('/omnidefence/regions/add', { ...box, reason: text });
+    regionAdds.delete(tempId);
+    if (!result.ok) {
+      regions.value = regions.value.filter(region => region.id !== tempId);
+      restoreMany(before);
+      notify('crit', `Region block failed: ${failText(result)}`);
+      return null;
+    }
+    const saved = result.json?.region ? normalizeRegion(result.json.region)
+      : { ...temp, id: Number(result.json?.id ?? 0) || tempId, saving: false };
+    if (saved.id > 0) regionAdds.set(saved.id, saved);
+    regions.value = regions.value.map(region => (region.id === tempId ? saved : region));
+    const blocked = Number(result.json?.blockedCount ?? before.length);
+    notify('ok', `Region blocked${blocked ? `: ${blocked} known address${blocked === 1 ? '' : 'es'} blocked` : ''}`,
+      saved.id > 0 ? { label: 'Undo', run: () => removeRegion(saved.id, true, true) } : undefined);
+    // The exact statuses (the server also skips Klives-linked addresses) arrive with the next read.
+    void refreshMap(true);
     return result.json;
   }
 
-  async function removeRegion(id: number, unblockIps: boolean) {
+  async function removeRegion(id: number, unblockIps: boolean, quiet = false) {
+    const region = regions.value.find(r => r.id === id);
+    if (!region || region.saving) return;
+    regionRemovals.add(id);
+    regionAdds.delete(id);
+    regions.value = regions.value.filter(r => r.id !== id);
+    // Released at once: the addresses this rule blocked, unless another rule still covers them.
+    const tag = `Region block #${id}:`;
+    const others = regions.value.filter(r => !r.saving);
+    const before = unblockIps
+      ? patchMany(ip => ip.status === 'Blocked' && inBox(ip, region)
+          && (ip.lastBlockReason ?? '').startsWith(tag) && !others.some(other => inBox(ip, other))
+          ? { status: 'Normal', lastBlockReason: null } : null)
+      : [];
+
     const result = await post('/omnidefence/regions/remove', { id, unblockIpsInRegion: unblockIps });
-    if (!result.ok) { notify('crit', `Removing the region failed: ${failText(result)}`); return; }
-    const freed = Number(result.json?.unblockedCount ?? 0);
-    notify('ok', `Region #${id} removed${unblockIps ? `, ${freed} address${freed === 1 ? '' : 'es'} released` : ''}`);
-    regions.value = regions.value.filter(region => region.id !== id);
-    await Promise.all([refreshFast(), refreshMap(true)]);
+    if (!result.ok) {
+      regionRemovals.delete(id);
+      regions.value = [region, ...regions.value];
+      restoreMany(before);
+      notify('crit', `Removing the region failed: ${failText(result)}`);
+      return;
+    }
+    const freed = Number(result.json?.unblockedCount ?? before.length);
+    if (!quiet) notify('ok', `Region #${id} removed${unblockIps ? `, ${freed} address${freed === 1 ? '' : 'es'} released` : ''}`);
+    else notify('info', `Region block undone${freed ? `, ${freed} address${freed === 1 ? '' : 'es'} released` : ''}`);
+    void refreshMap(true);
   }
 
   async function addHoneypot(route: string, note: string) {

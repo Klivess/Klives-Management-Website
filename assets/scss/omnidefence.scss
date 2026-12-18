@@ -706,6 +706,12 @@
   backdrop-filter: blur(6px);
 }
 .odx-map__tag[data-tone] { color: var(--tone); border-color: color-mix(in srgb, var(--tone) 45%, transparent); }
+/* A region rule being saved: marching edge and a breathing fill. Just saved: one flash. */
+.odx-region-saving { animation: odx-region-march 0.7s linear infinite, odx-region-breathe 1.4s ease-in-out infinite; }
+.odx-region-flash { animation: odx-region-flash 1s ease-out forwards; }
+@keyframes odx-region-march { to { stroke-dashoffset: -24; } }
+@keyframes odx-region-breathe { 0%, 100% { fill-opacity: 0.1; } 50% { fill-opacity: 0.28; } }
+@keyframes odx-region-flash { 0% { fill-opacity: 0.45; stroke-opacity: 1; stroke-width: 4px; } 100% { fill-opacity: 0; stroke-opacity: 0; stroke-width: 1px; } }
 .odx-map__zoom {
   position: absolute;
   z-index: 600;

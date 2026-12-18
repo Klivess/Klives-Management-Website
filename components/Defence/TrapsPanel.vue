@@ -51,11 +51,11 @@
           <thead><tr><th>Rule</th><th>Box</th><th class="num">Inside</th><th class="num">Added</th><th style="width: 1%"></th></tr></thead>
           <tbody>
             <tr v-for="region in regions" :key="region.id">
-              <td>#{{ region.id }} {{ region.reason }}<div v-if="region.createdBy" class="odx-dim">by {{ region.createdBy }}</div></td>
+              <td><template v-if="region.saving"><DefenceIcon name="refresh" class="odx-spin" /> Saving…</template><template v-else>#{{ region.id }}</template> {{ region.reason }}<div v-if="region.createdBy" class="odx-dim">by {{ region.createdBy }}</div></td>
               <td class="odx-mono odx-dim">{{ region.latMin.toFixed(1) }}…{{ region.latMax.toFixed(1) }}, {{ region.lonMin.toFixed(1) }}…{{ region.lonMax.toFixed(1) }}</td>
               <td class="num odx-num">{{ fmtInt(inside(region)) }}</td>
               <td class="num odx-dim">{{ fmtAgo(region.createdUtc, now) }}</td>
-              <td><button v-if="canRegions" class="odx-iconbtn odx-iconbtn--sm" title="Remove this rule" @click="emit('remove-region', region)"><DefenceIcon name="trash" /></button></td>
+              <td><button v-if="canRegions && !region.saving" class="odx-iconbtn odx-iconbtn--sm" title="Remove this rule" @click="emit('remove-region', region)"><DefenceIcon name="trash" /></button></td>
             </tr>
           </tbody>
         </table>

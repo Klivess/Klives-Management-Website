@@ -130,7 +130,6 @@
                   :selected="selectedIp"
                   :regions="regions"
                   :box-mode="boxMode"
-                  :busy="regionBusy"
                   :now="minuteNow"
                   :empty-text="ips.length ? 'No address matches these filters' : 'Reading every known address…'"
                   @select="ip => defence.openIp(ip)"
@@ -398,7 +397,6 @@ const paletteOpen = ref(false);
 const firstPaint = ref(true);
 const flashing = ref<string | null>(null);
 const boxMode = ref(false);
-const regionBusy = ref(false);
 const regionToRemove = ref<DefenceRegion | null>(null);
 const releaseRegionIps = ref(false);
 const blockFor = ref<string | null>(null);
@@ -572,20 +570,19 @@ function stopReplay() {
   replayAt.value = null;
 }
 
-async function blockRegion(box: { latMin: number; latMax: number; lonMin: number; lonMax: number }, reason: string) {
-  regionBusy.value = true;
-  try {
-    await defence.addRegion(box, reason);
-    boxMode.value = false;
-  } finally { regionBusy.value = false; }
+/** Drawn and applied on the page at once; the server confirms behind it (or the rule is taken back). */
+function blockRegion(box: { latMin: number; latMax: number; lonMin: number; lonMax: number }, reason: string) {
+  boxMode.value = false;
+  void defence.addRegion(box, reason);
 }
 
 async function confirmRemoveRegion() {
   const region = regionToRemove.value;
   if (!region) return;
   regionToRemove.value = null;
-  await defence.removeRegion(region.id, releaseRegionIps.value);
+  const release = releaseRegionIps.value;
   releaseRegionIps.value = false;
+  await defence.removeRegion(region.id, release);
 }
 
 function drawRegion() {

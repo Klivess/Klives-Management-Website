@@ -5,6 +5,7 @@
     <div v-else-if="!points.length" class="odx-map__veil"><span>{{ emptyText }}</span></div>
 
     <div class="odx-map__hud">
+      <span v-if="savingRegions" class="odx-map__tag" data-tone="warn" data-testid="odx-region-saving"><DefenceIcon name="refresh" class="odx-spin" /> Saving the region rule…</span>
       <span v-if="boxMode" class="odx-map__tag" data-tone="crit"><DefenceIcon name="box" /> Drag a box to block a region</span>
       <span v-if="approximate" class="odx-map__tag" :title="`${approximate} of these have only a country, and are drawn near its centre`">{{ approximate }} approximate</span>
     </div>
@@ -72,6 +73,11 @@ let L: any = null;
 let map: any = null;
 let pointLayer: any = null;
 let regionLayer: any = null;
+/** SVG, above the dots and never hit: a rule being saved marches, a rule just saved flashes (canvas cannot animate). */
+let regionFxRenderer: any = null;
+let regionFxLayer: any = null;
+let drawnRegionIds = new Set<number>();
+let hadSavingRegion = false;
 let selectionLayer: any = null;
 let renderer: any = null;
 let basemapRenderer: any = null;
@@ -86,6 +92,7 @@ let boxStartPoint: any = null;
 let selectionRect: any = null;
 let frame = 0;
 
+const savingRegions = computed(() => props.regions.some(region => region.saving));
 const classById = computed(() => new Map(props.classes.map(c => [c.id, c])));
 const approximate = computed(() => props.points.reduce((n, p) => n + ((p.latitude == null || p.longitude == null) && mapCoordinates(p) ? 1 : 0), 0));
 
@@ -187,15 +194,31 @@ function scheduleDraw() {
 function drawRegions() {
   if (!L || !regionLayer) return;
   regionLayer.clearLayers();
+  regionFxLayer?.clearLayers();
+  const fresh = hadSavingRegion;
+  hadSavingRegion = false;
+  const ids = new Set<number>();
   for (const region of props.regions) {
     const bounds = L.latLngBounds(
       [clampLat(Math.min(region.latMin, region.latMax)), clampLon(Math.min(region.lonMin, region.lonMax))],
       [clampLat(Math.max(region.latMin, region.latMax)), clampLon(Math.max(region.lonMin, region.lonMax))],
     );
+    if (region.saving) {
+      // In force on the page already; the server has not answered. Not clickable until it has an id.
+      hadSavingRegion = true;
+      L.rectangle(bounds, { renderer: regionFxRenderer, pane: 'odxRegionFx', className: 'odx-region-saving', color: '#ffd166', weight: 1.6, opacity: 1, fillColor: '#ff5d6c', fillOpacity: 0.16, dashArray: '7 5', interactive: false }).addTo(regionFxLayer);
+      continue;
+    }
+    ids.add(region.id);
+    if (fresh && !drawnRegionIds.has(region.id)) {
+      const flash = L.rectangle(bounds, { renderer: regionFxRenderer, pane: 'odxRegionFx', className: 'odx-region-flash', color: '#ff8a96', weight: 2, fillColor: '#ff5d6c', fillOpacity: 0.12, interactive: false }).addTo(regionFxLayer);
+      window.setTimeout(() => regionFxLayer?.removeLayer(flash), 1_000);
+    }
     const rect = L.rectangle(bounds, { renderer, color: '#ff8a96', weight: 1, opacity: 0.75, fillColor: '#ff5d6c', fillOpacity: 0.12, dashArray: '5 4', interactive: !props.boxMode, bubblingMouseEvents: false }).addTo(regionLayer);
     rect.bindTooltip(`Region block #${region.id}: ${region.reason.replace(/</g, '&lt;')}<br><i>Click to remove</i>`, { sticky: true, className: 'odx-map-tooltip' });
     rect.on('click', () => emit('remove-region', region));
   }
+  drawnRegionIds = ids;
 }
 
 // ── box selection ──
@@ -251,6 +274,8 @@ function confirmBox() {
   const box = pendingBox.value;
   if (!box || props.busy) return;
   emit('block-region', { latMin: box.latMin, latMax: box.latMax, lonMin: box.lonMin, lonMax: box.lonMax }, box.reason);
+  // The rule is drawn (saving) from the regions prop straight away: nothing to wait for here.
+  cancelBox();
 }
 
 watch(() => props.busy, (busy, was) => { if (was && !busy) cancelBox(); });
@@ -415,6 +440,11 @@ onMounted(async () => {
   basemapRenderer = markRaw(L.canvas({ pane: 'odxBasemap', padding: 0.5 }));
   renderer = markRaw(L.canvas({ padding: 0.3 }));
   regionLayer = markRaw(L.layerGroup().addTo(map));
+  const fxPane = map.createPane('odxRegionFx');
+  fxPane.style.zIndex = '450';
+  fxPane.style.pointerEvents = 'none';
+  regionFxRenderer = markRaw(L.svg({ pane: 'odxRegionFx', padding: 0.3 }));
+  regionFxLayer = markRaw(L.layerGroup().addTo(map));
   pointLayer = markRaw(L.layerGroup().addTo(map));
   selectionLayer = markRaw(L.layerGroup().addTo(map));
 

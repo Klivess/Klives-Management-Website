@@ -6,6 +6,7 @@
 
     <div class="odx-map__hud">
       <span v-if="savingRegions" class="odx-map__tag" data-tone="warn" data-testid="odx-region-saving"><DefenceIcon name="refresh" class="odx-spin" /> Saving the region rule…</span>
+      <span v-if="unlocated" class="odx-map__tag" data-tone="warn" data-testid="odx-unlocated"><DefenceIcon name="globe" /> No location known for {{ unlocated }}</span>
       <span v-if="boxMode" class="odx-map__tag" data-tone="crit"><DefenceIcon name="box" /> Drag a box to block a region</span>
       <span v-if="approximate" class="odx-map__tag" :title="`${approximate} of these have only a country, and are drawn near its centre`">{{ approximate }} approximate</span>
     </div>
@@ -116,12 +117,93 @@ function home() {
   cancelBox();
 }
 
-/** Moves the map to an address without changing the zoom more than it needs to. */
-function focus(ip: DefenceIp | null | undefined) {
+// ── locating an address: a flight to it, then a beacon and a callout over its dot ──
+
+let beaconLayer: any = null;
+let beacon: any = null;
+let beaconTimers: number[] = [];
+const unlocated = ref<string | null>(null);
+let unlocatedTimer: number | null = null;
+
+const reducedMotion = () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+function clearBeacon() {
+  beaconTimers.forEach(id => window.clearTimeout(id));
+  beaconTimers = [];
+  if (beacon) beaconLayer?.removeLayer(beacon);
+  beacon = null;
+}
+
+function showBeacon(point: DefenceIp, latLng: [number, number], approximate: boolean) {
+  clearBeacon();
+  const esc = (text: string) => text.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as Record<string, string>)[c]);
+  const place = fmtGeo(point);
+  const where = approximate ? `Somewhere in ${place}` : place;
+  const colour = visual(point).stroke;
+  beacon = L.marker(latLng, {
+    pane: 'odxBeacon',
+    interactive: false,
+    keyboard: false,
+    icon: L.divIcon({
+      className: 'odx-beacon',
+      iconSize: [0, 0],
+      html: `<div class="odx-beacon__fx" style="--beacon:${colour}"${approximate ? ' data-approx="true"' : ''}>`
+        + '<span class="odx-beacon__ring"></span><span class="odx-beacon__ring"></span><span class="odx-beacon__core"></span>'
+        + `<span class="odx-beacon__label"><b>${esc(point.ip)}</b><i>${esc(where)}</i></span></div>`,
+    }),
+  }).addTo(beaconLayer);
+  const shown = beacon;
+  // Rings pulse for a few seconds; the callout stays a little longer, then all of it fades.
+  beaconTimers.push(window.setTimeout(() => shown.getElement()?.classList.add('is-leaving'), 5_200));
+  beaconTimers.push(window.setTimeout(() => { if (beacon === shown) clearBeacon(); }, 5_800));
+}
+
+/**
+ * Flies to an address and marks it: out and back in over the world (van Wijk), framed beside the address
+ * drawer rather than under it, then a beacon pulses on its dot with the address and place beside it.
+ * A city-level fix lands at zoom 6, a country-only one at 4. One with no location at all says so.
+ */
+function focus(ip: DefenceIp | null | undefined, options: { cover?: DOMRect | null } = {}) {
   if (!map || !ip) return;
   const at = mapCoordinates(ip);
-  if (!at) return;
-  map.flyTo([clampLat(at.lat), clampLon(at.lon)], Math.max(map.getZoom(), 4), { duration: 0.6 });
+  if (!at) {
+    clearBeacon();
+    unlocated.value = ip.ip;
+    if (unlocatedTimer != null) window.clearTimeout(unlocatedTimer);
+    unlocatedTimer = window.setTimeout(() => { unlocated.value = null; }, 4_000);
+    return;
+  }
+  unlocated.value = null;
+  const latLng: [number, number] = [clampLat(at.lat), clampLon(at.lon)];
+  const zoom = Math.max(map.getMinZoom(), at.approximate ? 4 : 6);
+
+  // Centre the address in the part of the map the drawer leaves uncovered.
+  let target = L.latLng(latLng);
+  const box = container.value?.getBoundingClientRect();
+  if (box && options.cover) {
+    const covered = Math.max(0, Math.min(box.right, options.cover.right) - Math.max(box.left, options.cover.left));
+    if (covered > 0 && covered < box.width - 120) {
+      const shifted = map.project(target, zoom).add([covered / 2, 0]);
+      target = map.unproject(shifted, zoom);
+    }
+  }
+
+  clearBeacon();
+  if (reducedMotion()) {
+    map.setView(target, zoom, { animate: false });
+    showBeacon(ip, latLng, at.approximate);
+    return;
+  }
+  // Longer for a longer trip, so a jump across the world still reads as one movement.
+  const from = map.latLngToContainerPoint(map.getCenter());
+  const to = map.latLngToContainerPoint(target);
+  const distance = Math.hypot(to.x - from.x, to.y - from.y) + Math.abs(map.getZoom() - zoom) * 220;
+  const duration = Math.min(1.8, Math.max(0.7, 0.6 + distance / 1400));
+  let landed = false;
+  const land = () => { if (landed) return; landed = true; showBeacon(ip, latLng, at.approximate); };
+  map.once('moveend', land);
+  beaconTimers.push(window.setTimeout(land, duration * 1000 + 250));
+  map.flyTo(target, zoom, { duration, easeLinearity: 0.2 });
 }
 defineExpose({ focus, home });
 
@@ -447,6 +529,10 @@ onMounted(async () => {
   regionFxLayer = markRaw(L.layerGroup().addTo(map));
   pointLayer = markRaw(L.layerGroup().addTo(map));
   selectionLayer = markRaw(L.layerGroup().addTo(map));
+  const beaconPane = map.createPane('odxBeacon');
+  beaconPane.style.zIndex = '640';
+  beaconPane.style.pointerEvents = 'none';
+  beaconLayer = markRaw(L.layerGroup().addTo(map));
 
   homeZoom = fitZoom();
   map.setMinZoom(homeZoom);
@@ -475,6 +561,8 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   if (frame) window.cancelAnimationFrame(frame);
+  clearBeacon();
+  if (unlocatedTimer != null) window.clearTimeout(unlocatedTimer);
   resizeObserver?.disconnect();
   map?.remove();
   map = null;
@@ -491,3 +579,85 @@ watch(() => props.boxMode, enabled => {
   drawRegions();
 });
 </script>
+
+<style lang="scss">
+/* The locate beacon: drawn by Leaflet outside this component, so not scoped. */
+.odx-beacon { width: 0; height: 0; }
+.odx-beacon__fx {
+  position: relative;
+  --beacon: #5fd3ff;
+  animation: odx-beacon-drop 420ms cubic-bezier(0.2, 1.4, 0.4, 1) both;
+}
+.odx-beacon__fx.is-leaving, .odx-beacon.is-leaving .odx-beacon__fx { animation: odx-beacon-out 600ms ease-in forwards; }
+.odx-beacon__core,
+.odx-beacon__ring {
+  position: absolute;
+  left: 0;
+  top: 0;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+}
+.odx-beacon__core {
+  width: 12px;
+  height: 12px;
+  background: var(--beacon);
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--beacon) 30%, transparent), 0 0 18px 4px color-mix(in srgb, var(--beacon) 55%, transparent);
+}
+.odx-beacon__ring {
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--beacon);
+  opacity: 0;
+  animation: odx-beacon-ring 1.6s cubic-bezier(0.15, 0.6, 0.3, 1) 3;
+}
+.odx-beacon__ring + .odx-beacon__ring { animation-delay: 0.55s; }
+/* Country-only: the ring is wider and dashed, the place is the country, not a point. */
+.odx-beacon__fx[data-approx] .odx-beacon__ring { border-style: dashed; }
+.odx-beacon__fx[data-approx] .odx-beacon__core { width: 10px; height: 10px; }
+.odx-beacon__label {
+  position: absolute;
+  left: 16px;
+  top: -14px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 5px 9px 6px;
+  white-space: nowrap;
+  border-radius: 9px;
+  background: rgba(22, 28, 37, 0.94);
+  border: 1px solid color-mix(in srgb, var(--beacon) 55%, #2a3441);
+  box-shadow: 0 14px 28px -14px rgba(0, 0, 0, 0.95);
+  font-family: var(--odx-sans, system-ui, sans-serif);
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--odx-ink, #e6edf3);
+  transform-origin: left center;
+  animation: odx-beacon-label 360ms 140ms cubic-bezier(0.2, 1.2, 0.4, 1) both;
+}
+.odx-beacon__label::before {
+  content: '';
+  position: absolute;
+  left: -10px;
+  top: 13px;
+  width: 10px;
+  height: 1px;
+  background: color-mix(in srgb, var(--beacon) 70%, transparent);
+}
+.odx-beacon__label b { font-family: var(--odx-mono, ui-monospace, monospace); font-weight: 600; }
+.odx-beacon__label i { font-style: normal; color: var(--odx-ink-3, #8b98a5); }
+
+@keyframes odx-beacon-drop { from { transform: translateY(-18px) scale(1.6); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes odx-beacon-ring {
+  0% { width: 14px; height: 14px; opacity: 0.95; }
+  100% { width: 88px; height: 88px; opacity: 0; }
+}
+@keyframes odx-beacon-label { from { transform: translateX(-6px) scale(0.92); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes odx-beacon-out { to { opacity: 0; transform: scale(0.85); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .odx-beacon__fx, .odx-beacon__label { animation: none; }
+  .odx-beacon__ring { animation: none; opacity: 0.6; width: 30px; height: 30px; }
+  .odx-beacon__ring + .odx-beacon__ring { display: none; }
+}
+</style>

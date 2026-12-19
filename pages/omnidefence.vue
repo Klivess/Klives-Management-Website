@@ -405,7 +405,7 @@ const requestOpen = ref(false);
 const requestLoading = ref(false);
 const requestBody = ref<any | null>(null);
 const addressPreset = ref<Partial<AddressFilter> | null>(null);
-const threatMap = ref<{ focus: (ip: any) => void } | null>(null);
+const threatMap = ref<{ focus: (ip: any, options?: { cover?: DOMRect | null }) => void } | null>(null);
 const trafficPanel = ref<{ focus: () => void } | null>(null);
 const addressPanel = ref<{ focus: () => void } | null>(null);
 
@@ -591,11 +591,57 @@ function drawRegion() {
   void jump('map');
 }
 
-// Keep the open address in view on the map.
+// ── Showing the open address on the map ──
+// Opening an address (a traffic row, a table, the feed) brings the map into view if it is scrolled away, flies to
+// the address beside the drawer and marks it. Closing the drawer puts the page back where it was, unless it has
+// been scrolled since. An address the page did not know yet is located once its record arrives.
+
+let locatedFor: string | null = null;
+let returnTo: { scroller: Element; top: number; mapTop: number | null } | null = null;
+
+function scrollerOf(el: Element): Element {
+  for (let node = el.parentElement; node; node = node.parentElement) {
+    const overflow = getComputedStyle(node).overflowY;
+    if ((overflow === 'auto' || overflow === 'scroll') && node.scrollHeight > node.clientHeight) return node;
+  }
+  return document.scrollingElement ?? document.documentElement;
+}
+
+async function locate(ip: string) {
+  const record = ipIndex.value.get(ip) ?? (detail.value?.ip === ip ? detail.value.record : null);
+  if (!record || !prefs.value.mapOpen) return;
+  locatedFor = ip;
+  await nextTick(); // the drawer is mounted, so the part of the map it covers can be measured
+  if (selectedIp.value !== ip) return;
+  const mapEl = document.getElementById('odx-map');
+  if (mapEl) {
+    const box = mapEl.getBoundingClientRect();
+    const visible = Math.max(0, Math.min(box.bottom, window.innerHeight) - Math.max(box.top, 0));
+    if (visible < Math.min(box.height, window.innerHeight) * 0.55) {
+      const scroller = scrollerOf(mapEl);
+      if (!returnTo) returnTo = { scroller, top: scroller.scrollTop, mapTop: null };
+      mapEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      const pending = returnTo;
+      window.setTimeout(() => { if (returnTo === pending) pending.mapTop = mapEl.getBoundingClientRect().top; }, 900);
+    }
+  }
+  threatMap.value?.focus(record, { cover: document.querySelector('.odx-sheet')?.getBoundingClientRect() ?? null });
+}
+
 watch(selectedIp, ip => {
-  if (!ip) return;
-  const record = ipIndex.value.get(ip);
-  if (record) threatMap.value?.focus(record);
+  if (ip) { locatedFor = null; void locate(ip); return; }
+  locatedFor = null;
+  const back = returnTo;
+  returnTo = null;
+  const mapEl = document.getElementById('odx-map');
+  // Only if the page is still where the map was brought into view; a scroll since then is left alone.
+  if (back && mapEl && back.mapTop != null && Math.abs(mapEl.getBoundingClientRect().top - back.mapTop) < 60) {
+    back.scroller.scrollTo({ top: back.top, behavior: 'smooth' });
+  }
+});
+watch(() => detail.value?.record, record => {
+  const ip = selectedIp.value;
+  if (record && ip && record.ip === ip && locatedFor !== ip) void locate(ip);
 });
 
 // ───────────────────────────── records ─────────────────────────────

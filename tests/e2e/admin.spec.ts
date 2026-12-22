@@ -288,7 +288,8 @@ test.describe('Admin console', () => {
     const banner = page.getByTestId('adm-deploy-banner');
     await expect(banner).toContainText('The update did not start', { timeout: 25_000 });
     await expect(banner).toContainText('check the working tree');
-    await expect(banner).toContainText('Omnipotent/Program.cs');
+    // The server names a changed tracked file twice.
+    await expect(banner.locator('li')).toHaveText(['M Omnipotent/Program.cs']);
     await expect(banner).toContainText('Running 59f29c2.');
     await expect(banner).not.toContainText('an old failure');
     await expect(page.getByTestId('adm-deploy')).toBeEnabled();

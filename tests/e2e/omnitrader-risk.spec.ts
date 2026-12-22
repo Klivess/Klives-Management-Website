@@ -53,9 +53,43 @@ test('refused orders and positions left open are not reported as closed', async 
   await page.getByRole('button', { name: /^Close 2 position/ }).click();
   const box = page.locator('.swal2-popup');
   await expect(box).toContainText('Not everything is being closed');
-  await expect(box).toContainText('1 of 2 closing order(s) submitted');
+  await expect(box).toContainText('1 of 2 closing order(s) went through');
   await expect(box).toContainText('Bitcoin on second: refused: the kill switch is on');
   await expect(box).toContainText('Ether on main: held by a running session');
+  await expect(box.locator('.swal2-icon.swal2-warning')).toBeVisible();
+});
+
+test('an order the venue rejected is not counted as closing, though it was sent', async ({ page }) => {
+  await openRisk(page, {
+    preview: preview([position({})]),
+    execute: { Requested: 1, Skipped: [], Results: [{ InstrumentId: 'i-btc', AccountId: 'main', Submitted: true, State: 'Rejected', Message: 'EOrder:Insufficient funds' }] },
+  });
+  await page.locator('#reduce-token').fill('tok-1');
+  await page.getByRole('button', { name: /^Close 1 position/ }).click();
+  const box = page.locator('.swal2-popup');
+  await expect(box).toContainText('No closing order went through');
+  await expect(box).toContainText('0 of 1 closing order(s) went through');
+  await expect(box.locator('li')).toHaveText(['Bitcoin on main: EOrder:Insufficient funds']);
+  await expect(box.locator('.swal2-icon.swal2-warning')).toBeVisible();
+});
+
+test('an order whose outcome is unknown is sent to the Execution page, not called open or closed', async ({ page }) => {
+  await openRisk(page, {
+    preview: preview([position({}), position({ AccountId: 'second' })]),
+    execute: {
+      Requested: 2, Skipped: [],
+      Results: [{ InstrumentId: 'i-btc', AccountId: 'main', Submitted: true, State: 'Filled' }, { InstrumentId: 'i-btc', AccountId: 'second', Submitted: true, State: 'Unknown', Message: 'the request timed out' }],
+    },
+  });
+  await page.locator('#reduce-token').fill('tok-1');
+  await page.getByRole('button', { name: /^Close 2 position/ }).click();
+  const box = page.locator('.swal2-popup');
+  await expect(box).toContainText('Not every closing order is confirmed');
+  await expect(box).toContainText('1 of 2 closing order(s) went through');
+  await expect(box).toContainText('The outcome could not be confirmed');
+  await expect(box).toContainText('check them on the Execution page before trying again');
+  await expect(box.locator('li')).toHaveText(['Bitcoin on second: the request timed out']);
+  await expect(box).not.toContainText('No closing order went through for');
   await expect(box.locator('.swal2-icon.swal2-warning')).toBeVisible();
 });
 
@@ -64,5 +98,6 @@ test('a server from before skipped positions still reports a clean close', async
   await page.locator('#reduce-token').fill('tok-1');
   await page.getByRole('button', { name: /^Close 1 position/ }).click();
   await expect(page.locator('.swal2-popup')).toContainText('Closing orders submitted');
-  await expect(page.locator('.swal2-popup')).not.toContainText('Still open');
+  await expect(page.locator('.swal2-popup .swal2-icon.swal2-success')).toBeVisible();
+  await expect(page.locator('.swal2-popup li')).toHaveCount(0);
 });

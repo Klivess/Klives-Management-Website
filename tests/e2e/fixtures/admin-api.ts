@@ -553,7 +553,7 @@ export async function installAdminApiMock(page: Page, options: AdminMockOptions 
         // Accepted, then the process is killed: the next few status reads go unanswered.
         if (state.updateEnds !== 'refused') offlineUntilCalls = 2;
         if (state.updateEnds === 'refused') {
-          state.lastDeploy = { Result: 'refused', Step: 'check the working tree', Detail: 'the working tree has local changes; the server was not stopped', Commit: '', RecordedUtc: new Date().toISOString(), BuildErrors: [], LocalChanges: [' M Omnipotent/Program.cs'] };
+          state.lastDeploy = { Result: 'refused', Step: 'check the working tree', Detail: 'the working tree has local changes; the server was not stopped', Commit: '', RecordedUtc: new Date().toISOString(), BuildErrors: [], LocalChanges: [' M Omnipotent/Program.cs', ' M Omnipotent/Program.cs'] };
         } else if (state.updateEnds === 'build-failed') {
           state.lastDeploy = { Result: 'failed', Step: 'dotnet publish Omnipotent', Detail: 'the build failed; the previous build was started again', Commit: COMMIT_B, RecordedUtc: new Date().toISOString(), BuildErrors: ['Program.cs(12,3): error CS1002: ; expected'], LocalChanges: [] };
         }

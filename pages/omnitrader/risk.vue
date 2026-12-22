@@ -310,6 +310,9 @@ const LIMIT_FIELDS = [
     { key: 'RepeatedRejectionThreshold', label: 'Rejection threshold', help: 'repeated broker rejections' },
 ] as const;
 
+/** Order states in which a closing order is over without having closed the position. */
+const NOT_CLOSING = ['Rejected', 'RiskRejected', 'Cancelled'];
+
 const risk = ref<any>(null);
 const draft = reactive<Record<string, number>>({});
 const loading = ref(false);
@@ -472,24 +475,39 @@ async function executeReduce() {
         await refreshOverview();
         const results: any[] = outcome.Results ?? [];
         const skipped: any[] = outcome.Skipped ?? [];
-        const submitted = results.filter(r => r.Submitted).length;
-        const lines = [
-            ...results.filter(r => !r.Submitted).map(r => {
-                const p = previewed.find(x => x.InstrumentId === r.InstrumentId && (r.AccountId == null || x.AccountId === r.AccountId));
-                return `${p?.DisplayName ?? 'A position'}${r.AccountId ? ` on ${r.AccountId}` : ''}: ${r.Message || 'not submitted'}`;
-            }),
+        // Submitted only says the order was sent; State says what the venue made of it.
+        const unconfirmed = results.filter(r => r.State === 'Unknown');
+        const failed = results.filter(r => r.State !== 'Unknown' && (!r.Submitted || NOT_CLOSING.includes(r.State)));
+        const through = results.length - unconfirmed.length - failed.length;
+        const describe = (r: any, fallback: string) => {
+            const p = previewed.find(x => x.InstrumentId === r.InstrumentId && (r.AccountId == null || x.AccountId === r.AccountId));
+            return `${p?.DisplayName ?? 'A position'}${r.AccountId ? ` on ${r.AccountId}` : ''}: ${r.Message || fallback}`;
+        };
+        const open = [
+            ...failed.map(r => describe(r, r.State === 'Rejected' ? 'the venue rejected the order' : r.State === 'Cancelled' ? 'the order was cancelled' : 'not submitted')),
             ...skipped.map(p => `${p.DisplayName} on ${p.AccountId || p.Venue}: ${p.Skip}`),
         ];
-        const list = document.createElement('ul');
-        list.style.cssText = 'margin: 10px 0 0; padding-left: 18px; text-align: left; font-size: 13px';
-        for (const line of lines) list.appendChild(document.createElement('li')).textContent = line;
         const summary = document.createElement('div');
-        summary.append(`${submitted} of ${outcome.Requested} closing order(s) submitted through the risk engine.`);
-        if (lines.length) summary.append(' Still open:', list);
+        const section = (heading: string, lines: string[]) => {
+            if (!lines.length) return;
+            const list = document.createElement('ul');
+            list.style.cssText = 'margin: 10px 0 0; padding-left: 18px; text-align: left; font-size: 13px';
+            for (const line of lines) list.appendChild(document.createElement('li')).textContent = line;
+            const title = document.createElement('p');
+            title.style.cssText = 'margin: 12px 0 0; text-align: left';
+            title.textContent = heading;
+            summary.append(title, list);
+        };
+        summary.append(`${through} of ${outcome.Requested} closing order(s) went through.`);
+        section('No closing order went through for:', open);
+        section('The outcome could not be confirmed for these. They may have closed, so check them on the Execution page before trying again:',
+            unconfirmed.map(r => describe(r, 'the venue gave no clear answer')));
         Swal.fire({
-            title: !lines.length ? 'Closing orders submitted' : submitted ? 'Not everything is being closed' : 'No closing order was submitted',
+            title: !open.length && !unconfirmed.length ? 'Closing orders submitted'
+                : through ? (open.length ? 'Not everything is being closed' : 'Not every closing order is confirmed')
+                : unconfirmed.length ? 'No closing order is confirmed' : 'No closing order went through',
             html: summary,
-            icon: lines.length ? 'warning' : 'success', ...SWAL_THEME,
+            icon: open.length || unconfirmed.length ? 'warning' : 'success', ...SWAL_THEME,
         });
     } catch (e: any) {
         Swal.fire({ title: 'Reduction refused', text: e?.message, icon: 'error', ...SWAL_THEME });

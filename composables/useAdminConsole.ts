@@ -521,7 +521,8 @@ export function useAdminConsole() {
         last.Step ? `Stopped at "${last.Step}"${detail ? `: ${detail}.` : '.'}` : detail ? `${detail[0].toUpperCase()}${detail.slice(1)}.` : '',
         commit ? `Running ${commit}.` : '',
       ].filter(Boolean).join(' '),
-      lines: [...(last.BuildErrors ?? []), ...(last.LocalChanges ?? [])],
+      // The server lists a changed file once for each check that found it.
+      lines: [...new Set([...(last.BuildErrors ?? []), ...(last.LocalChanges ?? [])])],
     };
     startTimers();
     void refreshSlow();

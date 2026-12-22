@@ -437,6 +437,34 @@ test('data controls: analysis off with a typed confirmation, erase asks for ERAS
     expect(state.errors).toEqual([]);
 });
 
+test('data controls: a restore that runs as a job is followed to its end', async ({ page }) => {
+    const state = await mockV3(page);
+    page.on('dialog', dialog => void dialog.accept());
+    await loadPage(page, `${BASE}/data`);
+    const row = page.getByTestId('backups-table').locator('tbody tr').first();
+    await expect(row).toBeVisible(BOOT);
+
+    // A server that restores before it answers.
+    await row.getByRole('button', { name: 'Restore to a folder' }).click();
+    await expect(page.getByTestId('restored')).toContainText('Restored 2 files to D:/omniscience/v3/restores/bk-1');
+
+    const job = state.jobs[0]!;
+    state.domain.restoreJobId = job.jobId;
+    await row.getByRole('button', { name: 'Restore to a folder' }).click();
+    await expect(page.getByTestId('restoring')).toContainText('Restoring to D:/omniscience/v3/restores/bk-1');
+    await expect(page.getByTestId('restored')).toHaveCount(0);
+    Object.assign(job, { state: 'succeeded', resultJson: JSON.stringify({ backupId: 'bk-1', files: ['corpus.db', 'intel.db', 'ops.db'], note: 'Verified copies.' }) });
+    await expect(page.getByTestId('restored')).toContainText('Restored 3 files to D:/omniscience/v3/restores/bk-1. Verified copies.', { timeout: 10_000 });
+    await expect(page.getByTestId('restoring')).toHaveCount(0);
+
+    Object.assign(job, { state: 'dead', errorMessage: 'The restored intel database does not match the hash recorded when the backup was taken.' });
+    await row.getByRole('button', { name: 'Restore to a folder' }).click();
+    await expect(page.getByTestId('restore-error')).toContainText('The restore failed: The restored intel database does not match');
+    await expect(page.getByTestId('restored')).toHaveCount(0);
+    expect(state.unknown).toEqual([]);
+    expect(state.errors).toEqual([]);
+});
+
 test('health: problems in plain words, monitors with a topic status, findings and translation', async ({ page }) => {
     const state = await mockV3(page);
     await page.setViewportSize({ width: 1600, height: 1000 });

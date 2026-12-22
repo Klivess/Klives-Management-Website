@@ -133,6 +133,16 @@ test.describe('KliveTech console', () => {
     await expect(page).not.toHaveURL(/gadget=/);
   });
 
+  test('a gap in the live feed is filled with everything the hub still holds', async ({ page }) => {
+    const api = await openTech(page);
+    await page.getByRole('button', { name: 'Open KliveTech Desk Lamp' }).click();
+    await expect(page.getByTestId('ktx-sheet').getByTestId('stream-temperature').locator('.ktx-trace__line')).toHaveCount(1);
+    api.dropSamples = 300;
+    const backfills = () => api.requestedPaths.filter(path => path.startsWith('/klivetech/streamables/history') && path.includes('afterSequence='));
+    await expect.poll(() => backfills().length).toBe(1);
+    expect(backfills()[0]).toContain('limit=512');
+  });
+
   test('opens the gadget named in the address', async ({ page }) => {
     await page.setViewportSize({ width: 1600, height: 1000 });
     await openTech(page, { path: '/klivetech?gadget=garage-1' });

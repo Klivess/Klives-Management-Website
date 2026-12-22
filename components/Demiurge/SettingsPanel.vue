@@ -58,8 +58,14 @@
             </div>
           </div>
           <label class="dmx-toggle">
-            <span class="dmx-toggle__copy"><b>Host shell and scripts</b><span>PowerShell, Bash and C# on Omnipotent's own machine. Off keeps agents inside their computers.</span></span>
+            <span class="dmx-toggle__copy"><b>Host shell and scripts</b><span>{{ workerHostShellKnown
+              ? "PowerShell, Bash and C# on Omnipotent's own machine, for the Commander. Workers use their own computer's terminal and ask the Commander for host work."
+              : "PowerShell, Bash and C# on Omnipotent's own machine. Off keeps agents inside their computers." }}</span></span>
             <span class="dmx-switchbox"><input v-model="form.allowHostShell" type="checkbox" class="dmx-switchbox__input" aria-label="Host shell and scripts" /><span class="dmx-switch" :data-on="form.allowHostShell || undefined" aria-hidden="true"></span></span>
+          </label>
+          <label v-if="workerHostShellKnown" class="dmx-toggle">
+            <span class="dmx-toggle__copy"><b>Host shell for workers too</b><span>Usually off: workers read web pages and mail, and text there could steer them. Needs the switch above.</span></span>
+            <span class="dmx-switchbox"><input v-model="form.allowWorkerHostShell" type="checkbox" class="dmx-switchbox__input" aria-label="Host shell for workers too" :disabled="!form.allowHostShell" /><span class="dmx-switch" :data-on="(form.allowHostShell && form.allowWorkerHostShell) || undefined" aria-hidden="true"></span></span>
           </label>
           <label class="dmx-toggle">
             <span class="dmx-toggle__copy"><b>Send email</b><span>Off: agents draft messages for you instead of sending them.</span></span>
@@ -162,15 +168,18 @@ form.desktopAllocation = 'PerAgentContainers';
 form.blockedDomainsText = '';
 form.askFirstDomainsText = '';
 form.allowHostShell = true;
+form.allowWorkerHostShell = false;
 form.allowOutboundEmail = true;
 form.allowAccountCreation = true;
 const EDITABLE = [...modelFields.map(f => f.key), 'routeParameters', 'visionEnabled', 'containersEnabled',
   'liveActivityStreaming', 'instantRepliesEnabled', 'momentumEnabled', 'desktopImage', ...(props.system ? [] : ['desktopAllocation']),
-  'blockedDomainsText', 'askFirstDomainsText', 'allowHostShell', 'allowOutboundEmail', 'allowAccountCreation'];
+  'blockedDomainsText', 'askFirstDomainsText', 'allowHostShell', 'allowWorkerHostShell', 'allowOutboundEmail', 'allowAccountCreation'];
 // UI field → server setting name. Domain lists are edited as text and sent as arrays.
 const SERVER_KEY: Record<string, string> = { blockedDomainsText: 'blockedDomains', askFirstDomainsText: 'askFirstDomains' };
 const domainLines = (text: string) => String(text || '').split(/[\n,;\s]+/).map(x => x.trim()).filter(Boolean);
 const saveError = ref('');
+/** A server from before the setting does not send it: there the first switch covers workers as well. */
+const workerHostShellKnown = ref(false);
 
 // Every route gets a (possibly empty) bag so v-model:parameters always has a target. Empty bags are
 // dropped again on save, which is exactly how the server clears a route back to model defaults.
@@ -208,6 +217,8 @@ function applySettings(s: Record<string, any>, desktopAllocation?: string) {
   form.blockedDomainsText = (s.blockedDomains ?? []).join('\n');
   form.askFirstDomainsText = (s.askFirstDomains ?? []).join('\n');
   for (const k of ['allowHostShell', 'allowOutboundEmail', 'allowAccountCreation']) form[k] = s[k] ?? true;
+  workerHostShellKnown.value = typeof s.allowWorkerHostShell === 'boolean';
+  form.allowWorkerHostShell = s.allowWorkerHostShell ?? false;
   if (!props.system) form.desktopAllocation = desktopAllocation ?? form.desktopAllocation ?? 'PerAgentContainers';
 }
 

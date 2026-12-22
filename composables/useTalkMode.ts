@@ -382,8 +382,17 @@ export function useTalkMode(handlers: TalkHandlers = {}) {
                     void stop();
                     return;
                 }
-                // GPT-Live ended the session (its time limit, or a lost connection): start a fresh one.
-                if (active.value && m.reason !== 'close_requested') scheduleReconnect();
+                if (!active.value) return;
+                // Not this page's hang-up, which switches talk mode off first: the server ended the session at one of
+                // its limits. A fresh one would only bill past that limit.
+                if (m.reason === 'close_requested') {
+                    await stop();
+                    error.value = 'Nobody spoke for a while, or its time or budget limit was reached. Start it again when you need it.';
+                    state.value = 'error';
+                    return;
+                }
+                // GPT-Live ended the session (its own time limit, or a lost connection): start a fresh one.
+                scheduleReconnect();
                 break;
         }
     }

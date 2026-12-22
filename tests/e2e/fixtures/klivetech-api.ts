@@ -21,6 +21,8 @@ export interface TechApiMock {
   batchCalls: string[][];
   posts: Array<{ path: string; query: Record<string, string>; body: any }>;
   sockets: string[];
+  /** Samples the live feed drops before its next one, as its full queue does. */
+  dropSamples: number;
   state: { gadgets: any[]; remembered: any[]; nearby: any[]; streams: any[]; jobs: any[]; events: any[] };
 }
 
@@ -182,7 +184,7 @@ export async function installTechApiMock(page: Page, options: TechMockOptions = 
     }
   };
 
-  const mock: TechApiMock = { requestedPaths: [], directGets: [], batchCalls: [], posts: [], sockets: [], state };
+  const mock: TechApiMock = { requestedPaths: [], directGets: [], batchCalls: [], posts: [], sockets: [], dropSamples: 0, state };
 
   const getResponse = (pathWithQuery: string): { status: number; body: unknown } => {
     const url = new URL(pathWithQuery, 'https://klive.dev');
@@ -218,7 +220,8 @@ export async function installTechApiMock(page: Page, options: TechMockOptions = 
     ws.send(JSON.stringify({ type: 'snapshot', streamables: state.streams.filter(s => s.gadgetID === id) }));
     let sequence = 120;
     const timer = setInterval(() => {
-      sequence += 1;
+      sequence += 1 + mock.dropSamples;
+      mock.dropSamples = 0;
       try {
         ws.send(JSON.stringify({ type: 'sample', gadgetID: id, streamID: 'temperature', sessionID: SESSION, sequence, deviceTimestampMs: sequence * 1000, receivedUtc: utc(0), value: 21 + Math.sin(sequence / 4) }));
       } catch { clearInterval(timer); }

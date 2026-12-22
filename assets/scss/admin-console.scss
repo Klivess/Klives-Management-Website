@@ -937,6 +937,7 @@
 .adm-banner__text { flex: 1; min-width: 0; }
 .adm-banner__title { font-weight: 600; }
 .adm-banner__detail { color: var(--adm-ink-2); font-size: 12.5px; }
+.adm-banner__lines { margin: 6px 0 0; padding: 0; list-style: none; max-height: 160px; overflow-y: auto; font-family: var(--adm-mono); font-size: 11.5px; color: var(--adm-ink-2); overflow-wrap: anywhere; }
 .adm-banner__clock { font-family: var(--adm-mono); font-size: 13px; color: var(--adm-ink-2); white-space: nowrap; }
 .adm-progress { position: relative; height: 3px; margin-top: 7px; border-radius: 3px; background: rgba(214, 232, 208, 0.1); overflow: hidden; }
 .adm-progress__fill { position: absolute; inset: 0; transform-origin: left center; background: var(--tone, var(--adm-info)); transition: transform 1s linear; }

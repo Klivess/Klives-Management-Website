@@ -48,8 +48,9 @@ async function postJson<T>(path: string, params?: Record<string, string | number
   const text = res ? await res.text() : '';
   if (!res || !res.ok) {
     let message = !res ? 'The API could not be reached' : res.status === 403 || res.status === 401 ? 'Your profile does not have permission for this' : `HTTP ${res.status}`;
-    try { message = JSON.parse(text).Error ?? message; } catch { if (text && text.length < 200) message = text; }
-    throw new Error(message);
+    let answer: any = null;
+    try { answer = JSON.parse(text); message = answer?.Error ?? message; } catch { if (text && text.length < 200) message = text; }
+    throw Object.assign(new Error(message), { status: res?.status ?? 0, answer });
   }
   return (text ? JSON.parse(text) : {}) as T;
 }
@@ -208,16 +209,25 @@ export function useDeployConsole() {
   }
 
   // ── lifecycle ──
-  async function act(id: string, action: 'pause' | 'resume' | 'kill' | 'delete', label: string) {
+  /**
+   * Resolves to the reason when a live deployment was disarmed but its position on Kraken could not be closed,
+   * so it was not stopped or removed: the page then offers to try again or to leave the position (`keepPosition`).
+   */
+  async function act(id: string, action: 'pause' | 'resume' | 'kill' | 'delete', label: string, keepPosition = false): Promise<string | null> {
     busy.value = `${action}:${id}`;
     try {
-      await postJson(`/deployment/${action}`, { id });
+      await postJson(`/deployment/${action}`, { id, keepposition: keepPosition ? 'true' : undefined });
       toast(label);
       if (action === 'delete' && sheetId.value === id) closeSheet();
       await refreshFast();
       if (sheetId.value === id) void loadSheet();
+      return null;
     } catch (e: any) {
-      toast(`${action === 'kill' ? 'Stop' : action[0].toUpperCase() + action.slice(1)} failed: ${e?.message ?? 'unknown error'}`, 'crit');
+      const stuck = (action === 'kill' || action === 'delete') && e?.status === 409 && e.answer?.Disarmed === true;
+      if (!stuck) toast(`${action === 'kill' ? 'Stop' : action[0].toUpperCase() + action.slice(1)} failed: ${e?.message ?? 'unknown error'}`, 'crit');
+      void refreshFast();
+      if (sheetId.value === id) void loadSheet();
+      return stuck ? e.message : null;
     } finally { busy.value = null; }
   }
 

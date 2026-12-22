@@ -41,7 +41,7 @@ export const UPTIME_RANGES: { value: UptimeRange; label: string; days: number | 
 
 export interface AdminToast { id: number; tone: 'ok' | 'warn' | 'crit' | 'info'; text: string }
 
-export type DeployPhase = 'idle' | 'requesting' | 'restarting' | 'back' | 'refused';
+export type DeployPhase = 'idle' | 'requesting' | 'restarting' | 'back' | 'refused' | 'failed';
 export interface DeployState {
   phase: DeployPhase;
   /** When the update was requested (ms). */
@@ -49,9 +49,13 @@ export interface DeployState {
   /** The process that was running when it was requested, to recognise its replacement. */
   previousStart: string | null;
   previousCommit: string | null;
+  /** When the last update known before this one was recorded, to tell this one's outcome from it. */
+  previousDeploy: string | null;
   /** The API stopped answering at some point, so a later answer is a new process. */
   wentOffline: boolean;
   message: string;
+  /** What stood in the way, line by line: compiler errors or changed files. */
+  lines: string[];
 }
 
 interface Prefs { uptimeRange: UptimeRange; apiDays: number; live: boolean }
@@ -113,7 +117,7 @@ export function useAdminConsole() {
   // ── actions in flight ──
   const serviceAction = ref<Record<string, 'restart' | 'quit'>>({});
   const portsBusy = ref(false);
-  const deploy = ref<DeployState>({ phase: 'idle', since: 0, previousStart: null, previousCommit: null, wentOffline: false, message: '' });
+  const deploy = ref<DeployState>({ phase: 'idle', since: 0, previousStart: null, previousCommit: null, previousDeploy: null, wentOffline: false, message: '', lines: [] });
   const toasts = ref<AdminToast[]>([]);
   let toastId = 0;
 
@@ -496,8 +500,40 @@ export function useAdminConsole() {
 
   const deployBusy = computed(() => deploy.value.phase === 'requesting' || deploy.value.phase === 'restarting');
 
+  function deployNotification(title: string) {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    const notification = new Notification(title, { body: deploy.value.message });
+    notification.onclick = () => { window.focus(); notification.close(); };
+  }
+
+  /** Ends the update when the server says it was refused or failed; the process may never have stopped. */
+  function noteDeployOutcome(state: DeployState): boolean {
+    const last = stats.value?.LastDeploy;
+    if (!last || last.RecordedUtc === state.previousDeploy || (last.Result !== 'refused' && last.Result !== 'failed')) return false;
+    const refused = last.Result === 'refused';
+    const detail = (last.Detail ?? '').trim().replace(/\.$/, '');
+    const commit = stats.value?.Build?.CommitShort;
+    deploy.value = {
+      ...state,
+      phase: refused ? 'refused' : 'failed',
+      previousDeploy: last.RecordedUtc,
+      message: [
+        last.Step ? `Stopped at "${last.Step}"${detail ? `: ${detail}.` : '.'}` : detail ? `${detail[0].toUpperCase()}${detail.slice(1)}.` : '',
+        commit ? `Running ${commit}.` : '',
+      ].filter(Boolean).join(' '),
+      lines: [...(last.BuildErrors ?? []), ...(last.LocalChanges ?? [])],
+    };
+    startTimers();
+    void refreshSlow();
+    notify('crit', refused ? 'The update was refused.' : 'The update failed.', 8_000);
+    deployNotification(refused ? 'The Omnipotent update was refused' : 'The Omnipotent update failed');
+    return true;
+  }
+
   function noteDeployProgress(answered: boolean) {
     const state = deploy.value;
+    // A new process can answer once before it has read how the update ended, so 'back' still listens.
+    if (answered && (state.phase === 'restarting' || state.phase === 'back') && noteDeployOutcome(state)) return;
     if (state.phase !== 'restarting') return;
     if (!answered) {
       if (!state.wentOffline) deploy.value = { ...state, wentOffline: true, message: 'The API is down while the new build is made.' };
@@ -513,15 +549,15 @@ export function useAdminConsole() {
     deploy.value = {
       ...state,
       phase: 'back',
-      message: commit ? (changed ? `Back online on ${commit}.` : `Back online, still on ${commit}: there was nothing new to build.`) : 'Back online.',
+      message: !commit ? 'Back online.'
+        : changed ? `Back online on ${commit}.`
+          : stats.value?.LastDeploy?.Result === 'ok' ? `Back online, still on ${commit}: there was nothing new to build.`
+            : `Back online, still on ${commit}.`,
     };
     startTimers();
     void refreshSlow();
     notify('ok', deploy.value.message, 8_000);
-    if ('Notification' in window && Notification.permission === 'granted') {
-      const notification = new Notification('Omnipotent is back online', { body: deploy.value.message });
-      notification.onclick = () => { window.focus(); notification.close(); };
-    }
+    deployNotification('Omnipotent is back online');
   }
 
   async function startDeploy(): Promise<void> {
@@ -530,13 +566,16 @@ export function useAdminConsole() {
     if ('Notification' in window && Notification.permission === 'default') {
       try { await Notification.requestPermission(); } catch { /* not available */ }
     }
+    if (!stats.value) await refreshFast();
     deploy.value = {
       phase: 'requesting',
       since: Date.now(),
       previousStart: stats.value?.Build?.ProcessStartedUtc ?? null,
       previousCommit: stats.value?.Build?.CommitShort ?? null,
+      previousDeploy: stats.value?.LastDeploy?.RecordedUtc ?? null,
       wentOffline: false,
       message: 'Asking the server to pull, rebuild and restart.',
+      lines: [],
     };
     try {
       const response = await RequestPOSTFromKliveAPI('/GeneralBotStatistics/UpdateBot', null, false);
@@ -548,7 +587,9 @@ export function useAdminConsole() {
         notify('crit', `Update not started: ${deploy.value.message}`, 8_000);
         return;
       }
-      deploy.value = { ...deploy.value, phase: 'restarting', wentOffline: response.status === 504, message: 'Stopping, pulling the latest commit and rebuilding.' };
+      deploy.value = { ...deploy.value, phase: 'restarting', ...(response.status === 504
+        ? { wentOffline: true, message: 'The API went down: the update is under way.' }
+        : { wentOffline: false, message: 'Pulling the latest commit, then rebuilding and restarting.' }) };
     } catch {
       deploy.value = { ...deploy.value, phase: 'restarting', wentOffline: true, message: 'The API went down: the update is under way.' };
     }
@@ -556,8 +597,8 @@ export function useAdminConsole() {
   }
 
   function dismissDeploy() {
-    if (deploy.value.phase === 'back' || deploy.value.phase === 'refused') {
-      deploy.value = { ...deploy.value, phase: 'idle', message: '' };
+    if (deploy.value.phase === 'back' || deploy.value.phase === 'refused' || deploy.value.phase === 'failed') {
+      deploy.value = { ...deploy.value, phase: 'idle', message: '', lines: [] };
     }
   }
 

@@ -34,6 +34,8 @@ const MAX_TEXT_ENTRIES = 100;
 const BACKFILL_COOLDOWN_MS = 2000;
 const FRAME_MIN_INTERVAL_MS = 250;
 const HISTORY_SEED_LIMIT = 200;
+/** All the hub retains per stream: one request then fills any gap it can still fill. */
+const BACKFILL_LIMIT = 512;
 const HISTORY_SEED_CONCURRENCY = 3;
 
 export interface TracePoint { x: number; y: number; seq: number; raw: unknown }
@@ -181,7 +183,7 @@ export function useKliveTechLive() {
             try {
                 const samples = await ktGet<StreamableSample[]>(
                     `/klivetech/streamables/history?gadgetID=${encodeURIComponent(gadgetID.value)}` +
-                    `&streamID=${encodeURIComponent(streamID)}&limit=${HISTORY_SEED_LIMIT}` +
+                    `&streamID=${encodeURIComponent(streamID)}&limit=${BACKFILL_LIMIT}` +
                     `&afterSequence=${after}`);
                 mergeSamples(streamID, samples);
                 markDirty();

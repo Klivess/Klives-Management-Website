@@ -43,6 +43,9 @@ export interface AdminApiMock {
   mappings: PortMapping[];
   /** Makes the status snapshot fail, as it does while the process is down. */
   offline: boolean;
+  /** How the next update ends. 'restart' is the server from before it reported an outcome. */
+  updateEnds: 'restart' | 'refused' | 'build-failed';
+  lastDeploy: Record<string, unknown> | null;
   /** Holds back the reply to opening a terminal session, as the live server does while it starts a new one. */
   terminalOpenDelayMs: number;
 }
@@ -133,6 +136,8 @@ export async function installAdminApiMock(page: Page, options: AdminMockOptions 
     posts: [],
     refused: [],
     offline: false,
+    updateEnds: 'restart',
+    lastDeploy: null,
     terminalOpenDelayMs: 0,
     services: [
       ...SERVICE_NAMES.map(([Name, Anteriority]) => ({
@@ -270,6 +275,7 @@ export async function installAdminApiMock(page: Page, options: AdminMockOptions 
           Runtime: '.NET 9.0.4',
         },
         Updater: { Branch: 'master', LastSeenSha: commit, LastCheckUtc: new Date(now - 8_000).toISOString(), LastCheckOk: true, LastError: null, PollIntervalSeconds: 15, AutoDeploy: true, LastNewCommitUtc: null },
+        ...(state.lastDeploy ? { LastDeploy: state.lastDeploy } : {}),
         ErrorsLastHour: state.services.reduce((sum, service) => sum + service.errorsLastHour, 0),
         ErrorsLoggedTotal: v.errors,
         ApiRequestsTotal: v.requests,
@@ -484,7 +490,7 @@ export async function installAdminApiMock(page: Page, options: AdminMockOptions 
         if (offlineUntilCalls === 0) {
           // The process that comes back is a new one, on the new commit.
           processStartedAt = Date.now() - 4_000;
-          commit = COMMIT_B;
+          if (state.updateEnds !== 'build-failed') commit = COMMIT_B;
           for (const service of state.services) service.startedAt = processStartedAt + 1_000;
         }
       }
@@ -545,7 +551,12 @@ export async function installAdminApiMock(page: Page, options: AdminMockOptions 
       }
       case '/GeneralBotStatistics/UpdateBot':
         // Accepted, then the process is killed: the next few status reads go unanswered.
-        offlineUntilCalls = 2;
+        if (state.updateEnds !== 'refused') offlineUntilCalls = 2;
+        if (state.updateEnds === 'refused') {
+          state.lastDeploy = { Result: 'refused', Step: 'check the working tree', Detail: 'the working tree has local changes; the server was not stopped', Commit: '', RecordedUtc: new Date().toISOString(), BuildErrors: [], LocalChanges: [' M Omnipotent/Program.cs'] };
+        } else if (state.updateEnds === 'build-failed') {
+          state.lastDeploy = { Result: 'failed', Step: 'dotnet publish Omnipotent', Detail: 'the build failed; the previous build was started again', Commit: COMMIT_B, RecordedUtc: new Date().toISOString(), BuildErrors: ['Program.cs(12,3): error CS1002: ; expected'], LocalChanges: [] };
+        }
         await fulfilJson(route, { Success: true, Message: 'Update script launched. The bot will restart shortly.' });
         return;
       case '/admin/portforwarding/add':

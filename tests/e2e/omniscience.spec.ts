@@ -210,6 +210,58 @@ test.describe('Omniscience console', () => {
     await expect(page.getByTestId('omx-fidelity')).toContainText('Not measured yet');
   });
 
+  test('a replica: a failed message goes back in the box, and a failed retrain says the earlier version is in use', async ({ page }) => {
+    await page.setViewportSize({ width: 1600, height: 1000 });
+    await openOmniscience(page, { path: '/omniscience-person?personId=ada&tab=Knowledge' });
+    const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'Authorization, Content-Type, X-Klive-Client, X-Klive-Page', 'access-control-allow-methods': 'GET, POST, OPTIONS' };
+    const status: Record<string, unknown> = { person_id: 'ada', status: 'ready', version: 2, has_dossier: true, last_error: 'The voice pass ran out of budget.', training: false, training_job_id: null };
+    let job: Record<string, unknown> = { status: 'running', stage: 'voice', progress_pct: 40, log: [] };
+    const stored: unknown[] = [];
+    let keepsMessage = false;
+    await page.route('https://klive.dev/omniscience/replica/**', async route => {
+      const request = route.request();
+      if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors, body: '' });
+      const json = (body: unknown, code = 200) => route.fulfill({ status: code, headers: cors, contentType: 'application/json', body: JSON.stringify(body) });
+      switch (new URL(request.url()).pathname) {
+        case '/omniscience/replica/status': return json(status);
+        case '/omniscience/replica/job': return json(job);
+        case '/omniscience/replica/chats': return json([{ chat_id: 7, title: 'Test chat', context_kind: 'auto', as_of_at: null }]);
+        case '/omniscience/replica/chats/messages': return json(stored);
+        case '/omniscience/replica/chats/send':
+          if (keepsMessage) stored.push({ message_id: 1, role: 'user', content: JSON.parse(request.postData()!).message });
+          return json({ error: 'The model did not answer.' }, 500);
+        default: return route.fallback();
+      }
+    });
+    await page.getByTestId('omx-tab-replica').click();
+    await expect(page.getByTestId('replica-retrain-error')).toHaveText('The last retrain failed: The voice pass ran out of budget. The earlier version is still in use.');
+
+    const panel = page.locator('.replica-panel');
+    const box = panel.getByPlaceholder('Message the simulation…');
+    await box.fill('are you coming on Friday');
+    await panel.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(panel.locator('.rp-send-error')).toContainText('The model did not answer.');
+    await expect(box).toHaveValue('are you coming on Friday');
+    await expect(panel.locator('.rp-msg.user')).toHaveCount(0);
+
+    // An older server stores the message before it generates: it stays in the chat, not in the box.
+    keepsMessage = true;
+    await panel.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(panel.locator('.rp-msg.user')).toHaveText('are you coming on Friday');
+    await expect(box).toHaveValue('');
+
+    // A retrain started before the page was loaded shows its progress.
+    Object.assign(status, { training: true, training_job_id: 31 });
+    await page.getByTestId('omx-tab-circle').click();
+    await page.getByTestId('omx-tab-replica').click();
+    await expect(panel.locator('.rp-training')).toContainText('40%', { timeout: 10_000 });
+    await expect(panel.getByRole('button', { name: 'Retrain' })).toHaveCount(0);
+    Object.assign(status, { training: false, training_job_id: null, last_error: null });
+    job = { status: 'ok', stage: 'done', progress_pct: 100, log: [] };
+    await expect(panel.locator('.rp-training')).toHaveCount(0, { timeout: 10_000 });
+    await expect(page.getByTestId('replica-retrain-error')).toHaveCount(0);
+  });
+
   test('ask: by meaning, a question with its citations, and an exact search that can be saved', async ({ page }) => {
     const api = await openOmniscience(page, { path: '/omniscience?view=ask' });
     const results = page.getByTestId('omx-ask-results');

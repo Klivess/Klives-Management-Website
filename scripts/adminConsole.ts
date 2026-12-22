@@ -52,6 +52,19 @@ export interface AdminBuild {
   Runtime: string;
 }
 
+/** How the last update ended, as the update script recorded it. */
+export interface AdminLastDeploy {
+  Result: 'running' | 'ok' | 'refused' | 'failed' | string;
+  Step?: string;
+  Detail?: string;
+  Commit?: string;
+  RecordedUtc: string;
+  /** Compiler errors, when the build was the step that failed. */
+  BuildErrors?: string[];
+  /** Files changed on the server, when they are why the update was refused. */
+  LocalChanges?: string[];
+}
+
 export interface AdminUpdater {
   Branch: string;
   LastSeenSha: string;
@@ -96,6 +109,7 @@ export interface AdminStats {
   // Newer servers only.
   Build?: AdminBuild | null;
   Updater?: AdminUpdater | null;
+  LastDeploy?: AdminLastDeploy | null;
   ErrorsLastHour?: number;
   ErrorsLoggedTotal?: number;
   ApiRequestsTotal?: number;

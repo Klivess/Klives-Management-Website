@@ -180,6 +180,16 @@
         </template>
       </DeployDialog>
 
+      <!-- Only after the server says the position could not be closed: leaving it on Kraken is never the first choice. -->
+      <DeployDialog :open="!!stuckTarget" :title="stuckTitle" sub="It is disarmed, so it places no new orders." icon="alert" tone="crit" testid="dpl-stuck" @close="stuckTarget = null">
+        <p class="dpl-small" style="margin-bottom: 10px">{{ stuckTarget?.reason }}</p>
+        <p class="dpl-small dpl-dim">Try again once Kraken answers. If you leave the position, nothing here watches it any more: close it on Kraken yourself.</p>
+        <template #actions>
+          <button class="dpl-btn dpl-btn--solid-danger" :disabled="!!dc.busy.value" data-testid="dpl-stuck-keep" @click="finishStuck(true)">{{ stuckTarget?.action === 'delete' ? 'Remove and leave the position on Kraken' : 'Stop and leave the position on Kraken' }}</button>
+          <button class="dpl-btn dpl-btn--primary" :disabled="!!dc.busy.value" data-autofocus data-testid="dpl-stuck-retry" @click="finishStuck(false)">Try again</button>
+        </template>
+      </DeployDialog>
+
       <Teleport to="body">
         <div class="dpl-layer dpl-toasts" aria-live="polite">
           <div v-for="t in dc.toasts.value" :key="t.id" class="dpl-toast" :data-tone="t.tone" data-testid="dpl-toast">{{ t.text }}</div>
@@ -211,6 +221,8 @@ const confirmDeploy = ref<PlanRequestBody | null>(null);
 const armTarget = ref<Deployment | null>(null);
 const armText = ref('');
 const actTarget = ref<{ d: Deployment; action: 'pause' | 'resume' | 'kill' | 'delete' } | null>(null);
+/** A stop or removal that was refused because the position on Kraken could not be closed. */
+const stuckTarget = ref<{ d: Deployment; action: 'kill' | 'delete'; reason: string } | null>(null);
 
 // ── figures ──
 const all = computed(() => dc.deployments.value);
@@ -301,7 +313,27 @@ async function doAct() {
   const a = actTarget.value;
   if (!a) return;
   actTarget.value = null;
-  await dc.act(a.d.Id, a.action, a.action === 'pause' ? 'Paused.' : a.action === 'kill' ? 'Stopped.' : 'Removed.');
+  await runAct(a.d, a.action, false);
+}
+
+async function runAct(d: Deployment, action: 'pause' | 'resume' | 'kill' | 'delete', keepPosition: boolean) {
+  const done = action === 'pause' ? 'Paused.' : action === 'kill' ? 'Stopped.' : 'Removed.';
+  const reason = await dc.act(d.Id, action, keepPosition ? `${done} Its position was left on Kraken.` : done, keepPosition);
+  if (reason && (action === 'kill' || action === 'delete')) {
+    // The server's message ends by naming a request parameter; the buttons say the same.
+    stuckTarget.value = { d, action, reason: reason.replace(/\s*Try again, or send keepposition=true.*$/is, '') };
+  }
+}
+
+const stuckTitle = computed(() => {
+  const s = stuckTarget.value;
+  return s ? `${s.d.StrategyName ?? s.d.StrategyClass} was not ${s.action === 'delete' ? 'removed' : 'stopped'}` : '';
+});
+async function finishStuck(keepPosition: boolean) {
+  const s = stuckTarget.value;
+  if (!s) return;
+  stuckTarget.value = null;
+  await runAct(s.d, s.action, keepPosition);
 }
 
 function askArm(d: Deployment) { armText.value = ''; armTarget.value = d; }
@@ -365,7 +397,7 @@ function onGlobalKey(event: KeyboardEvent) {
   // Ctrl+K is this page's palette; the shell's command line keeps "/". Registered in the capture phase so
   // the shell's own Ctrl+K listener (also on window) never opens its menu underneath.
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); event.stopImmediatePropagation(); paletteOpen.value = true; return; }
-  if (paletteOpen.value || confirmDeploy.value || armTarget.value || actTarget.value) return;
+  if (paletteOpen.value || confirmDeploy.value || armTarget.value || actTarget.value || stuckTarget.value) return;
   // Esc closes the sheet wherever focus went (a confirm dialog that just closed leaves it on <body>).
   if (dc.sheetId.value) { if (event.key === 'Escape') { event.preventDefault(); closeSheet(); } return; }
   if (typing(event.target)) return;

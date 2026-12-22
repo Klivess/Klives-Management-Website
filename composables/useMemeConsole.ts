@@ -1,7 +1,7 @@
 import { computed, inject, onBeforeUnmount, onMounted, provide, reactive, ref, shallowRef, watch, type InjectionKey } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { RequestBatchFromKliveAPI, RequestGETFromKliveAPI, RequestPOSTFromKliveAPI } from '~/scripts/APIInterface';
-import { useAccess } from '~/composables/useAccess';
+import { useAccess, usePermissionCatalog } from '~/composables/useAccess';
 import {
   MS_DEFAULT_RANGE, MS_RANGES, msTimeZone, msVerdict,
   type MsDashboard, type MsGranularity, type MsHealth, type MsReel, type MsReelDetail, type MsReelPage, type MsScrape,
@@ -160,11 +160,22 @@ function createMemeConsole() {
   const access = useAccess();
   const tz = msTimeZone();
 
+  // Servers from before 'memescraper.settings.manage' let whoever may scrape change the schedule. Only a profile
+  // with that permission alone needs to know which server this is, and the permission catalog says.
+  const scheduleWithRun = ref(false);
+  const catalog = usePermissionCatalog();
+  watch(() => access.can('memescraper.scrape.run') && !access.can('memescraper.settings.manage'), async ask => {
+    if (!ask) return;
+    await catalog.load();
+    scheduleWithRun.value = catalog.byKey.value.has('memescraper.scrape.run') && !catalog.byKey.value.has('memescraper.settings.manage');
+  }, { immediate: true });
+
   const allowed = computed(() => ({
     health: access.can('memescraper.health.view'),
     read: access.can('memescraper.sources.read'),
     manage: access.can('memescraper.sources.manage'),
     run: access.can('memescraper.scrape.run'),
+    settings: access.can('memescraper.settings.manage') || (scheduleWithRun.value && access.can('memescraper.scrape.run')),
   }));
 
   const now = ref(Date.now());

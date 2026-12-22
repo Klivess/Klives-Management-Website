@@ -53,7 +53,7 @@ function reelsKey(p: URLSearchParams) {
 
 interface Answer { status: number; body: unknown; contentType?: string }
 
-async function mockApi(page: Page, opts: { rank?: number; starting?: boolean } = {}) {
+async function mockApi(page: Page, opts: { rank?: number; starting?: boolean; permissions?: string[]; scheduleHasItsOwnPermission?: boolean } = {}) {
   const state = {
     requests: [] as string[],
     batches: [] as string[][],
@@ -141,8 +141,15 @@ async function mockApi(page: Page, opts: { rank?: number; starting?: boolean } =
 
     switch (path) {
       case '/KMProfiles/LoginStatus': return route.fulfill({ status: 200, headers: cors, body: 'SessionActive' });
-      case '/KMProfiles/me': return json(mePayload({ rank: opts.rank ?? 5 }));
-      case '/KMProfiles/permissions/catalog': return json(catalogPayload(false));
+      case '/KMProfiles/me': return json(mePayload({ rank: opts.rank ?? 5, permissions: opts.permissions }));
+      case '/KMProfiles/permissions/catalog': {
+        const catalog: any = catalogPayload(false);
+        if (opts.scheduleHasItsOwnPermission) {
+          const own = catalog.services.find((s: any) => s.key === 'memescraper');
+          own.permissions.push({ ...own.permissions[0], key: 'memescraper.settings.manage', title: 'Change the scrape schedule' });
+        }
+        return json(catalog);
+      }
       case '/KMProfiles/GetCurrentProfile': return json({ Name: 'Klives', KlivesManagementRank: opts.rank ?? 5 });
       case '/memescraper/reelThumb': return route.fulfill({ status: 200, headers: cors, contentType: 'image/svg+xml', body: thumbSvg(url.searchParams.get('postId') ?? 'x') });
       case '/batch': {
@@ -342,6 +349,25 @@ test('activity: schedule settings, providers, start-up and the scrape log', asyn
   await page.getByTestId('act-save').click();
   await expect.poll(() => state.mutations.find(m => m.path === '/memescraper/saveSettings')?.body).toEqual({ paused: true });
   await expect(page.getByTestId('msx-toast').filter({ hasText: 'Scheduled scrapes paused' })).toBeVisible();
+});
+
+test('activity: the schedule follows its own permission, and running a scrape on servers without one', async ({ page }) => {
+  const read = ['memescraper.health.view', 'memescraper.sources.read'];
+  await mockApi(page, { rank: 3, permissions: [...read, 'memescraper.scrape.run'], scheduleHasItsOwnPermission: true });
+  await page.goto('/schemery/memescraper?view=activity');
+  await expect(page.getByTestId('act-check')).toBeVisible(BOOT);
+  await expect(page.getByTestId('act-paused')).toBeDisabled();
+
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+  await mockApi(page, { rank: 3, permissions: [...read, 'memescraper.scrape.run'] });
+  await page.reload();
+  await expect(page.getByTestId('act-paused')).toBeEnabled(BOOT);
+
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+  await mockApi(page, { rank: 3, permissions: [...read, 'memescraper.settings.manage'], scheduleHasItsOwnPermission: true });
+  await page.reload();
+  await expect(page.getByTestId('act-paused')).toBeEnabled(BOOT);
+  await expect(page.getByTestId('act-check')).toHaveCount(0);
 });
 
 test('palette: find a source by typing, add a typed account', async ({ page }) => {

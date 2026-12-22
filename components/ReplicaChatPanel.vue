@@ -30,6 +30,7 @@
         </div>
 
         <div v-else-if="isReady && mode === 'chat'" class="rp-ready">
+            <p v-if="retrainError" class="rp-error" role="alert" data-testid="replica-retrain-error">{{ retrainError }}</p>
             <div class="rp-scopebar">
                 <label><span>Persona era</span><select v-model="scopeMode" class="rp-select" @change="applyScope"><option value="live">Current / latest</option><option v-for="era in eras" :key="era.era" :value="era.era">{{ era.era }} era</option><option value="custom">Custom as-of date…</option></select></label>
                 <label v-if="scopeMode === 'custom'"><span>As of</span><input v-model="customDate" type="date" class="rp-select" @change="applyScope" /></label>
@@ -179,7 +180,10 @@ let statusTimer: ReturnType<typeof setInterval> | null = null;
 let jobTimer: ReturnType<typeof setInterval> | null = null;
 
 const isReady = computed(() => ['ready', 'stale'].includes(status.value?.status));
-const canTrain = computed(() => props.profileTargeted && status.value?.status !== 'training');
+const canTrain = computed(() => props.profileTargeted && status.value?.status !== 'training' && status.value?.training !== true);
+/** A replica that already works stays usable when a retrain fails: only the error says so. */
+const retrainError = computed(() => isReady.value && status.value?.last_error && status.value.training !== true
+    ? `The last retrain failed: ${String(status.value.last_error).trim().replace(/\.$/, '')}. The earlier version is still in use.` : '');
 const statusText = computed(() => !status.value?.status || status.value.status === 'none' ? 'NOT TRAINED' : status.value.status.toUpperCase());
 const statusClass = computed(() => isReady.value ? 'good' : status.value?.status === 'failed' ? 'bad' : 'mid');
 const selectedEra = computed(() => eras.value.find(era => era.era === scopeMode.value));
@@ -199,9 +203,14 @@ function stageLabel(stage: string) {
 function newline(event: KeyboardEvent) { const el = event.target as HTMLTextAreaElement; const start = el.selectionStart; draftInput.value = draftInput.value.slice(0, start) + '\n' + draftInput.value.slice(el.selectionEnd); nextTick(() => { el.selectionStart = el.selectionEnd = start + 1; }); }
 
 async function loadStatus() {
-    if (!props.personId) return;
+    const personId = props.personId;
+    if (!personId) return;
     try {
-        status.value = await api.get('/omniscience/replica/status?personId=' + encodeURIComponent(props.personId));
+        const next = await api.get('/omniscience/replica/status?personId=' + encodeURIComponent(personId));
+        if (personId !== props.personId) return;
+        status.value = next;
+        // A run started elsewhere, or before this page was reloaded.
+        if (next?.training_job_id && !activeJobId.value) { activeJobId.value = next.training_job_id; startJobPolling(); }
         if (isReady.value) {
             if (!chats.value.length) await loadChats();
             if (!eras.value.length) await loadEras();
@@ -276,7 +285,10 @@ async function deleteChat(chat: any) {
 async function send() {
     const text = draftInput.value.trim();
     if (!text || !activeChatId.value || sending.value) return;
-    messages.value.push({ message_id: 'pending-' + Date.now(), role: 'user', content: text, sent_at: Date.now() });
+    const chatId = activeChatId.value;
+    const pendingId = 'pending-' + Date.now();
+    const earlier = new Set(messages.value.map(message => message.message_id));
+    messages.value.push({ message_id: pendingId, role: 'user', content: text, sent_at: Date.now() });
     draftInput.value = ''; sending.value = true; sendError.value = '';
     await nextTick(); scrollToBottom();
     try {
@@ -288,8 +300,20 @@ async function send() {
         lastStyle.value = result.style;
         messages.value = await api.get('/omniscience/replica/chats/messages?chatId=' + activeChatId.value) || [];
         if (result.low_coverage) sendError.value = 'Low contemporaneous coverage: this response is intentionally less specific.';
-    } catch (cause) { sendError.value = omniscienceError(cause, 'Generation failed.'); }
+    } catch (cause) {
+        sendError.value = omniscienceError(cause, 'Generation failed.');
+        await takeBack(chatId, pendingId, text, earlier);
+    }
     finally { sending.value = false; await nextTick(); scrollToBottom(); }
+}
+/** A failed message goes back in the box, unless the server kept it (older ones store it before generating). */
+async function takeBack(chatId: number, pendingId: string, text: string, earlier: Set<any>) {
+    let stored: any[] | null = null;
+    try { stored = await api.get('/omniscience/replica/chats/messages?chatId=' + chatId, { retries: 1, timeoutMs: 8_000 }); } catch { /* not readable: treat it as not kept */ }
+    if (activeChatId.value === chatId) messages.value = Array.isArray(stored) ? stored : messages.value.filter(message => message.message_id !== pendingId);
+    const last = Array.isArray(stored) ? [...stored].reverse().find(message => message.role === 'user') : null;
+    const kept = last?.content?.trim() === text && !earlier.has(last.message_id);
+    if (!kept && !draftInput.value.trim()) draftInput.value = text;
 }
 async function toggleEvidence(message: any) {
     if (evidenceById.value[message.message_id]) { delete evidenceById.value[message.message_id]; return; }
@@ -346,6 +370,7 @@ function stopJobPolling() { if (jobTimer) { clearInterval(jobTimer); jobTimer = 
 function scrollToBottom() { if (threadEl.value) threadEl.value.scrollTop = threadEl.value.scrollHeight; }
 async function initialise() {
     activeChatId.value = null; messages.value = []; chats.value = []; eras.value = []; status.value = null; evidenceById.value = {};
+    activeJobId.value = null; job.value = null;
     stopJobPolling(); await loadStatus();
 }
 watch(() => props.personId, initialise);

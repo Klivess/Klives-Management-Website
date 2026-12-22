@@ -17,6 +17,8 @@ export interface DeployState {
   requests: string[];
   errors: string[];
   planRequests: URLSearchParams[];
+  /** Kraken cannot close a live position: a stop or removal is refused unless it says to keep the position. */
+  krakenDown: boolean;
 }
 
 /**
@@ -34,6 +36,7 @@ export async function mockDeployApi(page: Page, options: { legacy?: boolean } = 
     requests: shell.requests,
     errors: shell.errors,
     planRequests: [],
+    krakenDown: false,
   };
   const catalog = load('deploy-catalog');
   let seq = 0;
@@ -135,6 +138,10 @@ export async function mockDeployApi(page: Page, options: { legacy?: boolean } = 
       case `${T}/deployment/kill`:
         record();
         if (!row) return json({ Killed: false }, 404);
+        if (state.krakenDown && url.searchParams.get('keepposition') !== 'true') {
+          row.Armed = false; row.Status = 'Errored';
+          return json({ Killed: false, Disarmed: true, Error: 'Disarmed, but not stopped. The position may still be open on Kraken: no answer from Kraken. Try again, or send keepposition=true to stop it and leave what it holds on Kraken as it is.' }, 409);
+        }
         row.Status = 'Stopped'; row.Armed = false; row.Health = { State: 'stopped', Tone: 'neutral', Title: 'Stopped' };
         return json({ Killed: true });
       case `${T}/deployment/delete`:

@@ -152,6 +152,8 @@ export function domainState() {
         analysisOff: [{ personId: 'person-e', name: 'Synthetic Eli', sinceMs: NOW - 5 * DAY }] as AnalysisOffPersonDto[],
         forgetRuns: new Map<string, ForgetRunDto>(),
         forgetReads: 0,
+        /** A newer server restores as a job; null answers with the restored files, as before. */
+        restoreJobId: null as number | null,
         backups: [{
             backupId: 'bk-1', createdAtMs: NOW - DAY, trigger: 'nightly', keyId: 'key-1',
             files: [{ store: 'corpus', file: 'corpus.db.enc', plainBytes: 6_000_000_000, encryptedBytes: 6_000_100_000, sha256: 'ab'.repeat(32) },
@@ -550,7 +552,11 @@ export async function handleDomain(key: string, p: URLSearchParams, body: any, d
         }
         case 'GET data/backups': await json({ backups: d.backups, keyId: 'key-1', keep: 7, enabled: true }); return true;
         case 'POST data/backups/run': await json({ jobId: 8001 }, 202); return true;
-        case 'POST data/backups/restore': await json({ backupId: body.backupId, folder: 'D:/omniscience/v3/restores/bk-1', files: ['corpus.db', 'intel.db'], note: 'The live stores were not touched.' }); return true;
+        case 'POST data/backups/restore':
+            if (d.restoreJobId != null) {
+                await json({ backupId: body.backupId, folder: 'D:/omniscience/v3/restores/bk-1', files: [], note: 'The restore runs in the background.', jobId: d.restoreJobId }, 202); return true;
+            }
+            await json({ backupId: body.backupId, folder: 'D:/omniscience/v3/restores/bk-1', files: ['corpus.db', 'intel.db'], note: 'The live stores were not touched.' }); return true;
         case 'POST data/backups/export-key':
             if (String(body.passphrase ?? '').length < 12) { await fail(400, 'bad_request', 'The passphrase needs at least 12 characters.'); return true; }
             await json({ keyId: 'key-1', exported: 'omnikey1:key-1:c3ludGhldGljLWtleS1ub3QtcmVhbA' }); return true;

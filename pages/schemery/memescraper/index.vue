@@ -376,6 +376,8 @@ function commandsFor(query: string): MsCommand[] {
   if (c.allowed.value.run) {
     list.push({ id: 'scrape-all', group: 'Actions', title: 'Scrape every source now…', icon: 'play', keywords: 'run all', run: () => { confirmScrapeAll.value = true; } });
     list.push({ id: 'check', group: 'Actions', title: 'Check both providers…', icon: 'radar', keywords: 'diagnose inflact instagram test', run: openCheck });
+  }
+  if (c.allowed.value.settings) {
     const paused = !!h.value?.Settings?.Paused;
     list.push({ id: 'schedule', group: 'Actions', title: paused ? 'Resume scheduled scrapes' : 'Pause scheduled scrapes', icon: paused ? 'play' : 'pause', danger: !paused, keywords: 'schedule scheduler stop start', run: () => void c.saveSettings({ paused: !paused }) });
   }

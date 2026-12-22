@@ -2746,6 +2746,7 @@ export interface RestoreDto {
   folder: string;
   files: string[];
   note: string;
+  jobId?: number | null;
 }
 
 export type RestrictedCapability = "FaceLabelling" | "Replica" | "PersonTargetedAlert" | "RoutineInference" | "IdentityFacts" | "TrackingSuggestion" | "ReplicaBasedTactic";

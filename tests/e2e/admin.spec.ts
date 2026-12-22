@@ -274,6 +274,36 @@ test.describe('Admin console', () => {
     await expect(page.getByTestId('adm-deploy')).toBeEnabled();
   });
 
+  test('update: a refused or failed one ends, says why, and frees the controls', async ({ page }) => {
+    await page.setViewportSize({ width: 1600, height: 1000 });
+    const api = await openAdmin(page);
+    // How the update before this one ended is not this one's answer.
+    api.lastDeploy = { Result: 'failed', Step: 'git fetch', Detail: 'an old failure', Commit: '', RecordedUtc: '2026-01-01T00:00:00Z', BuildErrors: [], LocalChanges: [] };
+    const reads = statusReads(api);
+    await expect.poll(() => statusReads(api), { timeout: 15_000 }).toBeGreaterThan(reads + 1);
+
+    api.updateEnds = 'refused';
+    await page.getByTestId('adm-deploy').click();
+    await page.getByTestId('deploy-confirm').click();
+    const banner = page.getByTestId('adm-deploy-banner');
+    await expect(banner).toContainText('The update did not start', { timeout: 25_000 });
+    await expect(banner).toContainText('check the working tree');
+    await expect(banner).toContainText('Omnipotent/Program.cs');
+    await expect(banner).toContainText('Running 59f29c2.');
+    await expect(banner).not.toContainText('an old failure');
+    await expect(page.getByTestId('adm-deploy')).toBeEnabled();
+
+    api.updateEnds = 'build-failed';
+    await page.getByTestId('adm-deploy').click();
+    await page.getByTestId('deploy-confirm').click();
+    await expect(banner).toContainText('The update failed', { timeout: 25_000 });
+    await expect(banner).toContainText('error CS1002');
+    await expect(banner).not.toContainText('nothing new to build');
+    await expect(page.getByTestId('adm-deploy')).toBeEnabled();
+    await banner.getByRole('button', { name: 'Dismiss' }).click();
+    await expect(banner).toHaveCount(0);
+  });
+
   test('a limited profile gets the panels it may read and none of the controls', async ({ page }) => {
     await page.setViewportSize({ width: 1600, height: 1000 });
     const api = await openAdmin(page, { role: 'Guest', scenario: 'troubled' });

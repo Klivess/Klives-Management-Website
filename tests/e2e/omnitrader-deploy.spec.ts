@@ -191,6 +191,29 @@ test('the sheet shows equity, holdings and fill prices, and stopping asks first'
   expect(realErrors(state.errors), state.errors.join('\n')).toEqual([]);
 });
 
+test('a stop whose position cannot be closed offers to try again or to leave it on Kraken', async ({ page }) => {
+  const state = await mockDeployApi(page);
+  state.krakenDown = true;
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.goto('/omnitrader/strategies');
+  await page.getByTestId('dpl-row-0f1e2d3c4b5a69788796a5b4c3d2e1f0').click(BOOT);
+  await page.getByTestId('dpl-sheet').getByRole('button', { name: 'Stop' }).click();
+  await page.getByTestId('dpl-confirm-act-go').click();
+
+  const kills = () => state.posts.filter(p => p.path.includes('/deployment/kill')).map(p => new URL(p.path, 'https://x').searchParams.get('keepposition'));
+  const stuck = page.getByTestId('dpl-stuck');
+  await expect(stuck).toContainText('no answer from Kraken');
+  await expect(stuck).not.toContainText('keepposition');
+  await stuck.getByTestId('dpl-stuck-retry').click();
+  await expect.poll(kills).toEqual([null, null]);
+  await expect(stuck).toBeVisible();
+  await stuck.getByTestId('dpl-stuck-keep').click();
+  await expect.poll(kills).toEqual([null, null, 'true']);
+  await expect(page.getByTestId('dpl-toast').filter({ hasText: 'left on Kraken' })).toBeVisible();
+  await expect(stuck).toHaveCount(0);
+  await expect(page.getByTestId('dpl-sheet-health')).toContainText('Stopped');
+});
+
 test('the palette deploys by name, and the page fits a phone', async ({ page }) => {
   const state = await mockDeployApi(page);
   await page.setViewportSize({ width: 1440, height: 900 });

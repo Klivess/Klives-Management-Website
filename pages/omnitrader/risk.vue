@@ -216,8 +216,21 @@
                         <div>{{ reducePreview.Warning }}</div>
                     </div>
 
-                    <OmniTraderStateBlock v-if="!reducePreview.Positions.length" title="Nothing to close"
-                                          detail="No open positions match this filter." />
+                    <div v-if="reducePreview.Skipped?.length" class="ot-banner info" data-testid="reduce-skipped">
+                        <span class="glyph" aria-hidden="true">ℹ</span>
+                        <div>
+                            <strong>Staying open</strong>
+                            <ul>
+                                <li v-for="p in reducePreview.Skipped" :key="p.AccountId + p.InstrumentId + p.Venue">
+                                    {{ p.DisplayName }} on {{ p.AccountId || p.Venue }}: {{ p.Skip }}
+                                </li>
+                            </ul>
+                        </div>
+                    </div>
+
+                    <OmniTraderStateBlock v-if="!reducePreview.Positions.length"
+                                          :title="reducePreview.Skipped?.length ? 'Nothing can be closed from here' : 'Nothing to close'"
+                                          :detail="reducePreview.Skipped?.length ? 'The open positions listed above cannot be closed from this page.' : 'No open positions match this filter.'" />
                     <template v-else>
                         <div class="ot-tablewrap">
                             <table class="ot-table">
@@ -229,7 +242,7 @@
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    <tr v-for="p in reducePreview.Positions" :key="p.InstrumentId + p.Venue">
+                                    <tr v-for="p in reducePreview.Positions" :key="(p.AccountId ?? '') + p.InstrumentId + p.Venue">
                                         <td>{{ p.DisplayName }}</td>
                                         <td>
                                             <span class="ot-chip" :class="envClass(p.Environment)">{{ p.Environment }}</span>
@@ -448,6 +461,7 @@ async function previewReduce() {
 }
 
 async function executeReduce() {
+    const previewed: any[] = reducePreview.value?.Positions ?? [];
     busy.value = true;
     try {
         const outcome = await post<any>('/risk/reduce/execute', {
@@ -456,10 +470,26 @@ async function executeReduce() {
         reducePreview.value = null;
         await load();
         await refreshOverview();
+        const results: any[] = outcome.Results ?? [];
+        const skipped: any[] = outcome.Skipped ?? [];
+        const submitted = results.filter(r => r.Submitted).length;
+        const lines = [
+            ...results.filter(r => !r.Submitted).map(r => {
+                const p = previewed.find(x => x.InstrumentId === r.InstrumentId && (r.AccountId == null || x.AccountId === r.AccountId));
+                return `${p?.DisplayName ?? 'A position'}${r.AccountId ? ` on ${r.AccountId}` : ''}: ${r.Message || 'not submitted'}`;
+            }),
+            ...skipped.map(p => `${p.DisplayName} on ${p.AccountId || p.Venue}: ${p.Skip}`),
+        ];
+        const list = document.createElement('ul');
+        list.style.cssText = 'margin: 10px 0 0; padding-left: 18px; text-align: left; font-size: 13px';
+        for (const line of lines) list.appendChild(document.createElement('li')).textContent = line;
+        const summary = document.createElement('div');
+        summary.append(`${submitted} of ${outcome.Requested} closing order(s) submitted through the risk engine.`);
+        if (lines.length) summary.append(' Still open:', list);
         Swal.fire({
-            title: 'Closing orders submitted',
-            text: `${outcome.Requested} position(s) routed through the risk engine.`,
-            icon: 'success', ...SWAL_THEME,
+            title: !lines.length ? 'Closing orders submitted' : submitted ? 'Not everything is being closed' : 'No closing order was submitted',
+            html: summary,
+            icon: lines.length ? 'warning' : 'success', ...SWAL_THEME,
         });
     } catch (e: any) {
         Swal.fire({ title: 'Reduction refused', text: e?.message, icon: 'error', ...SWAL_THEME });

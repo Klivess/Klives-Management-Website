@@ -18,19 +18,19 @@
           <div v-if="settings" class="msx-form" style="margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--msx-line)">
             <div class="msx-form__row">
               <label for="msx-paused">Scheduled scrapes</label>
-              <button id="msx-paused" class="msx-switch" type="button" role="switch" :aria-checked="!draft.paused" :disabled="!c.allowed.value.run" data-testid="act-paused" :title="draft.paused ? 'Paused: click to resume' : 'On: click to pause'" @click="draft.paused = !draft.paused"></button>
+              <button id="msx-paused" class="msx-switch" type="button" role="switch" :aria-checked="!draft.paused" :disabled="!c.allowed.value.settings" data-testid="act-paused" :title="draft.paused ? 'Paused: click to resume' : 'On: click to pause'" @click="draft.paused = !draft.paused"></button>
             </div>
             <div class="msx-form__row">
               <label>Scrape each source every</label>
               <div class="msx-seg" role="group" aria-label="Interval">
-                <button v-for="hrs in [6, 12, 24, 48]" :key="hrs" class="msx-seg__opt" type="button" :aria-pressed="draft.interval === hrs" :disabled="!c.allowed.value.run" @click="draft.interval = hrs">{{ hrs }} h</button>
+                <button v-for="hrs in [6, 12, 24, 48]" :key="hrs" class="msx-seg__opt" type="button" :aria-pressed="draft.interval === hrs" :disabled="!c.allowed.value.settings" @click="draft.interval = hrs">{{ hrs }} h</button>
               </div>
             </div>
             <div class="msx-form__row">
               <label for="msx-pages">Pages per scrape (12 reels each)</label>
-              <input id="msx-pages" v-model.number="draft.pages" class="msx-input" type="number" min="1" max="500" style="width: 80px" :disabled="!c.allowed.value.run" />
+              <input id="msx-pages" v-model.number="draft.pages" class="msx-input" type="number" min="1" max="500" style="width: 80px" :disabled="!c.allowed.value.settings" />
             </div>
-            <div v-if="dirty && c.allowed.value.run" style="display: flex; gap: 8px; justify-content: flex-end">
+            <div v-if="dirty && c.allowed.value.settings" style="display: flex; gap: 8px; justify-content: flex-end">
               <button class="msx-btn msx-btn--sm msx-btn--ghost" type="button" @click="reset">Cancel</button>
               <button class="msx-btn msx-btn--sm msx-btn--light" type="button" :disabled="!!c.pending.settings || !validPages" data-testid="act-save" @click="save">Save</button>
             </div>

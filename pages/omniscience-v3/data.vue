@@ -113,6 +113,8 @@
             </table>
             <template #footer>
                 <div class="keys">
+                    <p v-if="restoring" class="omni-wrap" role="status" data-testid="restoring">Restoring to <span class="omni-mono">{{ restoring }}</span>. This can take many minutes; do not use the files before it is done.</p>
+                    <p v-if="restoreError" class="omni-wrap neg" role="alert" data-testid="restore-error">{{ restoreError }}</p>
                     <p v-if="restored" class="omni-wrap" data-testid="restored">Restored {{ restored.files.length }} files to <span class="omni-mono">{{ restored.folder }}</span>. {{ restored.note }}</p>
                     <form class="omni-row" @submit.prevent="exportKey()">
                         <input v-model="keyForm.passphrase" class="omni-input grow" type="password" autocomplete="new-password" placeholder="Passphrase (12+ characters)" aria-label="Passphrase to protect the exported key" />
@@ -139,9 +141,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref } from 'vue';
 import { useRoute } from 'vue-router';
-import { OMNI_BASE, omniGet, omniPost, omniPostText } from '~/scripts/omniscience/api';
+import { OMNI_BASE, omniGet, omniParse, omniPost, omniPostText, toOmniError } from '~/scripts/omniscience/api';
 import type {
-    AnalysisOffListDto, AnalysisOnDto, BackupKeyDto, BackupListDto, BackupRequestedDto, ForgetPreviewDto, ForgetRunDto, RestoreDto, RetentionListDto,
+    AnalysisOffListDto, AnalysisOnDto, BackupKeyDto, BackupListDto, BackupRequestedDto, ForgetPreviewDto, ForgetRunDto, JobRecord, RestoreDto, RetentionListDto,
 } from '~/scripts/omniscience/contracts';
 import { omniCount, omniDownload } from '~/scripts/omniscience/format';
 import { omniHumanise } from '~/scripts/omniscience/findings';
@@ -223,10 +225,55 @@ const restored = ref<RestoreDto | null>(null);
 async function backupNow() {
     await run('backup', () => omniPost<BackupRequestedDto>('data/backups/run', {}), r => `Backing up (job #${r.jobId}); it appears here when it is done.`);
 }
+/** The folder a restore job is writing to, and what went wrong with the last one. */
+const restoring = ref<string | null>(null);
+const restoreError = ref('');
+let restorePolling: AbortController | null = null;
+onBeforeUnmount(() => restorePolling?.abort());
+
 async function restore(backupId: string) {
     if (!window.confirm('Decrypt this backup into a new folder on the server? The live stores are not touched.')) return;
     const result = await run('restore', () => omniPost<RestoreDto>('data/backups/restore', { backupId }));
-    if (result) restored.value = result;
+    if (!result) return;
+    restored.value = null;
+    restoreError.value = '';
+    if (result.jobId == null) { restored.value = result; return; } // an older server restores before it answers
+    await followRestore(result, result.jobId);
+}
+
+async function followRestore(started: RestoreDto, jobId: number) {
+    restorePolling?.abort();
+    const mine = new AbortController();
+    restorePolling = mine;
+    restoring.value = started.folder;
+    let misses = 0;
+    try {
+        while (!mine.signal.aborted) {
+            try {
+                const job = await omniGet<JobRecord>('jobs/get', { id: jobId }, mine.signal);
+                misses = 0;
+                if (job.state === 'succeeded') {
+                    const done = omniParse<{ files?: string[]; note?: string }>(job.resultJson);
+                    restored.value = { ...started, files: done?.files ?? [], note: done?.note ?? '' };
+                    return;
+                }
+                if (job.state === 'dead' || job.state === 'cancelled') {
+                    restoreError.value = `The restore ${job.state === 'dead' ? 'failed' : 'was cancelled'}: ${(job.errorMessage ?? 'no reason was recorded').replace(/\.$/, '')}. Do not use the files in ${started.folder}.`;
+                    return;
+                }
+            } catch (caught) {
+                if (mine.signal.aborted) return;
+                // A restore outlasts a short outage; only a run of failures ends the wait.
+                if (++misses >= 10) {
+                    restoreError.value = `Its progress cannot be read: ${toOmniError(caught).message} The restore may still be running; see Jobs.`;
+                    return;
+                }
+            }
+            await new Promise(resolve => setTimeout(resolve, 2000));
+        }
+    } finally {
+        if (restorePolling === mine) { restorePolling = null; restoring.value = null; }
+    }
 }
 
 const keyForm = reactive({ passphrase: '', exported: '', importPassphrase: '' });

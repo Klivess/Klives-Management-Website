@@ -550,19 +550,44 @@ async function confirmDelete() {
 async function onAttachmentPicked(ev: Event) {
   const input = ev.target as HTMLInputElement;
   if (!input.files?.length) return;
-  for (const f of Array.from(input.files)) await uploadAttachment(f);
+  const refused: string[] = [];
+  for (const f of Array.from(input.files)) {
+    const problem = await uploadAttachment(f);
+    if (problem) refused.push(`${f.name}: ${problem}`);
+  }
   input.value = '';
   await loadProject();
+  if (refused.length) {
+    const list = document.createElement('div');
+    for (const line of refused) list.appendChild(document.createElement('p')).textContent = line;
+    await Swal.fire({
+      title: refused.length === 1 ? 'A file was not attached' : `${refused.length} files were not attached`,
+      html: list, icon: 'error', background: '#161516', color: '#ffffff',
+    });
+  }
 }
 
-async function uploadAttachment(file: File) {
+/** Resolves to why the file was not stored, or null. */
+async function uploadAttachment(file: File): Promise<string | null> {
   const params = new URLSearchParams({
     projectID: projectId,
     fileName: file.name,
     contentType: file.type || 'application/octet-stream',
   });
-  const buf = await file.arrayBuffer();
-  await RequestPOSTFromKliveAPI(`/stratum/attachments/upload?${params.toString()}`, buf, false, false);
+  try {
+    const buf = await file.arrayBuffer();
+    const res = await RequestPOSTFromKliveAPI(`/stratum/attachments/upload?${params.toString()}`, buf, false, false);
+    if (res.ok) return null;
+    const text = (await res.text()).trim();
+    let body: any = null;
+    try { body = JSON.parse(text); } catch { /* plain text */ }
+    if (res.status === 413 && (!text || body?.maxBodyBytes)) {
+      return `This file is over the ${Math.round((body?.maxBodyBytes ?? 100 * 1024 * 1024) / (1024 * 1024))} MB limit.`;
+    }
+    return body?.error || (body || !text ? `The server answered ${res.status}.` : text);
+  } catch (error) {
+    return error instanceof Error ? error.message : 'The upload failed.';
+  }
 }
 
 async function deleteAttachment(attachmentID: string) {

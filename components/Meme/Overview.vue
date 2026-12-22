@@ -242,7 +242,8 @@ const nextScrape = computed(() => {
 
 const canAct = (a: MsIssueAction) => {
   if (a.kind === 'pause-sources') return c.allowed.value.manage;
-  if (a.kind === 'check-providers' || a.kind === 'resume-schedule') return c.allowed.value.run;
+  if (a.kind === 'check-providers') return c.allowed.value.run;
+  if (a.kind === 'resume-schedule') return c.allowed.value.settings;
   return true;
 };
 

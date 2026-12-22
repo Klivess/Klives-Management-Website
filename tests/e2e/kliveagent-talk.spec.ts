@@ -224,6 +224,25 @@ test('a spoken conversation runs over WebRTC with GPT-Live, and KliveAgent answe
     await expect(page.getByTestId('talk-toggle')).toHaveClass(/is-resumable/, { timeout: 30_000 });
 });
 
+test('a session the server ends at one of its limits switches talk mode off and says so', async ({ page }) => {
+    await openDashboard(page, 'Klives');
+    await installFakeLive(page);
+    const server = await mockVoiceSocket(page);
+    await openKliveAgent(page);
+    await expect(page.getByTestId('talk-toggle')).toBeEnabled({ timeout: 30_000 });
+    await page.getByTestId('talk-toggle').click();
+    await expect(page.getByTestId('talk-bar')).toBeVisible({ timeout: 15_000 });
+    await expect.poll(() => server.offers.length, { timeout: 15_000 }).toBe(1);
+    server.socket!.send(JSON.stringify({ t: 'live' }));
+
+    server.socket!.send(JSON.stringify({ t: 'closed', reason: 'close_requested' }));
+    await expect(page.getByText('Talk mode stopped: Nobody spoke for a while')).toBeVisible();
+    await expect(page.getByTestId('talk-bar')).toHaveCount(0);
+    // No fresh session is opened behind his back.
+    await page.waitForTimeout(3_000);
+    expect(server.offers).toHaveLength(1);
+});
+
 test('a voice the server cannot start is reported, not retried forever', async ({ page }) => {
     await openDashboard(page, 'Klives');
     await page.routeWebSocket(/\/kliveagent\/voice/, ws => {

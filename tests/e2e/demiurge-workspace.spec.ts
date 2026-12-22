@@ -207,6 +207,26 @@ test('autonomy limits save as hard rules the server enforces', async ({ page }) 
   await expect(page.getByRole('button', { name: 'Saved' })).toBeDisabled();
 });
 
+test('workers get the host shell only from a switch of their own, which an older server does not have', async ({ page }) => {
+  const state = await workspace(page);
+  await page.goto('/demiurge/storefront?tab=settings');
+  const commander = page.getByLabel('Host shell and scripts');
+  const workers = page.getByLabel('Host shell for workers too');
+  await expect(commander).toBeChecked();
+  await expect(workers).toHaveCount(0);
+
+  state.settings.allowWorkerHostShell = false;
+  await page.reload();
+  await expect(workers).not.toBeChecked();
+  await expect(page.getByText('for the Commander. Workers use')).toBeVisible();
+  await commander.uncheck();
+  await expect(workers).toBeDisabled();
+  await commander.check();
+  await workers.check();
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect.poll(() => state.mutations.find(m => m.path === '/demiurge/settings/update')?.body).toEqual({ stewardID: 'storefront', allowWorkerHostShell: true });
+});
+
 test('the computers page shows the whole fleet and repairs gently', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1600, height: 1000 });
   const state = await workspace(page);

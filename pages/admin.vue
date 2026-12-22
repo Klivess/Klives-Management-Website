@@ -50,10 +50,13 @@
 
       <!-- ── update in progress ── -->
       <div v-if="deploy.phase !== 'idle'" class="adm-banner" :data-tone="deployTone" role="status" data-testid="adm-deploy-banner">
-        <AdminIcon class="adm-banner__mark" :name="deploy.phase === 'back' ? 'check-circle' : deploy.phase === 'refused' ? 'octagon-x' : 'deploy'" />
+        <AdminIcon class="adm-banner__mark" :name="deploy.phase === 'back' ? 'check-circle' : deployStopped ? 'octagon-x' : 'deploy'" />
         <div class="adm-banner__text">
           <div class="adm-banner__title">{{ deployTitle }}</div>
           <div class="adm-banner__detail">{{ deployDetail }}</div>
+          <ul v-if="deploy.lines.length" class="adm-banner__lines">
+            <li v-for="line in deploy.lines" :key="line">{{ line }}</li>
+          </ul>
           <div v-if="deployBusy" class="adm-progress" :class="{ 'adm-progress--unknown': typicalRestart == null }">
             <span class="adm-progress__fill" :style="typicalRestart != null ? { transform: `scaleX(${deployProgress})` } : {}"></span>
           </div>
@@ -282,7 +285,7 @@
     <AdminDialog
       :open="deployOpen"
       title="Update Omnipotent"
-      sub="Stops the process, pulls master, rebuilds and starts it again."
+      sub="Pulls master, stops the process, rebuilds and starts it again."
       icon="deploy"
       tone="warn"
       testid="deploy-dialog"
@@ -477,14 +480,16 @@ const deployAhead = computed(() => {
 });
 /** Long past the usual restart time: say so instead of spinning quietly. */
 const deployOverdue = computed(() => deployBusy.value && deployElapsed.value > Math.max(600, (typicalRestart.value ?? 300) * 2.5));
+const deployStopped = computed(() => deploy.value.phase === 'refused' || deploy.value.phase === 'failed');
 const deployTone = computed<Tone>(() => {
   if (deploy.value.phase === 'back') return 'ok';
-  if (deploy.value.phase === 'refused') return 'crit';
+  if (deployStopped.value) return 'crit';
   return deployOverdue.value ? 'warn' : 'info';
 });
 const deployTitle = computed(() => {
   if (deploy.value.phase === 'back') return 'Omnipotent is back';
   if (deploy.value.phase === 'refused') return 'The update did not start';
+  if (deploy.value.phase === 'failed') return 'The update failed';
   return deployOverdue.value ? 'The update is taking longer than usual' : 'Updating Omnipotent';
 });
 const deployDetail = computed(() => {

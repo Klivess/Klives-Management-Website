@@ -120,7 +120,7 @@ export const REVIEW_KINDS: { value: string; label: string; help: string }[] = [
     { value: 'contradiction', label: 'Contradiction', help: 'Two facts that cannot both be true.' },
     { value: 'possible_change', label: 'Possible change', help: 'Something that may have changed (a move, a new job).' },
     { value: 'age_conflict', label: 'Age conflict', help: 'Statements about someone’s age disagree.' },
-    { value: 'age_evidence', label: 'Age evidence', help: 'A statement that could make someone under 18.' },
+    { value: 'age_evidence', label: 'Age evidence', help: 'A statement about how old someone is.' },
     { value: 'flapping', label: 'Keeps changing', help: 'A fact that keeps switching between values.' },
     { value: 'rejected_resurfaced', label: 'Rejected, seen again', help: 'Something you rejected has new evidence.' },
     { value: 'unproven', label: 'Unproven', help: 'A claim the checks could not prove.' },

@@ -6,7 +6,7 @@ import type { PersonNamesDto, Selection, StreamEventDto, V3StatusDto } from '~/s
 import { omniAge, omniInstant, omniUtcIso, type OmniLens } from '~/scripts/omniscience/format';
 
 /**
- * Shared state and data plumbing for the Omniscience v3 pages. Everything exported here is
+ * Shared state and data plumbing for the Omniscience pages. Everything exported here is
  * prefixed `useOmni…` because Nuxt auto-imports composables site-wide.
  */
 

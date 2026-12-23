@@ -19,7 +19,6 @@
         <OmniscienceV3Panel title="Look back" :subtitle="hint" flush :loading="!!query && facts.loading.value" :error="query ? facts.error.value : null"
                             :has-data="facts.items.value.length > 0" :empty="!facts.items.value.length" :empty-kind="query ? 'filtered' : 'empty'"
                             :empty-title="emptyTitle" :empty-text="emptyText" what="These facts"
-                            :footnote="restricted ? 'They are, or may be, under 18: restricted facts and anything worked out about them are left out, at every date.' : undefined"
                             @retry="facts.reload()">
             <table class="omni-table compact" data-testid="lookback-table">
                 <thead><tr><th>Kind</th><th>What</th><th>Value</th><th>Status</th><th class="num">Confidence</th><th>When</th><th>How we know</th><th>First said</th><th>On record since</th></tr></thead>
@@ -86,7 +85,6 @@ const { zone, lens, at, now } = useOmniTime();
 const { state: look, reset, activeCount } = useOmniUrlState({ look: '', lookOn: '', lookStatus: '' });
 const dated = computed(() => look.look !== '');
 const today = computed(() => (now.value ? at(now.value).slice(0, 10) : ''));
-const restricted = ref(false);
 
 /** The last minute of the chosen day in the time lens's zone: "on the 14th" means by the end of the 14th. */
 const instant = computed<number | null>(() => {
@@ -110,7 +108,6 @@ const facts = useOmniPaged<KnowledgeFactDto, string>(async (cursor, signal) => {
     const q = query.value;
     if (!q) return { items: [], nextCursor: null };
     const page = await omniGet<KnowledgeFactsPageDto>('knowledge/facts', { person: props.personId, ...q, cursor, limit: 100 }, signal);
-    restricted.value = page.minorRestricted;
     return page;
 });
 useOmniDebounced(() => JSON.stringify(query.value), () => { void facts.reload(); }, 50);

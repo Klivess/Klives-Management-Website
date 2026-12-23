@@ -58,27 +58,22 @@ const ENTRIES: Entry[] = [
     { prefix: '/schemery/omniblox', label: 'OmniBlox', rule: anyOf('omniblox.') },
 
     { prefix: '/omniscience', label: 'Omniscience', rule: anyOf('omniscience.') },
-    { prefix: '/omniscience-search', label: 'Omniscience', rule: anyOf('omniscience.') },
-    { prefix: '/omniscience-explore', label: 'Omniscience explorer', rule: anyOf('omniscience.') },
-    { prefix: '/omniscience-review', label: 'Omniscience review', rule: anyOf('omniscience.') },
-    { prefix: '/omniscience-person', label: 'Omniscience', rule: anyOf('omniscience.') },
-    { prefix: '/omniscience-v3', label: 'Omniscience v3', rule: anyOf('omniscience.') },
-    { prefix: '/omniscience-v3/playbooks', label: 'Omniscience playbooks', rule: anyOf('omniscience.tactics.run') },
-    { prefix: '/omniscience-v3/cohorts', label: 'Omniscience cohorts', rule: anyOf('omniscience.persons.read') },
-    { prefix: '/omniscience-v3/people', label: 'Omniscience people', rule: anyOf('omniscience.persons.read') },
-    { prefix: '/omniscience-v3/communities', label: 'Omniscience communities', rule: anyOf('omniscience.persons.read') },
-    { prefix: '/omniscience-v3/links', label: 'Omniscience links', rule: anyOf('omniscience.messages.read') },
-    { prefix: '/omniscience-v3/signals', label: 'Omniscience signals', rule: anyOf('omniscience.persons.read') },
-    { prefix: '/omniscience-v3/digests', label: 'Omniscience digests', rule: anyOf('omniscience.messages.read') },
-    { prefix: '/omniscience-v3/health', label: 'Omniscience health', rule: anyOf('omniscience.overview.view') },
-    { prefix: '/omniscience-v3/data', label: 'Omniscience data controls', rule: anyOf('omniscience.engine.manage') },
-    { prefix: '/omniscience-v3/ask', label: 'Omniscience questions', rule: anyOf('omniscience.persons.read') },
-    { prefix: '/omniscience-v3/review', label: 'Omniscience review', rule: anyOf('omniscience.persons.read') },
-    { prefix: '/omniscience-v3/agenda', label: 'Omniscience agenda', rule: anyOf('omniscience.persons.read') },
-    { prefix: '/omniscience-v3/replicas', label: 'Omniscience replicas', rule: anyOf('omniscience.replica.read') },
-    { prefix: '/omniscience-v3/images', label: 'Omniscience images', rule: anyOf('omniscience.messages.read') },
-    { prefix: '/omniscience-v3/sources', label: 'Omniscience sources', rule: anyOf('omniscience.sources.view') },
-    { prefix: '/omniscience-v3/quality', label: 'Omniscience Quality Lab', rule: anyOf('omniscience.overview.view') },
+    { prefix: '/omniscience/playbooks', label: 'Omniscience playbooks', rule: anyOf('omniscience.tactics.run') },
+    { prefix: '/omniscience/cohorts', label: 'Omniscience cohorts', rule: anyOf('omniscience.persons.read') },
+    { prefix: '/omniscience/people', label: 'Omniscience people', rule: anyOf('omniscience.persons.read') },
+    { prefix: '/omniscience/communities', label: 'Omniscience communities', rule: anyOf('omniscience.persons.read') },
+    { prefix: '/omniscience/links', label: 'Omniscience links', rule: anyOf('omniscience.messages.read') },
+    { prefix: '/omniscience/signals', label: 'Omniscience signals', rule: anyOf('omniscience.persons.read') },
+    { prefix: '/omniscience/digests', label: 'Omniscience digests', rule: anyOf('omniscience.messages.read') },
+    { prefix: '/omniscience/health', label: 'Omniscience health', rule: anyOf('omniscience.overview.view') },
+    { prefix: '/omniscience/data', label: 'Omniscience data controls', rule: anyOf('omniscience.engine.manage') },
+    { prefix: '/omniscience/ask', label: 'Omniscience questions', rule: anyOf('omniscience.persons.read') },
+    { prefix: '/omniscience/review', label: 'Omniscience review', rule: anyOf('omniscience.persons.read') },
+    { prefix: '/omniscience/agenda', label: 'Omniscience agenda', rule: anyOf('omniscience.persons.read') },
+    { prefix: '/omniscience/replicas', label: 'Omniscience replicas', rule: anyOf('omniscience.replica.read') },
+    { prefix: '/omniscience/images', label: 'Omniscience images', rule: anyOf('omniscience.messages.read') },
+    { prefix: '/omniscience/sources', label: 'Omniscience sources', rule: anyOf('omniscience.sources.view') },
+    { prefix: '/omniscience/quality', label: 'Omniscience Quality Lab', rule: anyOf('omniscience.overview.view') },
     { prefix: '/omnidefence', label: 'OmniDefence', rule: anyOf('omnidefence.') },
     { prefix: '/tripwires', label: 'Tripwires', rule: anyOf('tripwires.') },
 
@@ -110,7 +105,7 @@ const ENTRIES: Entry[] = [
     { prefix: '/createprofile', label: 'New profile', rule: anyOf('profiles.lifecycle.create') },
 ];
 
-// '/omniscience' does not match '/omniscience-search': siblings like that have their own entry.
+// '/omnitrader' does not match '/omnitrader-x': siblings like that have their own entry.
 function matches(path: string, entry: Entry): boolean {
     if (entry.exact) return path === entry.prefix;
     return path === entry.prefix || path.startsWith(`${entry.prefix}/`);

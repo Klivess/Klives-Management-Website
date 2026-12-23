@@ -16,7 +16,8 @@ export default defineNuxtConfig({
     '/profilepage': {ssr: false}, // Disable SSR for profilepage
     '/account': {ssr: false}, // Your sessions and permissions: client-driven, never cached HTML
     '/omnidefence': {ssr: false}, // Live security console is client-driven
-    '/omniscience': {ssr: false}, // Live console: polled, teleported layers, per-browser working set
+    '/omniscience': {ssr: false}, // Client-fetched behind auth, live stream, browser time zones
+    '/omniscience/**': {ssr: false},
     '/kliveagent': {ssr: false}, // Live agent console: long-polled runs, talk mode, per-browser layout
     '/klivecloud': {ssr: false}, // The drive: authenticated thumbnails, tickets, drag and drop, per-browser layout
     '/klivetech': {ssr: false}, // Telemetry needs WebSocket, object URLs and ResizeObserver
@@ -28,8 +29,6 @@ export default defineNuxtConfig({
     '/schemery/omniblox/**': {ssr: false},
     '/omnitrader': {ssr: false}, // Terminal: client-fetched behind auth, persisted per-browser layout, live charts
     '/omnitrader/**': {ssr: false},
-    '/omniscience-v3': {ssr: false}, // v3 engine pages: client-fetched behind auth, live stream, browser time zones
-    '/omniscience-v3/**': {ssr: false},
     // Projects became Demiurge: old /projects links (Discord, bookmarks) keep landing.
     '/projects': {redirect: {to: '/demiurge', statusCode: 301}},
     '/projects/**': {redirect: {to: '/demiurge/**', statusCode: 301}},

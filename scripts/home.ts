@@ -166,6 +166,7 @@ export interface HomeSources {
   mailCode?: MailCode | null;
   cloud?: any;
   omniscience?: any;
+  omniscienceAlerts?: any;
   games?: any;
   gadgets?: any[] | null;
   linkAgents?: any[] | null;
@@ -480,16 +481,21 @@ export function cloudPulse(drive: any): HomePulse | null {
   };
 }
 
-export function omnisciencePulse(stats: any): HomePulse | null {
-  if (!stats) return null;
-  const alerts = n0(stats.radar_alerts_24h ?? stats.radarAlerts);
+export function omnisciencePulse(status: any, alerts?: any): HomePulse | null {
+  if (!status && !alerts) return null;
+  const unseen = num(alerts?.unseen);
+  const failed = status?.phase === 'Failed';
+  const dead = arr(status?.lanes).reduce((sum: number, lane: any) => sum + n0(lane?.dead), 0);
+  const findings: HomeFinding[] = [];
+  if (failed) findings.push({ id: 'omniscience:engine', system: 'Omniscience', tone: 'crit', title: 'Omniscience failed to start', detail: clip(status.failure || 'The service log has the details.', 90), href: '/omniscience/engine' });
+  if (dead) findings.push({ id: 'omniscience:jobs', system: 'Omniscience', tone: 'warn', title: `${plural(dead, 'job')} failed every attempt`, href: '/omniscience/jobs?state=dead' });
+  if (unseen) findings.push({ id: 'omniscience:alerts', system: 'Omniscience', tone: 'info', title: plural(unseen, 'new alert'), href: '/omniscience/signals' });
   return {
     id: 'omniscience', label: 'Omniscience', icon: 'intel', href: '/omniscience',
-    tone: alerts ? 'warn' : 'ok',
-    value: fmtInt(alerts), unit: alerts === 1 ? 'radar alert, 24 h' : 'radar alerts, 24 h',
-    line: `${fmtCompact(stats.messages ?? 0)} messages · ${fmtCompact(stats.persons ?? 0)} people`,
-    foot: stats.tracked != null ? `${fmtInt(stats.tracked)} tracked · ${fmtInt(stats.facts_active ?? 0)} facts` : undefined,
-    findings: alerts ? [{ id: 'omniscience:radar', system: 'Omniscience', tone: 'info', title: `${plural(alerts, 'radar alert')} in the last day`, href: '/omniscience?view=review&tab=mentions' }] : [],
+    tone: failed ? 'crit' : unseen || dead || (status && status.phase !== 'Ready') ? 'warn' : 'ok',
+    value: unseen == null ? '—' : fmtInt(unseen), unit: unseen === 1 ? 'new alert' : 'new alerts',
+    line: !status ? 'Alerts and replies' : status.phase === 'Ready' ? `Engine ready · ${plural(arr(status.modules).length, 'module')}` : status.phase === 'Starting' ? `Starting: ${str(status.stage)}` : `Engine: ${str(status.phase).toLowerCase()}`,
+    findings,
   };
 }
 
@@ -570,7 +576,7 @@ export function buildPulses(sources: HomeSources, now: number): HomePulse[] {
     defencePulse(sources.defence, !!sources.defencePending),
     mailPulse(sources.mail, sources.mailCode ?? null, now),
     cloudPulse(sources.cloud),
-    omnisciencePulse(sources.omniscience),
+    omnisciencePulse(sources.omniscience, sources.omniscienceAlerts),
     gamesPulse(sources.games),
     techPulse(sources.gadgets),
     linkPulse(sources.linkAgents),
@@ -665,7 +671,7 @@ export const HOME_PAGES: HomePage[] = [
   { path: '/schemery/omnigram', label: 'OmniGram', icon: 'gram', group: 'Schemes', about: 'Instagram autopilot', keywords: 'instagram' },
   { path: '/schemery/omnitube', label: 'OmniTube', icon: 'tube', group: 'Schemes', about: 'Not built yet', keywords: 'youtube' },
   { path: '/schemes', label: 'All schemes', icon: 'schemes', group: 'Schemes', about: 'Every scheme on one page', keywords: 'overview' },
-  { path: '/omniscience', label: 'Omniscience', icon: 'intel', group: 'Intel', about: 'People, messages and the radar', keywords: 'intel radar people' },
+  { path: '/omniscience', label: 'Omniscience', icon: 'intel', group: 'Intel', about: 'People, messages and alerts', keywords: 'intel radar people' },
   { path: '/omnidefence', label: 'OmniDefence', icon: 'defence', group: 'Intel', about: 'Requests, addresses and blocks', keywords: 'security firewall block ip' },
   { path: '/tripwires', label: 'Tripwires', icon: 'zap', group: 'Intel', about: 'Canary links and who touched them', keywords: 'canary trap' },
   { path: '/admin', label: 'Admin', icon: 'server', group: 'Ops', about: 'Server vitals, services and deploys', keywords: 'server services restart deploy' },

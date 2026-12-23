@@ -9,7 +9,7 @@
                         <circle cx="8" cy="8" r="2.1" fill="currentColor" stroke="none" /><ellipse cx="8" cy="8" rx="6.6" ry="3.4" /><ellipse cx="8" cy="8" rx="3.4" ry="6.6" opacity="0.55" />
                     </svg>
                 </span>
-                <b>Omniscience</b><small>v3 · shadow</small>
+                <b>Omniscience</b>
             </NuxtLink>
             <button class="omni-find omni-cmd" type="button" aria-label="Find a page, a person or a tactic" @click="palette = true">
                 <span aria-hidden="true">⌕</span><span class="what">Find a page, a person, a tactic…</span><kbd>Ctrl K</kbd>
@@ -193,7 +193,6 @@ const phaseTone = computed(() => {
         case 'Ready': return 'ok';
         case 'Starting': case 'Stopping': return 'warn';
         case 'Failed': return 'bad';
-        case 'Disabled': return '';
         default: return statusError.value ? 'bad' : '';
     }
 });
@@ -205,16 +204,14 @@ const banner = computed(() => {
         if (!statusError.value) return null;
         if (statusError.value.kind === 'forbidden')
             return { tone: 'warn', glyph: '🔒', title: 'You cannot see the engine status.', detail: statusError.value.message };
-        return { tone: '', glyph: '⚠', title: 'Omniscience v3 is not answering.', detail: statusError.value.message };
+        return { tone: '', glyph: '⚠', title: 'Omniscience is not answering.', detail: statusError.value.message };
     }
-    if (s.phase === 'Disabled')
-        return { tone: 'info', glyph: 'ℹ', title: 'Omniscience v3 is installed but switched off.', detail: 'Set OmniscienceV3_ShadowEnabled to true to run it in shadow mode beside the current service.' };
     if (s.phase === 'Starting')
-        return { tone: 'warn', glyph: '…', title: 'Omniscience v3 is starting.', detail: `Stage: ${s.stage}. Pages fill in once it is ready.` };
+        return { tone: 'warn', glyph: '…', title: 'Omniscience is starting.', detail: `Stage: ${s.stage}. Pages fill in once it is ready.` };
     if (s.phase === 'Failed')
-        return { tone: '', glyph: '⚠', title: 'Omniscience v3 failed to start.', detail: `${s.failure ?? 'No reason was recorded.'} The service log has the details.` };
+        return { tone: '', glyph: '⚠', title: 'Omniscience failed to start.', detail: `${s.failure ?? 'No reason was recorded.'} The service log has the details.` };
     if (s.phase === 'Stopping')
-        return { tone: 'warn', glyph: '…', title: 'Omniscience v3 is stopping.', detail: 'The server is shutting the engine down.' };
+        return { tone: 'warn', glyph: '…', title: 'Omniscience is stopping.', detail: 'The server is shutting the engine down.' };
     return null;
 });
 
@@ -366,4 +363,4 @@ onBeforeUnmount(() => {
 });
 </script>
 
-<style lang="scss" src="~/assets/scss/omniscience-v3.scss"></style>
+<style lang="scss" src="~/assets/scss/omniscience.scss"></style>

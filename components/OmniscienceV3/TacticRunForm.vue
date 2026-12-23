@@ -5,7 +5,6 @@
             <span class="omni-chip">{{ tactic.category }}</span>
             <span class="omni-chip">{{ tactic.lane }}</span>
             <span class="omni-muted">usually {{ omniDuration(tactic.typicalDurationMs) }}<template v-if="tactic.typicalLlmCalls"> · about {{ tactic.typicalLlmCalls }} LLM call{{ tactic.typicalLlmCalls === 1 ? '' : 's' }}</template></span>
-            <span v-if="tactic.minorRestriction" class="omni-chip violet" title="Refused for anyone the minor-safety guard covers">minor-restricted</span>
         </div>
 
         <div v-if="!permitted" class="omni-banner warn" role="note">

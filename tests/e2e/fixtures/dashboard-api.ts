@@ -451,8 +451,10 @@ function responseForPath(pathWithQuery: string, role: DashboardRole, overrides: 
         Tarpitted: 1,
         Watched: 6,
       };
-    case '/omniscience/stats/overview':
-      return { Persons: 42, Messages: 20_000, RadarAlerts: 2, radarAlerts: 2, radar_alerts_24h: 2 };
+    case '/omniscience/v3/status':
+      return { phase: 'Ready', stage: 'Ready', failure: null, lanes: [{ lane: 'Llm', queued: 0, leased: 0, succeeded: 9, dead: 0, cancelled: 0 }], modules: [{ moduleId: 'signals' }, { moduleId: 'knowledge' }] };
+    case '/omniscience/v3/signals/alerts':
+      return { items: [], nextCursor: null, unseen: 2 };
     case '/klivetech/GetAllGadgets':
       return [
         { gadgetID: 'gadget-1', name: 'Desk display', connected: true, IsConnected: true, isOnline: true },

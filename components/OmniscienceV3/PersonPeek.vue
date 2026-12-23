@@ -9,7 +9,6 @@
                     <span class="omni-chip" :class="d.tier === 'tracked' ? 'ok' : d.tier === 'watch' ? 'warn' : ''">{{ d.tier }}</span>
                     <span v-if="d.isSelf" class="omni-chip">you</span>
                     <span v-if="d.pinned" class="omni-chip" title="Pinned">★ pinned</span>
-                    <span v-if="d.restricted" class="omni-chip warn" title="Under 18, or may be: routine and identity details are not shown">minor</span>
                 </span>
             </div>
 
@@ -27,7 +26,7 @@
                 <div class="omni-axis"><span>{{ days[0]!.day }}</span><span>{{ days[days.length - 1]!.day }}</span></div>
             </section>
 
-            <section v-if="!d.restricted && d.facts.length" class="omni-section" data-testid="peek-facts">
+            <section v-if="d.facts.length" class="omni-section" data-testid="peek-facts">
                 <h4>Known</h4>
                 <ul class="facts">
                     <li v-for="f in d.facts.slice(0, 6)" :key="f.assertionId">
@@ -36,7 +35,6 @@
                     </li>
                 </ul>
             </section>
-            <p v-else-if="d.restricted" class="omni-muted omni-section">They are, or may be, under 18: routine, facts about who they are and look-alikes are not shown.</p>
 
             <section v-if="d.partners.length" class="omni-section">
                 <h4>Talks most with</h4>

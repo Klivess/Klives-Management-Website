@@ -2,7 +2,6 @@
     <div data-testid="person-knowledge">
         <div class="omni-row head">
             <template v-if="p">
-                <span v-if="p.minorRestricted" class="omni-chip warn" title="Routine patterns, inferences and identity facts are not kept for someone who is, or may be, under 18">under 18 or may be: restricted facts are not kept</span>
                 <span v-if="p.backlogPending" class="omni-chip info">more messages waiting to be read</span>
                 <span class="omni-muted">{{ omniCount(p.coveredMessages) }} messages read · last read <OmniscienceV3Time :ms="p.lastExtractMs" mode="age" /> · prompt {{ p.promptVersion }}</span>
             </template>
@@ -36,7 +35,7 @@
 
         <div class="omni-grid two">
             <OmniscienceV3Panel title="Worked out, not stated" flush :loading="profile.loading.value" :error="profile.error.value" :has-data="!!p" :empty="!!p && !p.inferences.length"
-                                empty-title="No inferences" :empty-text="p?.minorRestricted ? 'Nothing is inferred about someone who is, or may be, under 18.' : 'An inference is a conclusion drawn from stated facts. It is always labelled as one.'">
+                                empty-title="No inferences" empty-text="An inference is a conclusion drawn from stated facts. It is always labelled as one.">
                 <ul v-if="p" class="plain">
                     <li v-for="f in p.inferences" :key="f.assertionId" class="clickable" @click="openFact = f.assertionId">
                         <span>{{ f.attributeTitle }}: <strong>{{ f.value }}</strong></span>
@@ -94,11 +93,8 @@
         <OmniscienceV3Panel title="Age" :loading="age.loading.value" :error="age.error.value" :has-data="!!age.data.value" what="The age band" @retry="age.refresh()">
             <template v-if="age.data.value">
                 <div class="omni-row" data-testid="age-band">
-                    <span class="omni-chip" :class="age.data.value.restricted ? 'warn' : 'ok'">{{ omniHumanise(age.data.value.band) }}</span>
+                    <span class="omni-chip">{{ omniHumanise(age.data.value.band) }}</span>
                     <span v-if="age.data.value.markedMinorByKlives" class="omni-chip warn">you marked them as under 18</span>
-                    <span class="omni-muted">{{ age.data.value.restricted
-                        ? 'Treated as under 18: no replica, no face labels, no alert about them, no routine patterns or identity facts.'
-                        : 'Nothing says they are under 18.' }}</span>
                 </div>
                 <table v-if="age.data.value.statements.length" class="omni-table compact statements">
                     <thead><tr><th>Said</th><th>Kind</th><th>Status</th><th>When</th><th v-if="canReview"></th></tr></thead>
@@ -135,7 +131,7 @@ import { useOmniAction, useOmniResource, useOmniTime } from '~/composables/useOm
 /**
  * What the knowledge layer holds about one person: stated facts by category with their status and
  * confidence, what was only inferred (always labelled), open guesses, the names people use for
- * them, what they mention, and the age band that switches the minor guard on.
+ * them, what they mention, and what was said about their age.
  */
 const props = defineProps<{ personId: string; canReview: boolean; canAnalyse: boolean }>();
 

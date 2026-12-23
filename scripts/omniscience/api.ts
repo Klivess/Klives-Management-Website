@@ -1,7 +1,7 @@
 import { BuildKliveHeaders, BuildKliveWsUrl, KliveAPIUrl, RequestGETFromKliveAPI, RequestPOSTFromKliveAPI, RequestPUTFromKliveAPI } from '~/scripts/APIInterface';
 
 /**
- * The one client for the Omniscience v3 API. Every page goes through it, so there is a single
+ * The one client for the Omniscience API. Every page goes through it, so there is a single
  * place that knows the route prefix, the error contract and how a request is cancelled.
  *
  * Errors are classified, never thrown as raw text: a caller renders `error.kind`
@@ -12,17 +12,17 @@ import { BuildKliveHeaders, BuildKliveWsUrl, KliveAPIUrl, RequestGETFromKliveAPI
 
 /** API route prefix on the server. */
 export const OMNI_API = '/omniscience/v3';
-/** Page route prefix on the site (renamed to `/omniscience` at cutover). */
-export const OMNI_BASE = '/omniscience-v3';
+/** Page route prefix on the site. */
+export const OMNI_BASE = '/omniscience';
 
 export type OmniErrorKind =
-    | 'disabled' | 'starting' | 'failed' | 'unavailable'   // the engine is not serving
+    | 'starting' | 'failed' | 'unavailable'   // the engine is not serving
     | 'forbidden'                                          // signed in, not allowed
     | 'not_found' | 'not_built'                            // nothing there (yet)
     | 'bad_request' | 'conflict' | 'refused' | 'confirmation_required'
     | 'network' | 'internal' | 'aborted';
 
-const KNOWN = new Set<string>(['disabled', 'starting', 'failed', 'unavailable', 'forbidden', 'not_found', 'not_built',
+const KNOWN = new Set<string>(['starting', 'failed', 'unavailable', 'forbidden', 'not_found', 'not_built',
     'bad_request', 'conflict', 'refused', 'confirmation_required', 'internal']);
 
 export class OmniApiError extends Error {
@@ -33,7 +33,7 @@ export class OmniApiError extends Error {
 
     /** The engine itself is not answering (as opposed to this one request being wrong). */
     get engineDown(): boolean {
-        return this.kind === 'disabled' || this.kind === 'starting' || this.kind === 'failed' || this.kind === 'unavailable';
+        return this.kind === 'starting' || this.kind === 'failed' || this.kind === 'unavailable';
     }
 }
 
@@ -112,8 +112,8 @@ async function fail(res: Response, route: string): Promise<never> {
         throw new OmniApiError('forbidden', String(body?.message || 'You do not have permission for this.'), res.status, route);
     }
     if (res.status === 404) {
-        // No such route: an older server, or v3 is not part of this build.
-        throw new OmniApiError('unavailable', 'This server does not serve Omniscience v3 here yet.', 404, route);
+        // No such route: an older server than this site.
+        throw new OmniApiError('unavailable', 'This server does not serve Omniscience here yet.', 404, route);
     }
     if (res.status === 504 || res.status === 0) {
         throw new OmniApiError('network', 'The server could not be reached.', res.status, route);

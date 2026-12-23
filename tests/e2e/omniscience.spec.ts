@@ -1,398 +1,509 @@
 import { expect, test, type Page } from '@playwright/test';
-import { openOmniscience, type OmniscienceApiMock } from './fixtures/omniscience-api';
+import { BOOT, NOW, V3, closePick, loadPage, mockV3, pickById } from './fixtures/omniscience-api';
+import { omniLegacyLink } from '../../scripts/omniscience/legacyLinks';
+import { omniAge, omniCsv, omniDuration, omniInstant, omniMsToZonedInput, omniZonedToMs } from '../../scripts/omniscience/format';
 
-/**
- * The Omniscience console against a fake server shaped like production (fixtures/omniscience-api.ts).
- * What it must do: say what needs Klives at a glance, get to any person in a keystroke or two, show
- * the messages behind what it claims, and ask the server for little (the old page made eight reads
- * every 90 seconds, hidden tabs included, and swallowed a briefing that never arrived).
- */
+/** Omniscience engine pages against a contract-typed mock; screenshots land in test-results/omniscience/. */
 
 const SHOTS = 'test-results/omniscience';
-const posts = (api: OmniscienceApiMock, path: string) => api.posts.filter(post => post.path === path);
-const omniGets = (api: OmniscienceApiMock) => api.directGets.filter(path => path.startsWith('/omniscience/'));
+const BASE = '/omniscience';
 
 test.describe.configure({ timeout: 150_000 });
 
-async function hide(page: Page, hidden: boolean) {
-  await page.evaluate(value => {
-    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (value ? 'hidden' : 'visible') });
-    document.dispatchEvent(new Event('visibilitychange'));
-  }, hidden);
-}
+test.beforeEach(async ({ context }) => {
+    const origin = new URL(process.env.PLAYWRIGHT_BASE_URL ?? `http://127.0.0.1:${process.env.PLAYWRIGHT_PORT ?? '4173'}`).origin;
+    await context.addCookies([{ name: 'km_session', value: 'kms_e2e', url: origin }]);
+});
 
 async function shot(page: Page, name: string) {
-  await page.waitForTimeout(250);
-  await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true });
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true });
 }
 
-async function expectNoHorizontalOverflow(page: Page) {
-  const report = await page.evaluate(() => {
-    const client = document.documentElement.clientWidth;
-    const offenders = [...document.querySelectorAll<HTMLElement>('.omx *')]
-      .filter(element => {
-        const style = getComputedStyle(element);
-        if (style.display === 'none' || style.visibility === 'hidden') return false;
-        // What scrolls inside its own box (the tab row, a wide table) is allowed to be wider than the screen.
-        for (let parent = element.parentElement; parent; parent = parent.parentElement) if (/(auto|scroll)/.test(getComputedStyle(parent).overflowX)) return false;
-        const rect = element.getBoundingClientRect();
-        return rect.width > 0 && rect.right > client + 1;
-      })
-      .slice(0, 8)
-      .map(element => ({ tag: element.tagName.toLowerCase(), className: String(element.className).slice(0, 80), right: Math.round(element.getBoundingClientRect().right) }));
-    return { scroll: document.documentElement.scrollWidth, client, offenders };
-  });
-  expect(report.offenders, JSON.stringify(report)).toEqual([]);
-  expect(report.scroll, JSON.stringify(report)).toBeLessThanOrEqual(report.client + 1);
+/**
+ * Opens a page of the app. The first visit is a real load; later ones in the same test go through
+ * the app's own router, because every full load of the dev server fetches hundreds of unbundled
+ * modules and a long run on Windows eventually exhausts socket buffers (a blank page, not a bug).
+ * The destination still mounts from scratch and reads its state from the URL.
+ */
+async function go(page: Page, path: string) {
+    const mounted = await page.evaluate(() => !!(document.querySelector('#__nuxt') as any)?.__vue_app__).catch(() => false);
+    if (!mounted) { await loadPage(page, path); return; }
+    await page.evaluate(to => (document.querySelector('#__nuxt') as any).__vue_app__.config.globalProperties.$router.push(to), path);
 }
 
-test.describe('Omniscience console', () => {
-  test('the brief says what is held and what needs you, from two batched reads', async ({ page }) => {
-    await page.setViewportSize({ width: 1600, height: 1000 });
-    const api = await openOmniscience(page, { sourceDown: true });
+const card = (page: Page, title: string) => page.locator('.omni-card').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+const posts = (state: Awaited<ReturnType<typeof mockV3>>, sub: string) => state.posts.filter(r => r.path === `${V3}/${sub}`);
 
-    const kpis = page.getByTestId('omx-kpis');
-    await expect(kpis).toContainText('46K');
-    await expect(kpis).toContainText('5.7M');
-    await expect(kpis).toContainText('2 tracked');
-
-    // Worst first: a source that stopped collecting, then the decisions that are waiting.
-    const needs = page.getByTestId('omx-needs').locator('.omx-need');
-    await expect(needs.first()).toContainText('1 source not collecting');
-    await expect(needs.first()).toContainText('klives-alt: token rejected');
-    await expect(page.getByTestId('omx-needs')).toContainText('1 possible same-person link');
-    await expect(page.getByTestId('omx-needs')).toContainText('1 person suggested to track');
-    await expect(page.getByTestId('omx-needs')).toContainText('260 message windows wait for the graph pass');
-    await expect(page.getByTestId('omx-view-review')).toContainText('3');
-
-    await expect(page.getByTestId('omx-working-set')).toContainText('Ada Example');
-    await expect(page.getByTestId('omx-radar')).toContainText('has anyone seen klives today');
-    // The briefing is markdown, shown as text with structure rather than as a wall of symbols.
-    await expect(page.getByTestId('omx-briefing').locator('h1')).toHaveText('Today');
-    await expect(page.getByTestId('omx-briefing').locator('strong')).toHaveText('3 mentions');
-    await expect(page.getByTestId('omx-briefing').locator('li')).toHaveCount(2);
-
-    // Everything above came from two batches and the briefing; nothing was asked for one by one.
-    await expect.poll(() => api.batchCalls.length).toBe(2);
-    expect(omniGets(api)).toEqual(['/omniscience/briefing/preview']);
-    await shot(page, 'brief');
-
-    // A need is a way in.
-    await needs.first().click();
-    await expect(page).toHaveURL(/view=engine/);
-  });
-
-  test('a hidden tab reads nothing and catches up once when it is shown again', async ({ page }) => {
-    // Live, 12 Nov 2026: a tab left open overnight sent the old page's eight reads every 90 s for 11 hours.
-    await page.clock.install({ time: Date.now() });
-    const api = await openOmniscience(page);
-    await expect.poll(() => api.batchCalls.length).toBe(2);
-    await hide(page, true);
-    await page.clock.runFor(6 * 60_000);
-    expect(api.batchCalls.length).toBe(2);
-    await hide(page, false);
-    await expect.poll(() => api.batchCalls.length).toBe(4);
-    await page.clock.runFor(20_000);
-    expect(api.batchCalls.length).toBe(4);
-  });
-
-  test('a briefing that is still being written is said, not left blank', async ({ page }) => {
-    // Live, 14 Nov 2026: 480 of 499 preview reads answered 503 and the old page showed an empty panel.
-    await openOmniscience(page, { briefing: 'warming' });
-    await expect(page.getByTestId('omx-briefing')).toContainText('The briefing is being written');
-  });
-
-  test('people: filter, change a tier in place, pin, peek, and open with the keyboard', async ({ page }) => {
-    await page.setViewportSize({ width: 1600, height: 1000 });
-    const api = await openOmniscience(page, { path: '/omniscience?view=people' });
-    const rows = page.getByTestId('omx-people-table').locator('tbody tr');
-    await expect(rows).toHaveCount(5);
-    await expect(page.getByTestId('omx-people-total')).toHaveText('1–5 of 5');
-
-    await page.getByTestId('omx-people-search').fill('dee');
-    await expect(rows).toHaveCount(2);
-    await expect(page).toHaveURL(/q=dee/);
-    expect(omniGets(api).some(path => path.startsWith('/omniscience/workspace/directory?') && path.includes('search=dee'))).toBe(true);
-    await page.getByTestId('omx-people-search').fill('');
-    await expect(rows).toHaveCount(5);
-
-    const tiers = page.getByRole('group', { name: 'Tier' });
-    await tiers.getByRole('button', { name: 'Tracked' }).click();
-    await expect(rows).toHaveCount(2);
-    await expect(page).toHaveURL(/tier=tracked/);
-    await tiers.getByRole('button', { name: 'All' }).click();
-    await expect(rows).toHaveCount(5);
-
-    await page.getByTestId('omx-person-cy').getByRole('combobox').selectOption('tracked');
-    await expect.poll(() => posts(api, '/omniscience/persons/tier-set').at(-1)?.body).toEqual({ personId: 'cy', tier: 'tracked' });
-    await page.getByTestId('omx-person-bo').getByRole('button', { name: 'Pin Bo Example' }).click();
-    await expect.poll(() => posts(api, '/omniscience/workspace/pins/set').at(-1)?.body).toEqual({ personId: 'bo', pinned: true });
-    await expect(page.getByTestId('omx-person-bo').getByRole('button', { name: 'Unpin Bo Example' })).toBeVisible();
-    await shot(page, 'people');
-
-    // A click on a row peeks; Enter opens the whole dossier.
-    await page.getByTestId('omx-person-ada').locator('td').nth(3).click();
-    const peek = page.getByTestId('omx-peek');
-    await expect(peek).toContainText('Ada Example');
-    await expect(peek).toContainText('Lives in Leeds');
-    await expect(peek).toContainText('night owl');
-    await shot(page, 'peek');
-    await page.keyboard.press('Enter');
-    await expect(page.getByTestId('omx-dossier-name')).toHaveText('Ada Example');
-    await expect(page).toHaveURL(/view=person&id=ada/);
-    await expect(peek).toHaveCount(0);
-  });
-
-  test('two people can be put side by side, and merged when they are one person', async ({ page }) => {
-    const api = await openOmniscience(page, { path: '/omniscience?view=people&q=dee' });
-    const rows = page.getByTestId('omx-people-table').locator('tbody tr');
-    await expect(rows).toHaveCount(2);
-    await page.getByLabel('Select Dee Example', { exact: true }).check();
-    await expect(page.getByTestId('omx-merge')).toBeDisabled();
-    await page.getByLabel('Select Dee E.', { exact: true }).check();
-
-    await page.getByTestId('omx-compare').click();
-    await expect(page.getByTestId('omx-compare-card')).toContainText('1 shared conversations');
-    await expect(page.getByTestId('omx-compare-card')).toContainText('general');
-
-    // The fuller record is the one kept, and nothing happens before a yes.
-    await page.getByTestId('omx-merge').click();
-    await expect(page.getByTestId('omx-dialog')).toContainText('Merge Dee E. into Dee Example?');
-    expect(posts(api, '/omniscience/persons/merge')).toHaveLength(0);
-    await page.getByTestId('omx-dialog-yes').click();
-    await expect.poll(() => posts(api, '/omniscience/persons/merge').at(-1)?.body).toEqual({ keep_person_id: 'dee', merge_person_id: 'dee2' });
-    await expect(rows).toHaveCount(1);
-  });
-
-  test('a dossier: an old link still lands, facts can be added, messages load when asked for', async ({ page }) => {
-    await page.setViewportSize({ width: 1600, height: 1000 });
-    const api = await openOmniscience(page, { path: '/omniscience-person?personId=ada&tab=Knowledge' });
-    await expect(page).toHaveURL(/view=person/);
-    await expect(page).toHaveURL(/tab=knowledge/);
-    await expect(page.getByTestId('omx-dossier-name')).toHaveText('Ada Example');
-
-    const facts = page.getByTestId('omx-facts');
-    await expect(facts).toContainText('Lives in Leeds');
-    await expect(facts).not.toContainText('Lives in Bristol');
-    await page.getByLabel(/Show withdrawn/).check();
-    await expect(facts).toContainText('Lives in Bristol');
-
-    await page.getByTestId('omx-fact-new').fill('Has a cat called Miso');
-    await page.getByRole('button', { name: 'Add what you know' }).click();
-    await expect.poll(() => posts(api, '/omniscience/persons/observe').at(-1)?.body).toEqual({ personId: 'ada', observation: 'Has a cat called Miso', category: 'misc' });
-    await expect(facts).toContainText('Has a cat called Miso');
-
-    await page.getByTestId('omx-tab-summary').click();
-    const dossier = page.getByTestId('omx-dossier');
-    await expect(dossier).toContainText('Surest facts');
-    await expect(dossier).toContainText('night owl');
-    await expect(dossier).toContainText('Big Five');
-    await expect(dossier).toContainText('82%');
-    await shot(page, 'dossier');
-
-    // Their own messages are raw material: read only when the tab is opened.
-    expect(api.requestedPaths.some(path => path.startsWith('/omniscience/persons/messages'))).toBe(false);
-    await page.getByTestId('omx-tab-messages').click();
-    await expect(page.getByTestId('omx-messages')).toContainText('the move to Leeds is finally done');
-    await expect(page.getByTestId('omx-messages')).toContainText('Climbers · #general');
-
-    await page.getByTestId('omx-profile-target').click();
-    await expect.poll(() => posts(api, '/omniscience/persons/profile-targets/set').at(-1)?.search).toContain('enabled=false');
-    await expect(page.getByTestId('omx-profile-target')).toContainText('Profile them');
-    await page.getByTestId('omx-tier').getByRole('button', { name: 'watch' }).click();
-    await expect.poll(() => posts(api, '/omniscience/persons/tier-set').at(-1)?.body).toEqual({ personId: 'ada', tier: 'watch' });
-
-    await page.getByTestId('omx-tab-profile').click();
-    await expect(page.getByTestId('omx-profile').locator('h2', { hasText: 'Who she is' })).toBeVisible();
-    await page.getByTestId('omx-tab-circle').click();
-    await expect(page.getByTestId('omx-graph')).toContainText('Bo Example');
-    await page.getByTestId('omx-tab-replica').click();
-    await expect(page.getByTestId('omx-fidelity')).toContainText('Not measured yet');
-  });
-
-  test('a replica: a failed message goes back in the box, and a failed retrain says the earlier version is in use', async ({ page }) => {
-    await page.setViewportSize({ width: 1600, height: 1000 });
-    await openOmniscience(page, { path: '/omniscience-person?personId=ada&tab=Knowledge' });
-    const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'Authorization, Content-Type, X-Klive-Client, X-Klive-Page', 'access-control-allow-methods': 'GET, POST, OPTIONS' };
-    const status: Record<string, unknown> = { person_id: 'ada', status: 'ready', version: 2, has_dossier: true, last_error: 'The voice pass ran out of budget.', training: false, training_job_id: null };
-    let job: Record<string, unknown> = { status: 'running', stage: 'voice', progress_pct: 40, log: [] };
-    const stored: unknown[] = [];
-    let keepsMessage = false;
-    await page.route('https://klive.dev/omniscience/replica/**', async route => {
-      const request = route.request();
-      if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors, body: '' });
-      const json = (body: unknown, code = 200) => route.fulfill({ status: code, headers: cors, contentType: 'application/json', body: JSON.stringify(body) });
-      switch (new URL(request.url()).pathname) {
-        case '/omniscience/replica/status': return json(status);
-        case '/omniscience/replica/job': return json(job);
-        case '/omniscience/replica/chats': return json([{ chat_id: 7, title: 'Test chat', context_kind: 'auto', as_of_at: null }]);
-        case '/omniscience/replica/chats/messages': return json(stored);
-        case '/omniscience/replica/chats/send':
-          if (keepsMessage) stored.push({ message_id: 1, role: 'user', content: JSON.parse(request.postData()!).message });
-          return json({ error: 'The model did not answer.' }, 500);
-        default: return route.fallback();
-      }
+test.describe('time helpers', () => {
+    test('wall-clock times convert through DST gaps and overlaps', () => {
+        // Ordinary summer time: London is UTC+1.
+        expect(omniZonedToMs('2026-07-01T13:00', 'Europe/London')).toBe(Date.UTC(2026, 6, 1, 12, 0));
+        // Spring forward (01:00 → 02:00 on 29 March 2026): 01:30 does not exist and lands after the jump.
+        expect(omniZonedToMs('2026-03-29T01:30', 'Europe/London')).toBe(Date.UTC(2026, 2, 29, 1, 30));
+        // Autumn back (02:00 → 01:00 on 25 October 2026): 01:30 happens twice; the first one is taken.
+        expect(omniZonedToMs('2026-10-25T01:30', 'Europe/London')).toBe(Date.UTC(2026, 9, 25, 0, 30));
+        // Southern hemisphere, half a world away from the browser's own zone.
+        expect(omniZonedToMs('2026-01-15T09:00', 'Australia/Sydney')).toBe(Date.UTC(2026, 0, 14, 22, 0));
+        expect(omniZonedToMs('2026-07-01T12:00', 'UTC')).toBe(NOW);
+        expect(omniZonedToMs('not a date', 'UTC')).toBeNull();
+        // Round trip through the input format.
+        expect(omniMsToZonedInput(NOW, 'Europe/London')).toBe('2026-07-01T13:00');
+        expect(omniMsToZonedInput(NOW, 'America/New_York')).toBe('2026-07-01T08:00');
     });
-    await page.getByTestId('omx-tab-replica').click();
-    await expect(page.getByTestId('replica-retrain-error')).toHaveText('The last retrain failed: The voice pass ran out of budget. The earlier version is still in use.');
 
-    const panel = page.locator('.replica-panel');
-    const box = panel.getByPlaceholder('Message the simulation…');
-    await box.fill('are you coming on Friday');
-    await panel.getByRole('button', { name: 'Send', exact: true }).click();
-    await expect(panel.locator('.rp-send-error')).toContainText('The model did not answer.');
-    await expect(box).toHaveValue('are you coming on Friday');
-    await expect(panel.locator('.rp-msg.user')).toHaveCount(0);
+    test('instants, ages, durations and CSV', () => {
+        expect(omniInstant(NOW, 'Europe/London')).toBe('2026-07-01 Wed 13:00 BST');
+        expect(omniInstant(NOW, 'UTC', true)).toBe('2026-07-01 Wed 12:00:00 UTC');
+        expect(omniInstant(null, 'UTC')).toBe('—');
+        expect(omniAge(NOW - 90_000, NOW)).toBe('1 m ago');
+        expect(omniAge(NOW + 7_200_000, NOW)).toBe('in 2 h');
+        expect(omniDuration(245_000)).toBe('4 m 05 s');
+        expect(omniCsv(['a', 'b'], [['x,y', 'say "hi"'], [null, 3]])).toBe('a,b\r\n"x,y","say ""hi"""\r\n,3');
+    });
+});
 
-    // An older server stores the message before it generates: it stays in the chat, not in the box.
-    keepsMessage = true;
-    await panel.getByRole('button', { name: 'Send', exact: true }).click();
-    await expect(panel.locator('.rp-msg.user')).toHaveText('are you coming on Friday');
-    await expect(box).toHaveValue('');
-
-    // A retrain started before the page was loaded shows its progress.
-    Object.assign(status, { training: true, training_job_id: 31 });
-    await page.getByTestId('omx-tab-circle').click();
-    await page.getByTestId('omx-tab-replica').click();
-    await expect(panel.locator('.rp-training')).toContainText('40%', { timeout: 10_000 });
-    await expect(panel.getByRole('button', { name: 'Retrain' })).toHaveCount(0);
-    Object.assign(status, { training: false, training_job_id: null, last_error: null });
-    job = { status: 'ok', stage: 'done', progress_pct: 100, log: [] };
-    await expect(panel.locator('.rp-training')).toHaveCount(0, { timeout: 10_000 });
-    await expect(page.getByTestId('replica-retrain-error')).toHaveCount(0);
-  });
-
-  test('ask: by meaning, a question with its citations, and an exact search that can be saved', async ({ page }) => {
-    const api = await openOmniscience(page, { path: '/omniscience?view=ask' });
-    const results = page.getByTestId('omx-ask-results');
-    await page.getByTestId('omx-ask-input').fill('moving house');
-    await page.getByTestId('omx-ask-run').click();
-    await expect(results).toContainText('the move to Leeds is finally done');
-    await expect(results).toContainText('88%');
-    expect(omniGets(api).some(path => path.startsWith('/omniscience/search/semantic?q=moving%20house'))).toBe(true);
-
-    await page.getByTestId('omx-ask-ask').click();
-    await page.getByTestId('omx-ask-input').fill('where does Ada live?');
-    await page.getByTestId('omx-ask-run').click();
-    await expect(page.getByTestId('omx-answer').locator('strong')).toHaveText('moved to Leeds');
-    await expect(results.locator('.omx-msg')).toHaveCount(2);
-    await shot(page, 'ask');
-
-    // An exact search over every message would never finish: it asks for a boundary first.
-    await page.getByTestId('omx-ask-scope').click();
-    await page.getByTestId('omx-ask-input').fill('');
-    await page.getByTestId('omx-ask-run').click();
-    await expect(page.getByRole('alert')).toContainText('Name a person, a conversation or a date first');
-    expect(posts(api, '/omniscience/workspace/search')).toHaveLength(0);
-
-    const filters = page.getByTestId('omx-scope-filters');
-    await filters.getByRole('searchbox').fill('ada');
-    await filters.getByRole('button', { name: /Ada Example/ }).click();
-    await page.getByTestId('omx-ask-input').fill('library');
-    await page.getByTestId('omx-ask-run').click();
-    await expect.poll(() => posts(api, '/omniscience/workspace/search').at(-1)?.body).toMatchObject({ q: 'library', personId: 'ada', contextKind: 'all', platform: 'all' });
-    await expect(results.locator('.omx-msg')).toHaveCount(1);
-
-    await page.getByTestId('omx-ask-save').click();
-    await page.getByLabel('Name of the investigation').fill('Ada and the library');
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(page.getByTestId('omx-saved')).toContainText('Ada and the library');
-    expect(posts(api, '/omniscience/workspace/queries/save').at(-1)?.body.query).toMatchObject({ q: 'library', personId: 'ada' });
-  });
-
-  test('review: decisions are cleared from the keyboard, and a watchlist starts in one form', async ({ page }) => {
-    const api = await openOmniscience(page, { path: '/omniscience?view=review' });
-    const queue = page.getByTestId('omx-queue').locator('> li');
-    await expect(queue).toHaveCount(3);
-    await expect(queue.first()).toContainText('Dee Example and Dee E.');
-    await page.keyboard.press('y');
-    await expect.poll(() => posts(api, '/omniscience/identity-links/resolve').at(-1)?.body).toEqual({ suggestionId: 'l1', action: 'accept' });
-    await expect(queue).toHaveCount(2);
-    await expect(queue.first()).toContainText('Cy Example');
-    await page.keyboard.press('n');
-    await expect.poll(() => posts(api, '/omniscience/targets/dismiss').at(-1)?.body).toEqual({ personId: 'cy' });
-    await expect(queue).toHaveCount(1);
-    await expect(page.getByTestId('omx-view-review')).toContainText('1');
-    await shot(page, 'review');
-
-    await page.getByTestId('omx-review-watch').click();
-    await page.getByTestId('omx-watch-terms').fill('leeds, library');
-    await page.getByRole('button', { name: 'Start watching' }).click();
-    await expect.poll(() => posts(api, '/omniscience/watchlists/add').at(-1)?.body).toMatchObject({ terms: 'leeds, library', notify: true });
-    await expect(page.getByTestId('omx-watchlists').locator('> li')).toHaveCount(2);
-
-    await page.getByTestId('omx-review-mentions').click();
-    await expect(page.getByTestId('omx-mentions')).toContainText('has anyone seen klives today');
-  });
-
-  test('conversations: the messages themselves can be read, and lead back to the person', async ({ page }) => {
+test('overview shows the engine, and the time lens changes every time on the page', async ({ page }) => {
+    const state = await mockV3(page);
     await page.setViewportSize({ width: 1600, height: 1000 });
-    const api = await openOmniscience(page, { path: '/omniscience?view=talk' });
-    const list = page.getByTestId('omx-conversations').locator('> li');
-    await expect(list).toHaveCount(2);
-    await list.filter({ hasText: 'Climbers' }).click();
-    await expect(page).toHaveURL(/c=c2/);
-    await expect(page.getByTestId('omx-talk-messages')).toContainText('back at the library tomorrow');
-    expect(omniGets(api).some(path => path.startsWith('/omniscience/conversations/messages?conversationId=c2'))).toBe(true);
-    await shot(page, 'conversations');
-    await page.getByTestId('omx-talk-messages').getByRole('button', { name: 'Ada Example' }).click();
-    await expect(page.getByTestId('omx-peek')).toContainText('Lives in Leeds');
-  });
+    await loadPage(page, `${BASE}/engine`);
 
-  test('engine: what is wrong is named, health is read only here, and a pass can be started', async ({ page }) => {
-    await page.setViewportSize({ width: 1600, height: 1000 });
-    const api = await openOmniscience(page, { sourceDown: true });
-    await expect.poll(() => api.batchCalls.length).toBe(2);
-    expect(api.requestedPaths.some(path => path.startsWith('/omniscience/workspace/health'))).toBe(false);
+    await expect(page.getByRole('heading', { name: 'Engine overview' })).toBeVisible(BOOT);
+    await expect(page.getByTestId('omni-phase')).toContainText('Ready');
+    await expect(page.getByTestId('omni-engine-banner')).toHaveCount(0);
+    await expect(page.locator('.omni-top')).toContainText('2 dead jobs');
+    await expect(card(page, 'Job lanes')).toContainText('LlmBackground');
+    await expect(card(page, 'Stores')).toContainText('6.0 GB');
+    // Only modules that need attention are listed here: the failing one, not the healthy or the idle one.
+    await expect(card(page, 'Modules needing attention')).toContainText('Deduction');
+    await expect(card(page, 'Modules needing attention')).not.toContainText('Rollups');
+    await expect(card(page, 'LLM, last hour')).toContainText('Interactive');
 
-    await page.getByTestId('omx-view-engine').click();
-    await expect(page.getByTestId('omx-engine-issues')).toContainText('1 source not collecting');
-    await expect(page.getByTestId('omx-health')).toContainText('1 source has not sent an event for 5 days.');
-    await expect(page.getByTestId('omx-health')).toContainText('97%');
-    await expect(page.getByTestId('omx-sources')).toContainText('token rejected');
-    await expect(page.getByTestId('omx-pipeline')).toContainText('260');
-    await expect(page.getByTestId('omx-profiler')).toContainText('completed');
-    await expect(page.getByTestId('omx-view-engine')).toContainText('2');
-    await shot(page, 'engine');
+    // Klives's zone (BST) by default, UTC on demand; the choice survives a reload.
+    const foot = page.locator('.omni-foot');
+    await expect(foot).toContainText('13:00:00 BST');
+    await page.locator('.omni-top .omni-segment').getByRole('button', { name: 'UTC' }).click();
+    await expect(foot).toContainText('12:00:00 UTC');
+    await shot(page, 'overview');
+    await page.reload();
+    await expect(page.locator('.omni-foot')).toContainText('12:00:00 UTC', BOOT);
 
-    await page.getByTestId('omx-run-deduction').click();
-    await expect.poll(() => posts(api, '/omniscience/deduction/run').length).toBe(1);
-  });
-
-  test('Ctrl K finds a person by a few letters and runs a command', async ({ page }) => {
-    const api = await openOmniscience(page);
+    // The command palette reaches pages and tactics.
     await page.keyboard.press('Control+k');
-    const palette = page.getByTestId('omx-palette');
-    await expect(palette).toContainText('Go to People');
-    await expect(palette).toContainText('Ada Example');
-    await palette.getByRole('textbox').fill('bo');
-    await expect(palette).toContainText('Bo Example');
+    await page.getByLabel('Search pages, people and tactics').fill('set alg');
+    await expect(page.locator('.omni-palette li[role="option"]').first()).toContainText('X27 Set algebra');
     await page.keyboard.press('Enter');
-    await expect(page.getByTestId('omx-dossier-name')).toHaveText('Bo Example');
-    await expect(palette).toHaveCount(0);
+    await expect(page).toHaveURL(/\/omniscience\/tactics\?tactic=x27\.setalgebra/);
+    expect(state.unknown).toEqual([]);
+    expect(state.errors).toEqual([]);
+});
 
-    await page.getByTestId('omx-find').click();
-    await page.getByTestId('omx-palette').getByRole('textbox').fill('deduction');
-    await page.getByTestId('omx-palette').getByRole('button', { name: /Run a deduction pass/ }).click();
-    await expect.poll(() => posts(api, '/omniscience/deduction/run').length).toBe(1);
+for (const [phase, title, detail] of [
+    ['Starting', 'is starting', 'opening stores'],
+    ['Failed', 'failed to start', 'corpus.db is locked'],
+] as const) {
+    test(`an engine that is ${phase.toLowerCase()} says so on every page instead of showing blanks`, async ({ page }) => {
+        const state = await mockV3(page, { phase });
+        await loadPage(page, `${BASE}/jobs`);
+        await expect(page.getByTestId('omni-engine-banner')).toContainText(title, BOOT);
+        await expect(page.getByTestId('omni-engine-banner')).toContainText(detail);
+        await expect(page.getByTestId('omni-phase')).toContainText(phase);
+        // The panel names the same cause, with a way to try again.
+        await expect(card(page, 'Jobs').locator('.omni-state')).toContainText(detail);
+        await expect(card(page, 'Jobs').getByRole('button', { name: 'Try again' })).toBeVisible();
+        expect(state.unknown).toEqual([]);
+    });
+}
 
-    // The person just opened is remembered for next time, on this browser only.
-    await page.getByTestId('omx-view-brief').click();
-    await expect(page.getByTestId('omx-working-set')).toContainText('Bo Example');
-  });
+test('modules: filter, inspect, disable, and edit a setting with server validation', async ({ page }) => {
+    const state = await mockV3(page);
+    await loadPage(page, `${BASE}/modules`);
+    const table = card(page, 'Modules').locator('tbody');
+    await expect(table.locator('tr')).toHaveCount(3, BOOT);
 
-  test('on a phone nothing runs off the side', async ({ page }) => {
-    await page.setViewportSize({ width: 390, height: 844 });
-    await openOmniscience(page);
-    await expect(page.getByTestId('omx-needs')).toBeVisible();
-    await expectNoHorizontalOverflow(page);
-    await shot(page, 'phone-brief');
-    await page.getByTestId('omx-view-people').click();
-    await expect(page.getByTestId('omx-people-table').locator('tbody tr')).toHaveCount(5);
-    await expectNoHorizontalOverflow(page);
-    await page.getByTestId('omx-person-ada').getByRole('button', { name: 'Ada Example', exact: true }).click();
-    await expect(page.getByTestId('omx-dossier-name')).toHaveText('Ada Example');
-    await expectNoHorizontalOverflow(page);
-    await shot(page, 'phone-dossier');
-  });
+    await page.getByRole('group', { name: 'Module state' }).getByRole('button', { name: /Needs attention/ }).click();
+    await expect(table.locator('tr')).toHaveCount(1);
+    await expect(page).toHaveURL(/state=attention/);
+    await table.locator('tr').first().click();
+
+    const drawer = page.locator('.omni-drawer');
+    await expect(drawer).toContainText('provider answered 503 three times');
+    await expect(drawer).toContainText('daily at 03:30 (Europe/London)');
+    await expect(drawer).toContainText('420 changes behind');
+    await expect(page).toHaveURL(/module=knowledge\.deduction/);
+
+    // A number outside the declared range is refused by the server and explained beside the field.
+    const setting = drawer.locator('[data-setting="knowledge.deduction.minConfidence"]');
+    await setting.getByRole('spinbutton').fill('3');
+    await setting.getByRole('button', { name: 'Save' }).click();
+    await expect(setting.getByRole('alert')).toContainText('must be at most 1');
+    await setting.getByRole('spinbutton').fill('0.9');
+    await setting.getByRole('button', { name: 'Save' }).click();
+    await expect(setting).toContainText('changed');
+    expect(posts(state, 'settings/set').at(-1)?.body).toEqual({ key: 'knowledge.deduction.minConfidence', value: 0.9 });
+
+    await drawer.getByRole('button', { name: 'Disable' }).click();
+    await expect(drawer.getByRole('button', { name: 'Enable' })).toBeVisible();
+    expect(posts(state, 'modules/enabled').at(-1)?.body).toEqual({ moduleId: 'knowledge.deduction', enabled: false });
+    await shot(page, 'modules');
+    expect(state.unknown).toEqual([]);
+    expect(state.errors).toEqual([]);
+});
+
+test('settings: typed values, changed filter, and read-only without the manage permission', async ({ page }) => {
+    const state = await mockV3(page);
+    await loadPage(page, `${BASE}/settings`);
+    await expect(card(page, 'Engine')).toContainText('kernel.klivesTimeZone', BOOT);
+
+    // A boolean is sent as a boolean, an integer as a number: never as the text that was typed.
+    await page.locator('[data-setting="ingest.legacy.enabled"]').getByRole('checkbox').uncheck();
+    await expect.poll(() => posts(state, 'settings/set').at(-1)?.body).toEqual({ key: 'ingest.legacy.enabled', value: false });
+    const budget = page.locator('[data-setting="kernel.llmSlotMinutesPerDay"]');
+    await budget.getByRole('spinbutton').fill('12.5');
+    await budget.getByRole('button', { name: 'Save' }).click();
+    await expect(budget.getByRole('alert')).toContainText('whole number');
+    await budget.getByRole('button', { name: 'Reset to default' }).click();
+    await expect.poll(() => posts(state, 'settings/set').at(-1)?.body).toEqual({ key: 'kernel.llmSlotMinutesPerDay', value: 600 });
+
+    await page.getByRole('group', { name: 'Which settings' }).getByRole('button', { name: /Changed/ }).click();
+    await expect(page.locator('[data-setting]')).toHaveCount(2);
+    await expect(page).toHaveURL(/show=changed/);
+    expect(state.unknown).toEqual([]);
+
+    const readOnly = await page.context().newPage();
+    await mockV3(readOnly, { permissions: ['omniscience.overview.view'] });
+    await loadPage(readOnly, `${BASE}/settings`);
+    await expect(readOnly.getByRole('note')).toContainText('Read only', BOOT);
+    await expect(readOnly.locator('[data-setting="ingest.legacy.enabled"]').getByRole('checkbox')).toBeDisabled();
+});
+
+test('jobs: filters live in the URL and reach the server, pages use the cursor, a dead job can be retried', async ({ page }) => {
+    const state = await mockV3(page);
+    await loadPage(page, `${BASE}/jobs`);
+    const rows = card(page, 'Jobs').locator('tbody tr');
+    await expect(rows).toHaveCount(4, BOOT);
+
+    await page.getByRole('button', { name: 'Load older jobs' }).click();
+    await expect(rows).toHaveCount(6);
+    expect(state.requests.some(r => r.startsWith(`GET ${V3}/jobs?`) && r.includes('cursor=1203'))).toBe(true);
+    await expect(page.getByRole('button', { name: 'Load older jobs' })).toHaveCount(0);
+
+    await page.getByRole('group', { name: 'Job state' }).getByRole('button', { name: 'Dead' }).click();
+    await expect(rows).toHaveCount(1);
+    await expect(page).toHaveURL(/state=dead/);
+    expect(state.requests.some(r => r.startsWith(`GET ${V3}/jobs?`) && r.includes('state=dead'))).toBe(true);
+
+    await rows.first().click();
+    const drawer = page.locator('.omni-drawer');
+    await expect(drawer).toContainText('provider answered 503 three times');
+    await expect(drawer).toContainText('attempt 5 of 5');
+    await drawer.getByRole('button', { name: 'Retry' }).click();
+    await expect(drawer.locator('.omni-chip').first()).toHaveText('queued');
+    expect(posts(state, 'jobs/retry').at(-1)?.body).toEqual({ jobId: 1204 });
+    await shot(page, 'jobs');
+
+    // Every dead job at once (after a fix is deployed), instead of one visit per job. The one retried above is queued already.
+    await go(page, `${BASE}/jobs?state=dead`);
+    await expect(page.getByTestId('retry-dead')).toHaveCount(0, BOOT);
+    state.jobs.find(j => j.jobId === 1204)!.state = 'dead';
+    await go(page, `${BASE}/jobs?state=dead`);
+    await page.getByTestId('retry-dead').click();
+    await expect(card(page, 'Jobs')).toContainText('Nothing has failed every attempt.');
+    expect(posts(state, 'jobs/retry-dead').at(-1)?.body).toEqual({ moduleId: null });
+    await expect(page.getByTestId('retry-dead')).toHaveCount(0);
+
+    // A shared link reproduces the view: filter and open job.
+    await go(page, `${BASE}/jobs?lane=Io&job=1206`);
+    await expect(page.locator('.omni-drawer')).toContainText('worker-io-1', BOOT);
+    await expect(card(page, 'Jobs').locator('tbody tr')).toHaveCount(1);
+    expect(state.unknown).toEqual([]);
+    expect(state.errors).toEqual([]);
+});
+
+test('llm: breakdown groups drill into the call list', async ({ page }) => {
+    const state = await mockV3(page);
+    await loadPage(page, `${BASE}/llm`);
+    await expect(card(page, 'Breakdown').locator('tbody tr')).toHaveCount(2, BOOT);
+    await expect(card(page, 'Calls').locator('tbody tr')).toHaveCount(3);
+    await expect(page.locator('.omni-kpi').filter({ hasText: 'Served from cache' })).toContainText('80%');
+    // The window is sent as an instant, never as a label for the server to interpret.
+    expect(state.requests.some(r => r.includes(`${V3}/llm/summary`) && r.includes(`from=${NOW - 86_400_000}`))).toBe(true);
+
+    await card(page, 'Breakdown').locator('tbody tr').filter({ hasText: 'Interactive' }).click();
+    await expect(page).toHaveURL(/workClass=Interactive/);
+    await expect(card(page, 'Calls').locator('tbody tr')).toHaveCount(1);
+    await card(page, 'Calls').locator('tbody tr').first().click();
+    await expect(page.locator('.omni-drawer')).toContainText('provider answered 503');
+    expect(state.unknown).toEqual([]);
+    expect(state.errors).toEqual([]);
+});
+
+test('tactics: a schema-generated form, an estimate, a streamed run, and its output fed to another tactic', async ({ page }) => {
+    const state = await mockV3(page);
+    await page.setViewportSize({ width: 1600, height: 1000 });
+    await loadPage(page, `${BASE}/tactics`);
+    const catalogue = card(page, 'Catalogue').locator('tbody tr');
+    await expect(catalogue).toHaveCount(3, BOOT);
+
+    await catalogue.filter({ hasText: 'Set algebra' }).click();
+    const drawer = page.locator('.omni-drawer');
+    await expect(drawer.getByRole('button', { name: 'Run', exact: true })).toBeDisabled();
+    await expect(drawer).toContainText('Needs at least 1 input set.');
+
+    // Input: a saved cohort. Parameters: controls generated from the tactic's JSON Schema.
+    await drawer.getByLabel('Add a saved cohort').selectOption('c-close');
+    await expect(drawer).toContainText('3 items');
+    await expect(drawer).toContainText('A required parameter is missing');
+    await drawer.getByLabel('op *').selectOption('sort');
+    await drawer.getByLabel('order').selectOption('Label');
+    await drawer.getByRole('button', { name: 'Estimate first' }).click();
+    await expect(drawer.getByTestId('omni-estimate')).toContainText('3 items');
+
+    await drawer.getByRole('button', { name: 'Run', exact: true }).click();
+    await expect.poll(() => posts(state, 'tactics/run').length).toBe(1);
+    const run = posts(state, 'tactics/run').at(-1)?.body;
+    expect(run.tactic).toBe('x27.setalgebra');
+    expect(run.parameters).toEqual({ op: 'sort', order: 'Label' });
+    expect(run.selections).toHaveLength(1);
+    expect(run.selections[0].items.map((i: any) => i.id)).toEqual(['person-a', 'person-b', 'person-c']);
+    expect(run.asOfMs).toBeNull();
+
+    // The run view follows the NDJSON stream to its end.
+    await expect(page.getByTestId('omni-run-state')).toHaveText('succeeded');
+    await expect(page.getByTestId('omni-output')).toContainText('Sorted 3 people');
+    await expect(page.getByTestId('omni-output')).toContainText('Synthetic Ada');
+    await expect(page.getByTestId('omni-run')).toContainText('Stage: combine — 3 people');
+    await expect(page).toHaveURL(/run=run-1/);
+    // The run reads in words: the tactic by its title, its people by name as links, and no id anywhere.
+    await expect(page.getByTestId('omni-run')).toContainText('Set algebra');
+    await expect(page.getByTestId('omni-output').getByRole('link', { name: 'Synthetic Ada' }).first()).toHaveAttribute('href', `${BASE}/people/person-a`);
+    for (const id of ['person-a', 'person-b', 'run-1']) await expect(page.getByTestId('omni-run')).not.toContainText(id);
+    await shot(page, 'tactic-run');
+
+    // Outputs are inputs: only tactics that take people are offered, and the set arrives pre-filled.
+    await page.getByRole('button', { name: 'Use as input for another tactic' }).click();
+    // The set says where it came from by the tactic's name and when it ran, never by the run's id.
+    await expect(page.getByTestId('omni-carry')).toContainText('3 Person items from the “Set algebra” run of');
+    await expect(page.getByTestId('omni-carry')).not.toContainText('run-1');
+    await expect(catalogue).toHaveCount(2);
+    await catalogue.filter({ hasText: 'Save as cohort' }).click();
+    await expect(page.locator('.omni-drawer')).toContainText('from the “Set algebra” run of');
+    await page.locator('.omni-drawer').getByLabel('name *').fill('Sorted friends');
+    await page.locator('.omni-drawer').getByRole('button', { name: 'Run', exact: true }).click();
+    await expect.poll(() => posts(state, 'tactics/run').length).toBe(2);
+    expect(posts(state, 'tactics/run')[1]!.body.parameters).toEqual({ name: 'Sorted friends' });
+    expect(posts(state, 'tactics/run')[1]!.body.selections[0].origin).toMatch(/^the “Set algebra” run of 2026-07-01/);
+    expect(state.unknown).toEqual([]);
+    expect(state.errors).toEqual([]);
+});
+
+test('tactics: a policy refusal is shown as such, and outbound tactics cannot be started without confirmation', async ({ page }) => {
+    const state = await mockV3(page);
+    state.refuseRuns = { status: 422, code: 'refused', message: 'Analysis is switched off for this person; replicas are not built for them.' };
+    await loadPage(page, `${BASE}/tactics?tactic=x26.cohort`);
+    const drawer = page.locator('.omni-drawer');
+    await expect(drawer).toContainText('Save as cohort', BOOT);
+    await drawer.getByRole('button', { name: 'Add a selection' }).click();
+    // People are chosen by name; ids can still be pasted, several at once.
+    await pickById(drawer, 'selection-pick-0', 'person-a, person-a person-b');
+    await closePick(drawer, 'selection-pick-0');
+    await drawer.getByLabel('name *').fill('Two people');
+    await drawer.getByRole('button', { name: 'Run', exact: true }).click();
+    await expect(drawer.getByTestId('omni-run-problem')).toContainText('Refused by policy');
+    await expect(drawer.getByTestId('omni-run-problem')).toContainText('Analysis is switched off');
+    // Duplicate ids are one member, not two.
+    expect(posts(state, 'tactics/run').at(-1)?.body.selections[0].items).toEqual([{ id: 'person-a' }, { id: 'person-b' }]);
+
+    await go(page, `${BASE}/tactics?tactic=x77.notify`);
+    await expect(page.locator('.omni-drawer')).toContainText('acts on the outside world', BOOT);
+    await page.locator('.omni-drawer').getByRole('button', { name: 'Add a selection' }).click();
+    await page.locator('.omni-drawer').getByLabel('Messages ids, one per line').fill('discord:1');
+    await page.locator('.omni-drawer').getByLabel('Messages ids, one per line').blur();
+    await expect(page.locator('.omni-drawer').getByRole('button', { name: 'Run', exact: true })).toBeDisabled();
+    expect(state.unknown).toEqual([]);
+});
+
+test('playbooks: the server validates the draft, and the saved trigger carries only what its kind uses', async ({ page }) => {
+    const state = await mockV3(page);
+    await loadPage(page, `${BASE}/playbooks`);
+    await expect(card(page, 'Playbooks')).toContainText('Sun at 10:00 (Europe/London)', BOOT);
+
+    await page.getByRole('button', { name: 'New playbook' }).click();
+    const drawer = page.locator('.omni-drawer');
+    await drawer.getByLabel('Name').fill('Morning sort');
+    await drawer.getByLabel('Step 1 tactic').selectOption('x27.setalgebra');
+    await drawer.getByLabel('op *').selectOption('topk');
+    await drawer.getByLabel('k', { exact: true }).fill('5');
+    await drawer.getByLabel('Step 1 input').selectOption('trigger');
+    await drawer.getByLabel('Trigger').selectOption('Daily');
+    await expect(drawer.getByTestId('omni-pb-problems')).toContainText("needs 'at' as HH:mm");
+    await expect(drawer.getByRole('button', { name: 'Save' })).toBeDisabled();
+    await drawer.getByLabel('At (Europe/London)').fill('07:30');
+    await expect(drawer.getByTestId('omni-pb-next')).toContainText('BST');
+
+    await drawer.getByRole('button', { name: 'Save' }).click();
+    await expect.poll(() => posts(state, 'playbooks/save').length).toBe(1);
+    expect(posts(state, 'playbooks/save')[0]!.body).toEqual({
+        id: null, name: 'Morning sort', enabled: true, trigger: { kind: 'Daily', at: '07:30' },
+        definition: { steps: [{ tactic: 'x27.setalgebra', parameters: { op: 'topk', k: 5 }, input: { from: 'trigger' } }] },
+    });
+    await expect(card(page, 'Playbooks').locator('tbody tr')).toHaveCount(2);
+    await expect(page).toHaveURL(/playbook=pb-new/);
+    await drawer.getByRole('button', { name: 'Run now' }).click();
+    await expect.poll(() => posts(state, 'playbooks/run').at(-1)?.body).toEqual({ playbookId: 'pb-new' });
+    await shot(page, 'playbook');
+    expect(state.unknown).toEqual([]);
+    expect(state.errors).toEqual([]);
+});
+
+test('explore: the view is the URL, every row opens its records, and a result can feed a tactic', async ({ page }) => {
+    const state = await mockV3(page);
+    await page.setViewportSize({ width: 1600, height: 1000 });
+    await loadPage(page, `${BASE}/explore`);
+    const result = card(page, 'Messages');
+    // The first dataset and its first measure are chosen without being asked.
+    await expect(result.locator('tbody tr')).toHaveCount(1, BOOT);
+    await expect(result).toContainText('5,112');
+    await expect(page.getByTestId('omni-coverage')).toContainText('5,112 records from 2 sources');
+
+    await page.locator('details.omni-pick').filter({ hasText: 'Split by' }).locator('summary').click();
+    await page.getByRole('group', { name: 'Split by' }).getByLabel('Platform').check();
+    await expect(result.locator('tbody tr')).toHaveCount(3);
+    await expect(page).toHaveURL(/groupBy=where\.platform/);
+    const query = posts(state, 'explore/query').at(-1)?.body;
+    expect(query).toMatchObject({ dataset: 'messages', measures: ['count'], groupBy: ['where.platform'], bucket: 'None', lens: 'Klives', filters: [], asOfMs: null });
+    // An unknown value is shown as unknown, never as zero or blank.
+    await expect(result.locator('tbody tr').nth(2)).toContainText('unknown');
+    await expect(card(page, 'Messages by Platform').locator('.omni-bar')).toHaveCount(3);
+
+    // An unfinished filter never widens the result: no query is sent until it has a value.
+    const before = posts(state, 'explore/query').length;
+    await page.getByRole('button', { name: 'Add filter' }).click();
+    await page.getByLabel('Filter 1 dimension').selectOption('time.sent');
+    await page.getByLabel('Filter 1 operator').selectOption('Gte');
+    await expect(page.locator('.frow').first()).toContainText('needs a value');
+    await page.waitForTimeout(500);
+    expect(posts(state, 'explore/query').length).toBe(before);
+    // Typed on Klives's clock (BST), sent as the UTC instant.
+    await page.getByLabel(/Filter 1 from/).fill('2026-06-01T00:00');
+    await expect.poll(() => posts(state, 'explore/query').at(-1)?.body.filters).toEqual(
+        [{ dimension: 'time.sent', op: 'Gte', values: [Date.UTC(2026, 4, 31, 23, 0)] }]);
+
+    // Drill-down: the row's own values narrow the records.
+    await result.locator('tbody tr').filter({ hasText: 'whatsapp' }).click();
+    await expect(page.getByTestId('omni-records').locator('tbody tr')).toHaveCount(2);
+    await expect(page.getByTestId('omni-records')).toContainText('whatsapp:1001');
+    expect(posts(state, 'explore/records').at(-1)?.body).toMatchObject({
+        drillToken: 'drill-fixture', narrow: [{ dimension: 'where.platform', op: 'Eq', values: ['whatsapp'] }], limit: 100,
+    });
+    await shot(page, 'explore-drill');
+    await page.locator('.omni-drawer').getByRole('button', { name: /Close/ }).click();
+
+    // The link alone restores the whole view.
+    const link = new URL(page.url());
+    await go(page, `${BASE}/jobs`);
+    await expect(page.getByRole('heading', { name: 'Jobs', exact: true }).first()).toBeVisible();
+    await go(page, `${link.pathname}${link.search}`);
+    await expect(card(page, 'Messages').locator('tbody tr')).toHaveCount(3, BOOT);
+    await expect(page.getByLabel('Filter 1 operator')).toHaveValue('Gte');
+
+    await page.getByRole('button', { name: 'Use these records in a tactic' }).click();
+    await expect(page).toHaveURL(/\/omniscience\/tactics/);
+    await expect(page.getByTestId('omni-carry')).toContainText('1 ExploreDrill item from Explore');
+    expect(state.unknown).toEqual([]);
+    expect(state.errors).toEqual([]);
+});
+
+test('explore: a build without the engine says so', async ({ page }) => {
+    const state = await mockV3(page, { exploreInstalled: false });
+    await loadPage(page, `${BASE}/explore`);
+    await expect(card(page, 'Messages').locator('.omni-state')).toContainText('The Explore engine is not installed in this build yet.', BOOT);
+    expect(state.unknown).toEqual([]);
+});
+
+test('live: events arrive over the socket, resume from the last id, and a gap is announced', async ({ page }) => {
+    const state = await mockV3(page);
+    await loadPage(page, `${BASE}/live`);
+    await expect(page.getByTestId('omni-live-state')).toContainText('connected', BOOT);
+    await expect.poll(() => state.sockets.length).toBe(1);
+    expect(state.sockets[0]!.url.searchParams.get('authorization')).toBe('kms_e2e');
+    expect(state.sockets[0]!.url.searchParams.get('since')).toBeNull();
+
+    state.push({ id: 7, at: NOW, topic: 'job.finished', payload: { jobId: 1203, moduleId: 'knowledge.deduction', state: 'succeeded' } });
+    state.push({ id: 8, at: NOW + 1000, topic: 'alert', payload: { title: 'Synthetic alert' } });
+    state.push({ id: 9, at: NOW + 2000, topic: 'stream.ping', payload: {} });
+    const feed = page.locator('.feed li');
+    await expect(feed).toHaveCount(2);
+    await expect(feed.first()).toContainText('title Synthetic alert');
+    await page.getByRole('group', { name: 'Topic' }).getByRole('button', { name: /^job/ }).click();
+    await expect(feed).toHaveCount(1);
+    await expect(feed.first()).toContainText('jobId 1203');
+    await page.getByRole('group', { name: 'Topic' }).getByRole('button', { name: /^All/ }).click();
+
+    // Paused: nothing moves under the reader, and nothing is lost.
+    await page.getByRole('button', { name: 'Pause' }).click();
+    state.push({ id: 10, at: NOW + 3000, topic: 'job.progress', payload: { jobId: 1206 } });
+    await expect(page.getByRole('button', { name: 'Resume (1 waiting)' })).toBeVisible();
+    await expect(feed).toHaveCount(2);
+    await page.getByRole('button', { name: /Resume/ }).click();
+    await expect(feed).toHaveCount(3);
+
+    // The connection drops: the page reconnects from the last id it saw (the ping advanced it past 9).
+    await state.sockets[0]!.ws.close({ code: 1011 });
+    await expect.poll(() => state.sockets.at(-1)?.url.searchParams.get('since'), { timeout: 15_000 }).toBe('10');
+    state.push({ id: 60, at: NOW + 9000, topic: 'stream.reset', payload: { reason: 'events_pruned' } });
+    await expect(page.getByRole('status').filter({ hasText: 'Some events were missed' })).toContainText('events_pruned');
+    expect(state.unknown).toEqual([]);
+    expect(state.errors).toEqual([]);
+});
+
+test('cohorts: members are listed and the cohort becomes a tactic input', async ({ page }) => {
+    const state = await mockV3(page);
+    await loadPage(page, `${BASE}/cohorts`);
+    await card(page, 'Cohorts').locator('tbody tr').first().click(BOOT);
+    await expect(page.locator('.omni-drawer')).toContainText('Synthetic Bo');
+    await page.getByRole('button', { name: 'Run a tactic on this cohort' }).click();
+    await expect(page.getByTestId('omni-carry')).toContainText('3 Person items from cohort Close friends', BOOT);
+    expect(state.unknown).toEqual([]);
+});
+
+test('a profile without the engine permission sees no controls it cannot use', async ({ page }) => {
+    const state = await mockV3(page, { permissions: ['omniscience.overview.view'] });
+    await loadPage(page, `${BASE}/modules?module=knowledge.deduction`);
+    const drawer = page.locator('.omni-drawer');
+    await expect(drawer).toContainText('Extracts, verifies and consolidates', BOOT);
+    await expect(drawer.getByRole('button', { name: 'Disable' })).toHaveCount(0);
+
+    await go(page, `${BASE}/tactics?tactic=x27.setalgebra`);
+    await expect(page.locator('.omni-drawer')).toContainText('You cannot run this tactic.', BOOT);
+    await expect(page.locator('.omni-drawer').getByRole('button', { name: 'Run', exact: true })).toBeDisabled();
+    expect(state.unknown).toEqual([]);
+});
+
+test('links to the first Omniscience land on the page that has the same thing now', async ({ page }) => {
+    const cases: [string, string, Record<string, unknown>, string, Record<string, string>][] = [
+        ['the console itself is not an old link', '/omniscience', {}, '', {}],
+        ['a person', '/omniscience', { view: 'person', id: 'p 1' }, '/omniscience/people/p%201', {}],
+        ['what is known about them', '/omniscience', { view: 'person', id: 'p1', tab: 'knowledge' }, '/omniscience/people/p1', { tab: 'knowledge' }],
+        ['their replica', '/omniscience', { view: 'person', id: 'p1', tab: 'replica' }, '/omniscience/replicas/p1', {}],
+        ['mentions', '/omniscience', { view: 'review', tab: 'mentions' }, '/omniscience/signals', {}],
+        ['watchlists', '/omniscience', { view: 'review', tab: 'watch' }, '/omniscience/signals', { tab: 'watches' }],
+        ['a conversation', '/omniscience', { view: 'talk', c: 'discord:5' }, '/omniscience/communities', { scopeKind: 'conversation', scopeId: 'discord:5' }],
+        ['the engine', '/omniscience', { view: 'engine' }, '/omniscience/engine', {}],
+        ['an older dossier', '/omniscience-person', { personId: 'p1', tab: 'Timeline' }, '/omniscience/people/p1', { tab: 'timeline' }],
+        ['an older search', '/omniscience-search', { q: 'who likes tea' }, '/omniscience/ask', { q: 'who likes tea' }],
+        ['the older explorer', '/omniscience-explore', { tab: 'Health' }, '/omniscience/health', {}],
+        ['the address before the switch', '/omniscience-v3/jobs', { state: 'dead' }, '/omniscience/jobs', { state: 'dead' }],
+    ];
+    for (const [what, path, query, to, toQuery] of cases)
+        expect(omniLegacyLink(path, query), what).toEqual(to ? { path: to, query: toQuery } : null);
+
+    await mockV3(page);
+    await loadPage(page, '/omniscience?view=person&id=person-a&tab=knowledge');
+    await expect(page.getByTestId('person-name')).toHaveText('Synthetic Ada', BOOT);
+    await expect(page).toHaveURL(/\/omniscience\/people\/person-a\?tab=knowledge$/);
+    await page.goto('/omniscience-v3/jobs?state=dead');
+    await expect(page).toHaveURL(/\/omniscience\/jobs\?state=dead$/, BOOT);
+    await page.goto('/omniscience-search?q=who%20likes%20tea');
+    await expect(page.locator('#ask-q')).toHaveValue('who likes tea', BOOT);
 });

@@ -43,7 +43,8 @@ const ROUTES = {
   mail: { path: '/klivemail/stats', perm: 'klivemail.overview.view', tier: 'systems' },
   mailMessages: { path: '/klivemail/messages?page=1&pageSize=8', perm: 'klivemail.messages.read', tier: 'systems' },
   cloud: { path: '/KliveCloud/GetDriveInfo', perm: 'klivecloud.drive.view', tier: 'systems' },
-  omniscience: { path: '/omniscience/stats/overview', perm: 'omniscience.overview.view', tier: 'systems' },
+  omniscience: { path: '/omniscience/v3/status', perm: 'omniscience.overview.view', tier: 'systems' },
+  omniscienceAlerts: { path: '/omniscience/v3/signals/alerts?state=New&limit=1', perm: 'omniscience.persons.read', tier: 'systems' },
   games: { path: '/klivegames/servers', perm: 'klivegames.servers.read', tier: 'systems' },
   gadgets: { path: '/klivetech/GetAllGadgets', perm: 'klivetech.gadgets.read', tier: 'systems' },
   // The KliveLink page's own list: the legacy /klivelink/agents is always empty now.
@@ -341,6 +342,7 @@ export function useHome() {
     mailCode: mailCode.value,
     cloud: data.cloud ?? null,
     omniscience: data.omniscience ?? null,
+    omniscienceAlerts: data.omniscienceAlerts ?? null,
     games: data.games ?? null,
     gadgets: Array.isArray(data.gadgets) ? data.gadgets as any[] : null,
     linkAgents: Array.isArray(data.linkAgents) ? data.linkAgents as any[] : null,

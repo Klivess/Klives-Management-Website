@@ -9,8 +9,7 @@ import { openLlm } from './fixtures/klivellm-api';
 import { openMail } from './fixtures/klivemail-api';
 import { openTech } from './fixtures/klivetech-api';
 import { openDefence } from './fixtures/omnidefence-api';
-import { openOmniscience } from './fixtures/omniscience-api';
-import { loadPage, mockV3 } from './fixtures/omniscience-v3-api';
+import { loadPage, mockV3 } from './fixtures/omniscience-api';
 import { openTumblr } from './fixtures/omnitumblr-api';
 import { installProfilesApiMock, signIn } from './fixtures/profiles-api';
 import { openTripwires } from './fixtures/tripwires-api';
@@ -95,13 +94,9 @@ const CASES: Case[] = [
     opens: async page => { await expect(page.getByTestId('odx-sheet-ip')).toHaveText('198.51.100.52'); },
   },
   {
-    name: 'Omniscience', open: page => openOmniscience(page), hold: ['/omniscience/workspace/search'], palette: 'omx-palette', names: 'people and facts', type: 'bo',
-    opens: async page => { await expect(page.getByTestId('omx-dossier-name')).toHaveText('Bo Example'); },
-  },
-  {
-    name: 'Omniscience v3', open: async page => { await signedIn(page); await mockV3(page); await loadPage(page, '/omniscience-v3'); },
+    name: 'Omniscience', open: async page => { await signedIn(page); await mockV3(page); await loadPage(page, '/omniscience'); },
     hold: ['/omniscience/v3/tactics', '/omniscience/v3/people'], palette: '.omni-palette', names: 'people and tactics', type: 'set alg',
-    opens: async page => { await expect(page).toHaveURL(/\/omniscience-v3\/tactics\?tactic=x27\.setalgebra/); },
+    opens: async page => { await expect(page).toHaveURL(/\/omniscience\/tactics\?tactic=x27\.setalgebra/); },
   },
   {
     name: 'OmniTrader Deploy',
@@ -163,20 +158,6 @@ test.describe('pointing at a row before the names are in', () => {
     await expect(page.getByTestId('kml-list-title')).toHaveText('Search');
   });
 
-  test('Omniscience: Enter runs another row the mouse is on', async ({ page }) => {
-    await page.setViewportSize({ width: 1500, height: 1000 });
-    await holdReads(page, '/omniscience/workspace/search');
-    await openOmniscience(page);
-    const { palette, input, status } = await openPalette(page, 'omx-palette');
-    await input.fill('bo');
-    await expect(status).toHaveText('Reading people and facts…');
-    await palette.getByRole('button', { name: 'Ask: bo' }).hover();
-    await page.keyboard.press('Enter');
-    await expect(palette).toHaveCount(0);
-    await expect(page).toHaveURL(/view=ask/);
-    await expect(page).toHaveURL(/q=bo/);
-  });
-
   test('KliveGames: Enter runs another row the mouse is on', async ({ page }) => {
     await page.setViewportSize({ width: 1500, height: 1000 });
     await holdReads(page, '/klivegames/overview');
@@ -217,19 +198,22 @@ test.describe('pointing at a row before the names are in', () => {
 
   test('Omniscience: moving to another row takes back an Enter that waits', async ({ page }) => {
     await page.setViewportSize({ width: 1500, height: 1000 });
-    const release = await holdReads(page, '/omniscience/workspace/search');
-    await openOmniscience(page);
-    const { palette, input, status } = await openPalette(page, 'omx-palette');
-    await input.fill('bo');
-    await expect(status).toHaveText('Reading people and facts…');
+    const release = await holdReads(page, '/omniscience/v3/tactics', '/omniscience/v3/people');
+    await signedIn(page);
+    await mockV3(page);
+    await loadPage(page, '/omniscience');
+    const { palette, input, status } = await openPalette(page, '.omni-palette');
+    // The pages of that area are listed, but none is called that, so Enter waits for the names.
+    await input.fill('engine');
+    await expect(status).toHaveText('Reading people and tactics…');
     await page.keyboard.press('Enter');
     await expect(status).toContainText('the first match opens when they are in');
-    await palette.getByRole('button', { name: 'Ask: bo' }).hover();
-    await expect(status).toHaveText('Reading people and facts…');
+    await palette.getByRole('option').nth(1).hover();
+    await expect(status).toHaveText('Reading people and tactics…');
     await release();
     await expect(status).toHaveCount(0);
-    await expect(palette.getByRole('button', { name: /Bo Example/ }).first()).toBeVisible();
-    await expect(page.getByTestId('omx-dossier-name')).toHaveCount(0);
+    await expect(palette).toBeVisible();
+    await expect(page).toHaveURL(/\/omniscience$/);
   });
 });
 
@@ -270,31 +254,10 @@ async function holdSearches(page: Page, path: string) {
 test.describe('an answer for the text before the last key', () => {
   test('Omniscience: it opens nobody, and Enter waits for the new search', async ({ page }) => {
     await page.setViewportSize({ width: 1500, height: 1000 });
-    const searches = await holdSearches(page, '/omniscience/workspace/search');
-    await openOmniscience(page);
-    const { palette, input, status } = await openPalette(page, 'omx-palette');
-    await input.fill('ad');
-    await expect.poll(searches.asked).toEqual(['ad']);
-    await searches.letInOnEnter('ad');
-    await input.press('e');
-    await input.press('Enter');
-    await expect.poll(searches.asked).toEqual(['ad', 'ade']);
-    await expect(status).toContainText('the first match opens when they are in');
-    await expect(palette.getByRole('button', { name: /Ada Example/ })).toHaveCount(0);
-    await expect(page).not.toHaveURL(/view=/);
-    // Nobody is called that, so the first match is the search of the messages.
-    await searches.letIn('ade');
-    await expect(palette).toHaveCount(0);
-    await expect(page).toHaveURL(/view=ask/);
-    await expect(page).toHaveURL(/q=ade/);
-  });
-
-  test('Omniscience v3: it opens nobody, and Enter waits for the new search', async ({ page }) => {
-    await page.setViewportSize({ width: 1500, height: 1000 });
     const searches = await holdSearches(page, '/omniscience/v3/people');
     await signedIn(page);
     await mockV3(page);
-    await loadPage(page, '/omniscience-v3');
+    await loadPage(page, '/omniscience');
     const { palette, input, status } = await openPalette(page, '.omni-palette');
     // Ada is the first of everyone with these letters; one more letter leaves only Bo.
     await input.fill('synthetic ');
@@ -305,17 +268,17 @@ test.describe('an answer for the text before the last key', () => {
     await expect.poll(searches.asked).toEqual(['synthetic', 'synthetic b']);
     await expect(status).toContainText('the first match opens when they are in');
     await expect(palette.getByRole('option', { name: /Synthetic Ada/ })).toHaveCount(0);
-    await expect(page).toHaveURL(/\/omniscience-v3$/);
+    await expect(page).toHaveURL(/\/omniscience$/);
     await searches.letIn('synthetic b');
     await expect(page.getByTestId('person-name')).toHaveText('Synthetic Bo', { timeout: 30_000 });
   });
 
-  test('Omniscience v3: letters that only a row\'s message count has do not open that person', async ({ page }) => {
+  test('Omniscience: letters that only a row\'s message count has do not open that person', async ({ page }) => {
     await page.setViewportSize({ width: 1500, height: 1000 });
     const searches = await holdSearches(page, '/omniscience/v3/people');
     await signedIn(page);
     await mockV3(page);
-    await loadPage(page, '/omniscience-v3');
+    await loadPage(page, '/omniscience');
     const { palette, input, status } = await openPalette(page, '.omni-palette');
     await input.fill('synthetic');
     await expect.poll(searches.asked).toEqual(['synthetic']);
@@ -326,6 +289,6 @@ test.describe('an answer for the text before the last key', () => {
     await input.press('Enter');
     await expect.poll(searches.asked).toEqual(['synthetic', 'sage']);
     await expect(status).toContainText('the first match opens when they are in');
-    await expect(page).toHaveURL(/\/omniscience-v3$/);
+    await expect(page).toHaveURL(/\/omniscience$/);
   });
 });

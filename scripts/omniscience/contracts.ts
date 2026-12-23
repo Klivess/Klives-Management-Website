@@ -1,5 +1,5 @@
-// Copied from the backend: Docs/omniscience-v3/api-contracts.ts on branch omniscience-v3 (all workstreams merged), which the
-// C# contract test regenerates. Re-copy it when the backend contract changes; never edit the types here.
+// Copied from the backend: Docs/omniscience-v3/api-contracts.ts, which the C# contract test regenerates.
+// Re-copy it when the backend contract changes; never edit the types here.
 // Generated from the C# contract types by TypeScriptContracts. Do not edit by hand.
 // Instants are UTC epoch milliseconds; durations are milliseconds.
 
@@ -347,6 +347,42 @@ export interface BundleListDto {
   bundles: BundleDto[];
 }
 
+export interface CaptureAccountAddRequest {
+  token: string;
+  label?: string | null;
+}
+
+export interface CaptureAccountAddedDto {
+  platformUserId?: string | null;
+  username?: string | null;
+}
+
+export interface CaptureAccountDoneDto {
+  sourceId: string;
+}
+
+export interface CaptureAccountDto {
+  sourceId: string;
+  platform: string;
+  label?: string | null;
+  username?: string | null;
+  platformUserId?: string | null;
+  status: string;
+  statusDetail?: string | null;
+  connected: boolean;
+  addedAtMs: number;
+  lastFullSyncAtMs?: number | null;
+  lastEventAtMs?: number | null;
+}
+
+export interface CaptureAccountListDto {
+  accounts: CaptureAccountDto[];
+}
+
+export interface CaptureAccountRequest {
+  sourceId: string;
+}
+
 export interface ChoiceDto {
   option: string;
   probability: number;
@@ -497,6 +533,11 @@ export interface DayCountDto {
 
 export type DayOfWeek = "Sunday" | "Monday" | "Tuesday" | "Wednesday" | "Thursday" | "Friday" | "Saturday";
 
+export interface DeadJobsRetriedDto {
+  retried: number;
+  closed: number;
+}
+
 export interface DigestDto {
   digestId: string;
   scopeKind: string;
@@ -528,6 +569,7 @@ export interface DigestFactDto {
   attribute: string;
   value?: string | null;
   recordedAtMs: number;
+  objectPersonId?: string | null;
 }
 
 export interface DigestPageDto {
@@ -1286,17 +1328,6 @@ export interface JobActionResultDto {
   state: string;
 }
 
-/** Retry every dead job; moduleId narrows it to one module. */
-export interface RetryDeadJobsRequest {
-  moduleId?: string | null;
-}
-
-/** How many dead jobs were queued again, and how many were closed because the same work already was. */
-export interface DeadJobsRetriedDto {
-  retried: number;
-  closed: number;
-}
-
 export interface JobPage {
   items: JobRecord[];
   nextCursor?: number | null;
@@ -1362,7 +1393,6 @@ export interface KnowledgeFactsPageDto {
   personId: string;
   mode: string;
   atMs: number;
-  minorRestricted: boolean;
   items: KnowledgeFactDto[];
   nextCursor?: string | null;
 }
@@ -1375,7 +1405,6 @@ export interface KnowledgeJobStartedDto {
 export interface KnowledgeProfileDto {
   personId: string;
   asOfMs: number;
-  minorRestricted: boolean;
   categories: KnowledgeCategoryDto[];
   inferences: KnowledgeFactDto[];
   coveredMessages: number;
@@ -1816,7 +1845,6 @@ export interface ModuleDto {
   subscribedChangeKinds: string[];
   schedules: ScheduleDto[];
   defaultLane: Lane;
-  minorRestricted: boolean;
   datasets: DatasetDescriptor[];
   settings: SettingDescriptor[];
   health?: ModuleHealth | null;
@@ -2749,8 +2777,6 @@ export interface RestoreDto {
   jobId?: number | null;
 }
 
-export type RestrictedCapability = "FaceLabelling" | "Replica" | "PersonTargetedAlert" | "RoutineInference" | "IdentityFacts" | "TrackingSuggestion" | "ReplicaBasedTactic";
-
 export interface RetentionDto {
   stream: string;
   keptDays: number;
@@ -2762,6 +2788,10 @@ export interface RetentionDto {
 
 export interface RetentionListDto {
   streams: RetentionDto[];
+}
+
+export interface RetryDeadJobsRequest {
+  moduleId?: string | null;
 }
 
 export interface ReviewAccountDto {
@@ -3166,7 +3196,6 @@ export interface TacticDescriptor {
   lane: Lane;
   requiredPermission: string;
   outbound: boolean;
-  minorRestriction?: RestrictedCapability | null;
   version: number;
   typicalDurationMs: number;
   typicalLlmCalls: number;
@@ -3303,7 +3332,7 @@ export interface UnmergeRequest {
   mergeId: number;
 }
 
-export type V3Phase = "Disabled" | "Starting" | "Ready" | "Failed" | "Stopping";
+export type V3Phase = "Starting" | "Ready" | "Failed" | "Stopping";
 
 export interface V3StatusDto {
   phase: V3Phase;

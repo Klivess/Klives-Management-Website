@@ -1,5 +1,5 @@
 /**
- * Formatting for Omniscience v3 pages. Instants arrive as UTC epoch milliseconds and are only
+ * Formatting for Omniscience pages. Instants arrive as UTC epoch milliseconds and are only
  * turned into wall-clock text here, in the zone the reader chose (the "time lens"): Klives's
  * zone, or UTC. Nothing parses or formats a date by hand anywhere else.
  */

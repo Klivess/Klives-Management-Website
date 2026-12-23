@@ -179,7 +179,7 @@ const chatLine = (chatId: string, seq: number, role: string, content: string, ov
     status: role === 'user' ? 'answered' : null, error: null, simulated: role !== 'user', versionId: role === 'user' ? null : 'rv-person-a-2', generationId: null, burstIndex: null, burstSize: null, ...over,
 });
 
-const hit = (attachmentId: string, over: Partial<MediaSearchHitDto> = {}): MediaSearchHitDto => ({
+export const hit = (attachmentId: string, over: Partial<MediaSearchHitDto> = {}): MediaSearchHitDto => ({
     attachmentId, messageId: attachmentId.split('#')[0]!, conversationId: 'conv-general', authorPersonId: 'person-a', authorName: 'Synthetic Ada', sentAtMs: NOW - 5 * DAY, deleted: false,
     caption: 'A screenshot of a trading app showing a price chart.', tags: ['screenshot', 'chart'], imageText: null, score: 0.031, why: ['looks like it', 'the caption says so'],
     platform: 'discord', conversationKind: 'text', conversationTitle: 'general', guildId: 'discord:800000000000000001', guildName: 'Synthetic server',

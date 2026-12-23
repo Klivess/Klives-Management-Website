@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { BOOT, V3, closePick, loadPage, mockV3, pickById, pickOption } from './fixtures/omniscience-api';
+import { hit } from './fixtures/omniscience-knowledge';
 
 /**
  * The Omniscience pages built on the merged contract: what is known about a person, the review
@@ -628,6 +629,73 @@ test('images: a picture the server is still making is asked for again, and a mis
     await expect(results.locator('img')).toHaveCount(1);
     await expect.poll(() => results.locator('img').evaluate(img => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
     expect(Object.values(asks).sort()).toEqual([1, 3]);
+});
+
+/** Image search answers with `count` pictures named after what was asked for ("ada-1", "ada-2"…). */
+async function searchFinds(page: Page, count: number) {
+    await page.route(/\/omniscience\/v3\/media\/search/, route => {
+        if (route.request().method() !== 'GET') return route.fallback();
+        const query = new URL(route.request().url()).searchParams.get('q')!;
+        const hits = Array.from({ length: count }, (_, i) => hit(`${query}-${i + 1}`));
+        return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ query, hits, visualAvailable: true, imagesEmbedded: 1240, note: null }) });
+    });
+}
+
+test('images: pictures still being made keep no ready one waiting, and six are asked for at a time', async ({ page }) => {
+    await mockV3(page);
+    await searchFinds(page, 14);
+    let made = false, open = 0, most = 0;
+    const slow = new Set<string>();
+    await page.route(/\/omniscience\/v3\/media\/thumb/, async route => {
+        if (route.request().method() !== 'GET') return route.fallback();
+        const id = new URL(route.request().url()).searchParams.get('attachment')!;
+        if (slow.size < 6) slow.add(id); // the first six, as many as are asked for at once
+        most = Math.max(most, ++open);
+        await new Promise(resolve => setTimeout(resolve, 100));
+        open--;
+        if (slow.has(id) && !made) return route.fulfill({ status: 202, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ code: 'pending', message: 'This is taking longer than usual.', retryAfterMs: 1000 }) });
+        return route.fallback();
+    });
+    await loadPage(page, `${BASE}/images`);
+    await page.getByTestId('image-query').fill('ada');
+    await page.getByRole('button', { name: 'Search' }).click();
+    const results = page.getByTestId('image-results').locator('> li');
+    await expect(results).toHaveCount(14, BOOT);
+    await expect(results.locator('img')).toHaveCount(8);
+    await expect(results.getByText('…', { exact: true })).toHaveCount(6);
+    made = true;
+    await expect(results.locator('img')).toHaveCount(14);
+    expect(most).toBe(6);
+});
+
+test('images: a new search does not wait for the pictures of the one before', async ({ page }) => {
+    await mockV3(page);
+    await searchFinds(page, 8);
+    let release = () => {};
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const asked = new Set<string>();
+    await page.route(/\/omniscience\/v3\/media\/thumb/, async route => {
+        if (route.request().method() !== 'GET') return route.fallback();
+        const id = new URL(route.request().url()).searchParams.get('attachment')!;
+        asked.add(id);
+        if (!id.startsWith('ada')) return route.fallback();
+        await held;
+        await route.abort().catch(() => { /* the page gave up on it */ });
+    });
+    await loadPage(page, `${BASE}/images`);
+    const search = async (query: string) => {
+        await page.getByTestId('image-query').fill(query);
+        await page.getByRole('button', { name: 'Search' }).click();
+    };
+    const results = page.getByTestId('image-results').locator('> li');
+    await search('ada');
+    await expect(results).toHaveCount(8, BOOT);
+    await expect.poll(() => asked.size).toBe(6);
+    await search('bo');
+    await expect(results.locator('img')).toHaveCount(8);
+    // The two that were still in line left it.
+    expect([...asked].filter(id => id.startsWith('ada'))).toHaveLength(6);
+    release();
 });
 
 test('a profile that may only read sees the knowledge but none of the controls', async ({ page }) => {

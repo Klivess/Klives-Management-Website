@@ -543,8 +543,9 @@ const MEDIA_CACHE_LIMIT = 240;
 const mediaAbandoned = new WeakSet<Promise<MediaResult>>();
 /** How often a picture the server is still making (202 "pending") is asked for before that is what is said. */
 const MEDIA_PENDING_ASKS = 20;
-/** Pictures loaded at a time by {@link loadMediaInTurn}. */
+/** Requests open at a time for the pictures of {@link loadMediaInTurn}, and how many of them may ask again for one still being made. */
 const MEDIA_AT_ONCE = 6;
+const MEDIA_AGAIN_AT_ONCE = 3;
 
 /** The wait a "pending" answer asks for, in ms; null for any other answer (a picture, or an error). */
 async function mediaPendingWait(response: Response): Promise<number | null> {
@@ -577,24 +578,35 @@ export function loadMediaUrl(path: string): Promise<string | null> {
 
 /** {@link loadMediaUrl}, saying what went wrong; `signal` gives up on a slow picture nobody is waiting for any more. */
 export function loadMedia(path: string, signal?: AbortSignal): Promise<MediaResult> {
+    return startMedia(path, signal, false);
+}
+
+function startMedia(path: string, signal: AbortSignal | undefined, inTurn: boolean): Promise<MediaResult> {
     const cached = mediaCache.get(path);
-    if (cached) return cached.then(media => (!media.url && mediaAbandoned.has(cached) && !signal?.aborted ? loadMedia(path, signal) : media));
+    if (cached) return cached.then(media => (!media.url && mediaAbandoned.has(cached) && !signal?.aborted ? startMedia(path, signal, inTurn) : media));
     const promise = (async (): Promise<MediaResult> => {
         try {
-            let response: Response;
             for (let asked = 1; ; asked++) {
-                response = await RequestGETFromKliveAPI(path, false, false, {}, signal);
-                const wait = await mediaPendingWait(response);
-                if (wait === null) break;
+                const done = inTurn ? await mediaTurn(asked > 1, signal) : null;
+                if (inTurn && !done) return { url: null, error: null, status: 0 };
+                let wait: number | null;
+                try {
+                    const response = await RequestGETFromKliveAPI(path, false, false, {}, signal);
+                    wait = await mediaPendingWait(response);
+                    if (wait === null) {
+                        if (!response.ok) {
+                            const failed = await readResult(response);
+                            return { url: null, error: failed.error, status: failed.status };
+                        }
+                        const blob = await response.blob();
+                        return { url: URL.createObjectURL(blob), error: null, status: response.status };
+                    }
+                } finally {
+                    done?.();
+                }
                 if (asked >= MEDIA_PENDING_ASKS) return { url: null, error: 'The server is still working on this picture.', status: 202 };
                 if (!await mediaPause(wait, signal)) return { url: null, error: null, status: 0 };
             }
-            if (!response.ok) {
-                const failed = await readResult(response);
-                return { url: null, error: failed.error, status: failed.status };
-            }
-            const blob = await response.blob();
-            return { url: URL.createObjectURL(blob), error: null, status: response.status };
         } catch {
             return { url: null, error: 'The picture did not arrive whole.', status: 0 };
         }
@@ -612,36 +624,51 @@ export function loadMedia(path: string, signal?: AbortSignal): Promise<MediaResu
     return promise;
 }
 
-let mediaLoading = 0;
-const mediaLine: (() => void)[] = [];
+let mediaOpen = 0;
+let mediaOpenAgain = 0;
+const mediaLine: { again: boolean; start: () => void }[] = [];
+
+/** Waits for a place among the open requests; the answer gives it back. Null when `signal` gave up first. */
+function mediaTurn(again: boolean, signal?: AbortSignal): Promise<(() => void) | null> {
+    return new Promise(resolve => {
+        if (signal?.aborted) return resolve(null);
+        const gone = () => { mediaLine.splice(mediaLine.indexOf(place), 1); resolve(null); };
+        const place = {
+            again,
+            start() {
+                signal?.removeEventListener('abort', gone);
+                mediaOpen++;
+                if (again) mediaOpenAgain++;
+                resolve(() => {
+                    mediaOpen--;
+                    if (again) mediaOpenAgain--;
+                    nextMediaTurns();
+                });
+            },
+        };
+        signal?.addEventListener('abort', gone, { once: true });
+        mediaLine.push(place);
+        nextMediaTurns();
+    });
+}
+
+/** Pictures not asked for yet go first: they may be ready, while the others are known to be still in the making. */
+function nextMediaTurns() {
+    while (mediaLine.length && mediaOpen < MEDIA_AT_ONCE) {
+        let at = mediaLine.findIndex(place => !place.again);
+        if (at < 0 && mediaOpenAgain < MEDIA_AGAIN_AT_ONCE) at = 0;
+        if (at < 0) return;
+        mediaLine.splice(at, 1)[0]!.start();
+    }
+}
 
 /**
  * {@link loadMedia}, a few at a time: a page of pictures the server still has to make must not start them all
- * at once. A picture keeps its place until it is there; giving up (`signal`) leaves the line.
+ * at once. One that is "pending" gives its place back between two asks, so those that are ready do not wait
+ * until it is made; giving up (`signal`) leaves the line.
  */
 export function loadMediaInTurn(path: string, signal?: AbortSignal): Promise<MediaResult> {
-    if (mediaCache.has(path)) return loadMedia(path, signal);
-    return new Promise(resolve => {
-        const leave = () => {
-            const at = mediaLine.indexOf(start);
-            if (at >= 0) mediaLine.splice(at, 1);
-            resolve({ url: null, error: null, status: 0 });
-        };
-        const start = () => {
-            signal?.removeEventListener('abort', leave);
-            mediaLoading++;
-            void loadMedia(path, signal).then(resolve).finally(() => {
-                mediaLoading--;
-                mediaLine.shift()?.();
-            });
-        };
-        if (signal?.aborted) leave();
-        else if (mediaLoading < MEDIA_AT_ONCE) start();
-        else {
-            mediaLine.push(start);
-            signal?.addEventListener('abort', leave, { once: true });
-        }
-    });
+    return startMedia(path, signal, true);
 }
 
 export function forgetMedia(prefix: string) {

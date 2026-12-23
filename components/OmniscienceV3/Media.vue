@@ -14,7 +14,7 @@ import { omniMediaPath } from '~/scripts/omniscience/api';
 /**
  * One stored attachment, as its thumbnail or the file itself. A file that is not stored (not
  * downloaded yet, expired at the source, not an image) says so instead of showing a broken image.
- * One the server is still making is asked for again until it is there. Thumbnails load six at a time;
+ * One the server is still making is asked for again until it is there. Thumbnails are asked for six at a time;
  * the file itself, opened by hand, does not wait behind them.
  */
 const props = withDefaults(defineProps<{

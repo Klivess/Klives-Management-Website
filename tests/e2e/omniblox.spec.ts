@@ -478,7 +478,7 @@ test('games, session and key on different accounts: the split is spelled out, wi
     const state = await mockApi(page);
     state.roblox = {
         ...state.roblox, Connected: true,
-        Account: { UserId: 77, Name: 'NewStudio', Method: 'pasted', ConnectedUtc: meta.NowUtc, VerifiedUtc: meta.NowUtc },
+        Account: { UserId: 77, Name: 'NewStudio', Method: 'pasted', ConnectedUtc: new Date(NOW - 86_400_000).toISOString(), VerifiedUtc: meta.NowUtc },
         ApiKey: { Set: true, Info: { Name: 'Studio key', OwnerUserId: 77, Scopes: [], ExpiresUtc: null, CheckedUtc: meta.NowUtc }, MatchesAccount: false },
         OldAccountGames: [{ GameId: meta.Live, Title: 'Lava Forest Obby', Stage: 'Live', UniverseId: 1001 }],
     };
@@ -508,6 +508,20 @@ test('games, session and key on different accounts: the split is spelled out, wi
     await card.getByTestId('obx-account-switch').click();
     await page.getByTestId('obx-confirm-yes').click();
     await expect.poll(() => state.mutations.find(m => m.path === '/omniblox/roblox/quicklogin')?.body).toEqual({ switchAccount: true });
+
+    // The code shows although an account is connected, and a replacement code still switches.
+    await expect(card.getByTestId('obx-account-code')).toHaveText('QK7Z2P');
+    await expect(card).toContainText('as the account the studio moves to');
+    await expect(card).toContainText('NewStudio');
+    await expect(card.getByTestId('obx-account-switch')).toHaveCount(0);
+    await shot(page, 'roblox-switch-code');
+    await card.getByRole('button', { name: 'New code' }).click();
+    await expect.poll(() => state.mutations.filter(m => m.path === '/omniblox/roblox/quicklogin').map(m => m.body)).toEqual([{ switchAccount: true }, { switchAccount: true }]);
+
+    // Confirmed on the device: the page says so and the split is gone.
+    await expect(page.getByTestId('obx-toast').filter({ hasText: 'Roblox account connected' })).toBeVisible({ timeout: 15_000 });
+    await expect(card.getByTestId('obx-account-code')).toHaveCount(0);
+    await expect(split).toHaveCount(0);
 });
 
 // ─────────────────────────────── a game ───────────────────────────────

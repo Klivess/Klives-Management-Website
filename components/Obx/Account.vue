@@ -36,8 +36,28 @@
             <strong>Roblox refuses every upload until these are one account</strong>
             <span>The games are user {{ split.creator }}'s; the {{ split.session && split.session.id !== split.creator ? `session is ${split.session.name} (user ${split.session.id})` : 'session matches' }}{{ split.key && split.key.id !== split.creator ? ` and the key was made on user ${split.key.id}` : '' }}. Either move the studio to {{ split.session?.name ?? 'the signed-in account' }} (confirm a Quick Log In code as that account, then its games get new experiences there), or set a key and session of user {{ split.creator }}.</span>
           </div>
-          <div class="obx-banner__actions">
+          <div v-if="!view.Pending" class="obx-banner__actions">
             <button class="obx-btn obx-btn--sm obx-btn--primary" :disabled="busy" data-testid="obx-account-switch" @click="switchAccount">Move the studio to {{ split.session?.name ?? 'this account' }}</button>
+          </div>
+        </div>
+
+        <!-- A code waiting for the owner; while switching, the old account stays connected below it. -->
+        <div v-if="view.Pending" class="obx-stack" style="gap: 10px" aria-live="polite">
+          <div class="obx-account__row">
+            <span class="obx-code-big" aria-label="Quick Log In code" data-testid="obx-account-code">{{ view.Pending.Code }}</span>
+            <button class="obx-btn obx-btn--sm obx-btn--ghost" type="button" @click="copyCode"><ObxIcon name="copy" />{{ copied ? 'Copied' : 'Copy' }}</button>
+            <span class="obx-dim">{{ remaining }}</span>
+          </div>
+          <ol class="obx-list" style="list-style: decimal !important">
+            <li>On a device signed in to Roblox <b>as {{ view.Connected ? 'the account the studio moves to' : 'the account that owns the experiences' }}</b>, on the <b>same network as the server</b>, open <a class="obx-link" :href="view.Pending.ConfirmUrl" target="_blank" rel="noopener">Quick Log In ↗</a>.</li>
+            <li>Enter the code, then press <b>Confirm Login</b>.</li>
+          </ol>
+          <p class="obx-account__row" :style="{ color: view.Pending.State === 'UserLinked' ? 'var(--obx-accent)' : 'var(--obx-ink-2)' }">
+            <span class="obx-dot" data-tone="info" data-pulse="true"></span>{{ pendingLine }}
+          </p>
+          <div class="obx-account__row">
+            <button class="obx-btn obx-btn--sm obx-btn--ghost" :disabled="busy" @click="act('/omniblox/roblox/quicklogin/cancel')">Cancel</button>
+            <button class="obx-btn obx-btn--sm obx-btn--ghost" :disabled="busy" @click="connect">New code</button>
           </div>
         </div>
 
@@ -54,28 +74,8 @@
           <button class="obx-btn obx-btn--sm obx-btn--ghost" :disabled="busy" @click="disconnect">Disconnect</button>
         </div>
 
-        <!-- A code waiting for the owner -->
-        <div v-else-if="view.Pending" class="obx-stack" style="gap: 10px" aria-live="polite">
-          <div class="obx-account__row">
-            <span class="obx-code-big" aria-label="Quick Log In code" data-testid="obx-account-code">{{ view.Pending.Code }}</span>
-            <button class="obx-btn obx-btn--sm obx-btn--ghost" type="button" @click="copyCode"><ObxIcon name="copy" />{{ copied ? 'Copied' : 'Copy' }}</button>
-            <span class="obx-dim">{{ remaining }}</span>
-          </div>
-          <ol class="obx-list" style="list-style: decimal !important">
-            <li>On a device signed in to Roblox <b>as the account that owns the experiences</b>, on the <b>same network as the server</b>, open <a class="obx-link" :href="view.Pending.ConfirmUrl" target="_blank" rel="noopener">Quick Log In ↗</a>.</li>
-            <li>Enter the code, then press <b>Confirm Login</b>.</li>
-          </ol>
-          <p class="obx-account__row" :style="{ color: view.Pending.State === 'UserLinked' ? 'var(--obx-accent)' : 'var(--obx-ink-2)' }">
-            <span class="obx-dot" data-tone="info" data-pulse="true"></span>{{ pendingLine }}
-          </p>
-          <div class="obx-account__row">
-            <button class="obx-btn obx-btn--sm obx-btn--ghost" :disabled="busy" @click="act('/omniblox/roblox/quicklogin/cancel')">Cancel</button>
-            <button class="obx-btn obx-btn--sm obx-btn--ghost" :disabled="busy" @click="connect">New code</button>
-          </div>
-        </div>
-
         <!-- Not connected -->
-        <div v-else class="obx-stack" style="gap: 10px">
+        <div v-if="!view.Connected && !view.Pending" class="obx-stack" style="gap: 10px">
           <p class="obx-ink2">Roblox has no API key for an experience's icon, its maturity questionnaire or creating experiences, so the studio acts as your account for those. <b>Without the questionnaire Roblox lets nobody play a public game.</b> Quick Log In signs it in with a code you confirm on Roblox; no password is typed here.</p>
           <ul v-if="view.Waiting?.length" class="obx-list"><li v-for="w in view.Waiting" :key="w">{{ w }}</li></ul>
           <div class="obx-account__row">
@@ -110,7 +110,7 @@
           <span class="obx-dim" style="font-size: 11.5px">Key: {{ view.ApiKey?.Info ? `“${view.ApiKey.Info.Name}”${view.ApiKey.Info.ExpiresUtc ? ` · expires ${obxAgo(view.ApiKey.Info.ExpiresUtc, now)}` : ''}` : view.ApiKey?.Set ? 'set in OmniSettings' : 'not set' }}</span>
           <span style="flex: 1"></span>
           <button class="obx-btn obx-btn--xs obx-btn--ghost" :aria-expanded="keyOpen" @click="keyOpen = !keyOpen">{{ view.ApiKey?.Set ? 'Change key' : 'Set key' }}</button>
-          <button v-if="view.Connected && !split" class="obx-btn obx-btn--xs obx-btn--ghost" :disabled="busy" @click="switchAccount">Switch account</button>
+          <button v-if="view.Connected && !split && !view.Pending" class="obx-btn obx-btn--xs obx-btn--ghost" :disabled="busy" @click="switchAccount">Switch account</button>
         </div>
         <form v-if="keyOpen" class="obx-form" @submit.prevent="saveKey">
           <input v-model="apiKey" class="obx-input obx-mono" type="password" autocomplete="off" spellcheck="false" placeholder="Open Cloud API key" aria-label="Roblox Open Cloud API key" />
@@ -146,8 +146,8 @@ const split = computed(() => obxAccountSplit(view.value));
 const headline = computed(() => {
   const v = view.value;
   if (!v) return '';
-  if (split.value) return 'split across accounts';
   if (v.Pending) return 'waiting for the code';
+  if (split.value) return 'split across accounts';
   return v.Connected ? 'connected' : 'not connected';
 });
 
@@ -163,7 +163,8 @@ async function act(path: string, body: unknown = {}) {
   }
 }
 
-async function connect() { copied.value = false; await act('/omniblox/roblox/quicklogin'); }
+/** A code. One asked for while an account is connected is for switching, a replacement for an expired one included. */
+async function connect() { copied.value = false; await act('/omniblox/roblox/quicklogin', view.value?.Connected ? { switchAccount: true } : {}); }
 async function paste() { await act('/omniblox/roblox/cookie', { cookie: cookie.value.trim() }); cookie.value = ''; }
 async function saveKey() {
   const next = await act('/omniblox/roblox/apikey', { apiKey: apiKey.value.trim() });
@@ -181,8 +182,7 @@ async function switchAccount() {
   if (!await obxConfirm('Switch the studio to another Roblox account?',
     'Confirm the code with the other account. It becomes the studio\'s account: new games are published there, the current account\'s experiences are not used again, and games already published are listed here to move. Set that account\'s API key too.',
     'Switch')) return;
-  copied.value = false;
-  await act('/omniblox/roblox/quicklogin', { switchAccount: true });
+  await connect();
 }
 async function moveGame(gameId: string, title: string) {
   if (!await obxConfirm(`Move "${title}" to this account?`, 'The studio creates a new experience on this account and relaunches the game there; the old experience is made private and never used again.', 'Move it')) return;
@@ -232,11 +232,12 @@ async function poll() {
   if (polling || busy.value || !view.value?.Pending) return;
   polling = true;
   try {
-    const was = view.value?.Connected ?? false;
+    // A switch goes from connected to connected: the time of the connection tells a new one.
+    const was = view.value?.Account?.ConnectedUtc;
     const result = await bloxPost<typeof view.value>('/omniblox/roblox/quicklogin/poll');
     if (result.ok && result.data) {
       view.value = result.data;
-      if (result.data.Connected && !was) { obxToast('Roblox account connected', result.data.Account?.Name ?? ''); emit('changed'); }
+      if (result.data.Connected && result.data.Account?.ConnectedUtc !== was) { obxToast('Roblox account connected', result.data.Account?.Name ?? ''); emit('changed'); }
     }
   } finally {
     polling = false;

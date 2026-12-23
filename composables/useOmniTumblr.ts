@@ -539,6 +539,33 @@ export interface MediaResult { url: string | null; error: string | null; status:
 
 const mediaCache = new Map<string, Promise<MediaResult>>();
 const MEDIA_CACHE_LIMIT = 240;
+/** Loads whose asker gave up. Someone else waiting for the same picture starts it again. */
+const mediaAbandoned = new WeakSet<Promise<MediaResult>>();
+/** How often a picture the server is still making (202 "pending") is asked for before that is what is said. */
+const MEDIA_PENDING_ASKS = 20;
+/** Pictures loaded at a time by {@link loadMediaInTurn}. */
+const MEDIA_AT_ONCE = 6;
+
+/** The wait a "pending" answer asks for, in ms; null for any other answer (a picture, or an error). */
+async function mediaPendingWait(response: Response): Promise<number | null> {
+    if (response.status !== 202) return null;
+    try {
+        const body = await response.clone().json();
+        return body?.code === 'pending' ? Math.min(5000, Math.max(250, Number(body.retryAfterMs) || 1500)) : null;
+    } catch {
+        return null;
+    }
+}
+
+/** Waits `ms`; false as soon as `signal` gives up. */
+function mediaPause(ms: number, signal?: AbortSignal): Promise<boolean> {
+    return new Promise(resolve => {
+        if (signal?.aborted) return resolve(false);
+        const gone = () => { clearTimeout(timer); resolve(false); };
+        const timer = setTimeout(() => { signal?.removeEventListener('abort', gone); resolve(true); }, ms);
+        signal?.addEventListener('abort', gone, { once: true });
+    });
+}
 
 /**
  * Media routes need the Authorization header, which an <img src> cannot send, so previews are
@@ -551,10 +578,17 @@ export function loadMediaUrl(path: string): Promise<string | null> {
 /** {@link loadMediaUrl}, saying what went wrong; `signal` gives up on a slow picture nobody is waiting for any more. */
 export function loadMedia(path: string, signal?: AbortSignal): Promise<MediaResult> {
     const cached = mediaCache.get(path);
-    if (cached) return cached;
+    if (cached) return cached.then(media => (!media.url && mediaAbandoned.has(cached) && !signal?.aborted ? loadMedia(path, signal) : media));
     const promise = (async (): Promise<MediaResult> => {
         try {
-            const response = await RequestGETFromKliveAPI(path, false, false, {}, signal);
+            let response: Response;
+            for (let asked = 1; ; asked++) {
+                response = await RequestGETFromKliveAPI(path, false, false, {}, signal);
+                const wait = await mediaPendingWait(response);
+                if (wait === null) break;
+                if (asked >= MEDIA_PENDING_ASKS) return { url: null, error: 'The server is still working on this picture.', status: 202 };
+                if (!await mediaPause(wait, signal)) return { url: null, error: null, status: 0 };
+            }
             if (!response.ok) {
                 const failed = await readResult(response);
                 return { url: null, error: failed.error, status: failed.status };
@@ -568,7 +602,7 @@ export function loadMedia(path: string, signal?: AbortSignal): Promise<MediaResu
     mediaCache.set(path, promise);
     const drop = () => { if (mediaCache.get(path) === promise) mediaCache.delete(path); };
     promise.then(media => { if (!media.url) drop(); });
-    signal?.addEventListener('abort', drop, { once: true });
+    signal?.addEventListener('abort', () => { mediaAbandoned.add(promise); drop(); }, { once: true });
     if (mediaCache.size > MEDIA_CACHE_LIMIT) {
         const oldest = mediaCache.keys().next().value as string;
         const stale = mediaCache.get(oldest);
@@ -576,6 +610,38 @@ export function loadMedia(path: string, signal?: AbortSignal): Promise<MediaResu
         stale?.then(({ url }) => { if (url) URL.revokeObjectURL(url); });
     }
     return promise;
+}
+
+let mediaLoading = 0;
+const mediaLine: (() => void)[] = [];
+
+/**
+ * {@link loadMedia}, a few at a time: a page of pictures the server still has to make must not start them all
+ * at once. A picture keeps its place until it is there; giving up (`signal`) leaves the line.
+ */
+export function loadMediaInTurn(path: string, signal?: AbortSignal): Promise<MediaResult> {
+    if (mediaCache.has(path)) return loadMedia(path, signal);
+    return new Promise(resolve => {
+        const leave = () => {
+            const at = mediaLine.indexOf(start);
+            if (at >= 0) mediaLine.splice(at, 1);
+            resolve({ url: null, error: null, status: 0 });
+        };
+        const start = () => {
+            signal?.removeEventListener('abort', leave);
+            mediaLoading++;
+            void loadMedia(path, signal).then(resolve).finally(() => {
+                mediaLoading--;
+                mediaLine.shift()?.();
+            });
+        };
+        if (signal?.aborted) leave();
+        else if (mediaLoading < MEDIA_AT_ONCE) start();
+        else {
+            mediaLine.push(start);
+            signal?.addEventListener('abort', leave, { once: true });
+        }
+    });
 }
 
 export function forgetMedia(prefix: string) {

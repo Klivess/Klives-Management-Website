@@ -2,18 +2,20 @@
     <!-- Stored attachments sit behind auth, which an <img src> cannot send: they load as blobs. -->
     <span class="omni-media" :class="[state, { contain }]" :style="ratio ? { aspectRatio: ratio } : undefined">
         <img v-if="url" :src="url" :alt="alt" draggable="false" @error="onError" />
-        <span v-else class="ph">{{ state === 'loading' ? '…' : fallback }}</span>
+        <span v-else class="ph">{{ state === 'loading' ? '…' : late ? 'Still being prepared' : fallback }}</span>
     </span>
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue';
-import { loadMediaUrl } from '~/composables/useOmniTumblr';
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { loadMedia, loadMediaInTurn } from '~/composables/useOmniTumblr';
 import { omniMediaPath } from '~/scripts/omniscience/api';
 
 /**
  * One stored attachment, as its thumbnail or the file itself. A file that is not stored (not
  * downloaded yet, expired at the source, not an image) says so instead of showing a broken image.
+ * One the server is still making is asked for again until it is there. Thumbnails load six at a time;
+ * the file itself, opened by hand, does not wait behind them.
  */
 const props = withDefaults(defineProps<{
     attachmentId: string | null;
@@ -28,29 +30,41 @@ const props = withDefaults(defineProps<{
 
 const url = ref<string | null>(null);
 const state = ref<'loading' | 'ready' | 'missing'>('loading');
+/** The server never finished making it while this was waiting: not the same as having none. */
+const late = ref(false);
 let request = 0;
+let giveUp: AbortController | null = null;
 
 async function load() {
     const mine = ++request;
+    giveUp?.abort();
+    giveUp = null;
     if (!props.attachmentId) {
         url.value = null;
+        late.value = false;
         state.value = 'missing';
         return;
     }
     if (!url.value) state.value = 'loading';
-    const next = await loadMediaUrl(omniMediaPath(props.attachmentId, !props.full));
+    const path = omniMediaPath(props.attachmentId, !props.full);
+    giveUp = new AbortController();
+    const next = await (props.full ? loadMedia : loadMediaInTurn)(path, giveUp.signal);
     if (mine !== request) return;
-    url.value = next;
-    state.value = next ? 'ready' : 'missing';
+    giveUp = null;
+    url.value = next.url;
+    late.value = next.status === 202;
+    state.value = next.url ? 'ready' : 'missing';
 }
 
 function onError() {
     url.value = null;
+    late.value = false;
     state.value = 'missing';
 }
 
 watch(() => [props.attachmentId, props.full], load);
 onMounted(load);
+onBeforeUnmount(() => { request++; giveUp?.abort(); });
 </script>
 
 <style scoped>

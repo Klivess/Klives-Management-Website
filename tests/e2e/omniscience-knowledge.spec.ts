@@ -605,6 +605,31 @@ test('images: found by description, narrowed by who posted them, and opened with
     expect(state.errors).toEqual([]);
 });
 
+test('images: a picture the server is still making is asked for again, and a missing one is not', async ({ page }) => {
+    await mockV3(page);
+    const asks: Record<string, number> = {};
+    let gone = '';
+    await page.route(/\/omniscience\/v3\/media\/thumb/, async route => {
+        if (route.request().method() !== 'GET') return route.fallback();
+        const id = new URL(route.request().url()).searchParams.get('attachment')!;
+        gone ||= id; // the first picture asked for is not stored; the others take two rounds to make
+        asks[id] = (asks[id] ?? 0) + 1;
+        const headers = { 'access-control-allow-origin': '*' };
+        if (id === gone) return route.fulfill({ status: 404, contentType: 'application/json', headers, body: JSON.stringify({ code: 'not_found', message: 'No such file.' }) });
+        if (asks[id] <= 2) return route.fulfill({ status: 202, contentType: 'application/json', headers, body: JSON.stringify({ code: 'pending', message: 'This is taking longer than usual.', retryAfterMs: 1000 }) });
+        return route.fallback();
+    });
+    await loadPage(page, `${BASE}/images`);
+    await page.getByTestId('image-query').fill('a price chart');
+    await page.getByRole('button', { name: 'Search' }).click();
+    const results = page.getByTestId('image-results').locator('> li');
+    await expect(results).toHaveCount(2, BOOT);
+    await expect(results.getByText('No image stored')).toHaveCount(1); // only the missing one, while the other is pending
+    await expect(results.locator('img')).toHaveCount(1);
+    await expect.poll(() => results.locator('img').evaluate(img => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+    expect(Object.values(asks).sort()).toEqual([1, 3]);
+});
+
 test('a profile that may only read sees the knowledge but none of the controls', async ({ page }) => {
     const state = await mockV3(page, { permissions: ['omniscience.overview.view', 'omniscience.persons.read', 'omniscience.messages.read', 'omniscience.replica.read', 'omniscience.sources.view'] });
     await loadPage(page, `${BASE}/people/person-a?tab=knowledge`);

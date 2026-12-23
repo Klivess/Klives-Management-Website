@@ -583,7 +583,11 @@ export async function installLlmApiMock(page: Page, options: LlmMockOptions = {}
           return;
         }
         const r = routerById(def.id);
-        if (r) Object.assign(r, { enabled: def.enabled, monthlyFeeUsd: def.monthlyFeeUsd ?? r.monthlyFeeUsd });
+        if (def.defaultModel != null && r?.kind === 'openrouter' && !def.defaultModel.includes('/')) {
+          await fulfilJson(route, { error: `OpenRouter's model ids are vendor/model (such as openai/gpt-4.1-mini); "${def.defaultModel}" names no vendor.` }, 400);
+          return;
+        }
+        if (r) Object.assign(r, { enabled: def.enabled, monthlyFeeUsd: def.monthlyFeeUsd ?? r.monthlyFeeUsd, defaultModel: def.defaultModel ?? r.defaultModel });
         await fulfilJson(route, { ok: true, id: def.id, revision: state.revision });
         return;
       }

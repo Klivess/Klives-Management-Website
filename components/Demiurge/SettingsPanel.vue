@@ -42,39 +42,15 @@
         </section>
       </div>
 
-      <!-- Nine lists of models: one line until you open it, then one line each. -->
+      <!-- Which router and model a Steward runs on is KliveLLM's routing, not a setting here. -->
       <section class="dmx-set__models" aria-label="Models">
-        <button type="button" class="dmx-set__route" :aria-expanded="showModels" @click="showModels = !showModels">
-          <b>Models</b>
-          <span class="dmx-dim dmx-truncate">{{ modelSummary }}</span>
-          <span v-if="invalidRoutes" class="dmx-chip" data-tone="fault">one is empty</span>
-          <DemiurgeIcon name="chevron-down" />
-        </button>
-        <ul v-if="showModels">
-          <li v-for="f in modelFields" :key="f.key">
-            <button type="button" class="dmx-set__route" :aria-expanded="openRoutes.has(f.key)" @click="toggleRoute(f.key)">
-              <span>{{ f.label }}</span>
-              <span class="dmx-dim dmx-truncate" :title="form[f.key]?.join(', ')">{{ shortModel(form[f.key]?.[0]) || 'no model' }}<template v-if="(form[f.key]?.length ?? 0) > 1">, then {{ form[f.key].length - 1 }} more</template><template v-if="routeTuned(f)"> · fine-tuned</template></span>
-              <span v-if="routeInvalid(f)" class="dmx-chip" data-tone="fault">needs a model</span>
-              <DemiurgeIcon name="chevron-down" />
-            </button>
-            <ModelRouteList
-              v-if="openRoutes.has(f.key)"
-              v-model="form[f.key]"
-              v-model:parameters="form.routeParameters[f.route]"
-              :label="f.label"
-              :placeholder="f.placeholder"
-              :show-parameters="!f.parametersNote"
-              :parameters-note="f.parametersNote ?? ''"
-            />
-          </li>
-        </ul>
+        <span class="dmx-toggle__copy"><b>Models</b><span>Every Steward runs on the router and model set for Demiurge in KliveLLM.</span></span>
+        <NuxtLink to="/klivellm?tab=routing" class="dmx-btn dmx-btn--ghost dmx-btn--sm">Open KliveLLM routing<DemiurgeIcon name="arrow-right" /></NuxtLink>
       </section>
 
       <div v-if="dirty || saving || saveError || justSaved" class="dmx-set__actions">
-        <button class="dmx-btn dmx-btn--primary dmx-btn--sm" :disabled="saving || !dirty || invalidRoutes" @click="save">{{ saving ? 'Saving…' : (dirty ? 'Save changes' : 'Saved') }}</button>
+        <button class="dmx-btn dmx-btn--primary dmx-btn--sm" :disabled="saving || !dirty" @click="save">{{ saving ? 'Saving…' : (dirty ? 'Save changes' : 'Saved') }}</button>
         <button v-if="dirty" class="dmx-btn dmx-btn--ghost dmx-btn--sm" :disabled="saving" @click="reset">Undo</button>
-        <span v-if="invalidRoutes" class="dmx-note" data-tone="fault">Every model line needs a name like provider/model.</span>
         <span v-if="saveError" class="dmx-note" data-tone="fault" role="alert">{{ saveError }}</span>
       </div>
     </template>
@@ -84,7 +60,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import DemiurgeIcon from '~/components/Demiurge/Icon.vue';
-import ModelRouteList from '~/components/Demiurge/ModelRouteList.vue';
 import { dmxGet, dmxPost } from '~/composables/useDemiurgeConsole';
 
 const props = defineProps<{ stewardId?: string; system?: boolean }>();
@@ -97,31 +72,6 @@ const loadError = ref('');
 const saving = ref(false);
 const original = ref<Record<string, any>>({});
 const form = reactive<Record<string, any>>({});
-const openRoutes = ref(new Set<string>());
-
-// `route` is the server-side RouteParameters key for the same route the `key` list configures.
-// `parametersNote`, when present, replaces the parameter panel: the route has no parameters of
-// its own because its models ride another route's request.
-type ModelField = {
-  key: string; route: string; legacy: string; label: string; placeholder: string; parametersNote?: string;
-};
-const modelFields: ModelField[] = [
-  { key: 'commanderRoutes', route: 'commander', legacy: 'commanderModel', label: 'Commander', placeholder: 'anthropic/claude-sonnet-4.5' },
-  { key: 'utilityRoutes', route: 'utility', legacy: 'utilityModel', label: 'Reports', placeholder: 'openai/gpt-4.1-mini' },
-  { key: 'councilRoutes', route: 'council', legacy: 'councilModel', label: 'Second opinions', placeholder: 'anthropic/claude-sonnet-4.5' },
-  { key: 'tierTextRoutes', route: 'tierText', legacy: 'tierTextModel', label: 'Agents that read', placeholder: 'openai/gpt-4.1-mini' },
-  { key: 'tierTextImageRoutes', route: 'tierTextImage', legacy: 'tierTextImageModel', label: 'Agents that see pictures', placeholder: 'openai/gpt-4.1' },
-  { key: 'tierTextImageVideoRoutes', route: 'tierTextImageVideo', legacy: 'tierTextImageVideoModel', label: 'Agents that watch video', placeholder: 'anthropic/claude-sonnet-4.5' },
-  { key: 'tierTextImageVideoAudioRoutes', route: 'tierTextImageVideoAudio', legacy: 'tierTextImageVideoAudioModel', label: 'Agents that hear', placeholder: 'google/gemini-2.5-pro' },
-  { key: 'stimulusFreeRoutes', route: 'stimulusFree', legacy: 'stimulusFreeModel', label: 'Sorting what arrives', placeholder: 'openai/gpt-4.1-mini' },
-  {
-    key: 'stimulusFallbackRoutes', route: 'stimulusFallback', legacy: 'stimulusFallbackModel',
-    label: 'Sorting, in reserve', placeholder: 'openai/gpt-4.1-mini',
-    parametersNote: 'These stand in when “Sorting what arrives” fails, and share its fine-tuning.',
-  },
-];
-for (const f of modelFields) form[f.key] = [''];
-form.routeParameters = emptyRouteParameters();
 form.visionEnabled = true;
 form.containersEnabled = true;
 form.liveActivityStreaming = true;
@@ -136,7 +86,7 @@ form.allowHostShell = true;
 form.allowWorkerHostShell = false;
 form.allowOutboundEmail = true;
 form.allowAccountCreation = true;
-const EDITABLE = [...modelFields.map(f => f.key), 'routeParameters', 'visionEnabled', 'containersEnabled',
+const EDITABLE = ['visionEnabled', 'containersEnabled',
   'liveActivityStreaming', 'instantRepliesEnabled', 'momentumEnabled', 'planApprovalRequired', 'desktopImage', ...(props.system ? [] : ['desktopAllocation']),
   'blockedDomainsText', 'askFirstDomainsText', 'allowHostShell', 'allowWorkerHostShell', 'allowOutboundEmail', 'allowAccountCreation'];
 // UI field → server setting name. Domain lists are edited as text and sent as arrays.
@@ -148,34 +98,10 @@ let savedTimer: ReturnType<typeof setTimeout> | null = null;
 /** A server from before the setting does not send it: there the first switch covers workers as well. */
 const workerHostShellKnown = ref(false);
 
-// Every route gets a (possibly empty) bag so v-model:parameters always has a target. Empty bags are
-// dropped again on save, which is exactly how the server clears a route back to model defaults.
-function emptyRouteParameters(): Record<string, Record<string, any>> {
-  return Object.fromEntries(modelFields.map(f => [f.route, {}]));
-}
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 const same = (a: any, b: any) => JSON.stringify(a) === JSON.stringify(b);
-function cleanRoutes(value: any, fallback = ''): string[] {
-  const source = Array.isArray(value) ? value : [value ?? fallback];
-  const seen = new Set<string>();
-  return source.map(v => String(v ?? '').trim()).filter(v => {
-    const key = v.toLowerCase();
-    return !!v && !seen.has(key) && !!seen.add(key);
-  });
-}
 
 const dirty = computed(() => EDITABLE.some(k => !same(form[k], original.value[k])));
-const routeInvalid = (f: ModelField) => !Array.isArray(form[f.key]) || form[f.key].length === 0 || form[f.key].some((r: string) => !r.trim());
-const routeTuned = (f: ModelField) => Object.keys(form.routeParameters?.[f.route] ?? {}).length > 0;
-const invalidRoutes = computed(() => modelFields.some(routeInvalid));
-
-/** The model's own name: the part after the maker. */
-const shortModel = (route: string | undefined) => String(route ?? '').trim().split('/').pop()!;
-const showModels = ref(false);
-const modelSummary = computed(() => {
-  const used = new Set(modelFields.flatMap(f => (form[f.key] ?? []).map((r: string) => r.trim().toLowerCase()).filter(Boolean)));
-  return `${shortModel(form.commanderRoutes?.[0]) || 'No model'} leads · ${used.size} ${used.size === 1 ? 'model' : 'models'} in use`;
-});
 
 // ── the switches, in groups; the server's own names are the keys ──
 interface Switch { key: string; label: string; help: string; disabled?: boolean }
@@ -201,17 +127,8 @@ const groups = computed<Group[]>(() => [
     ...(workerHostShellKnown.value ? [{ key: 'allowWorkerHostShell', label: 'Host shell for workers too', help: 'Best left off: they read web pages and mail that could mislead them.', disabled: !form.allowHostShell }] : []),
   ] },
 ]);
-function toggleRoute(key: string) {
-  const next = new Set(openRoutes.value);
-  if (next.has(key)) next.delete(key); else next.add(key);
-  openRoutes.value = next;
-}
 
 function applySettings(s: Record<string, any>, desktopAllocation?: string) {
-  for (const f of modelFields) form[f.key] = cleanRoutes(s[f.key], s[f.legacy]);
-  const saved = s.routeParameters ?? {};
-  form.routeParameters = Object.fromEntries(
-    modelFields.map(f => [f.route, { ...(saved[f.route] ?? {}) }]));
   for (const k of ['visionEnabled', 'containersEnabled', 'liveActivityStreaming', 'desktopImage']) form[k] = s[k];
   for (const k of ['instantRepliesEnabled', 'momentumEnabled']) form[k] = s[k] ?? true;
   form.planApprovalRequired = s.planApprovalRequired ?? false;
@@ -242,19 +159,13 @@ async function load() {
 function reset() { for (const k of EDITABLE) form[k] = clone(original.value[k]); }
 
 async function save() {
-  if (invalidRoutes.value || saving.value) return;
+  if (saving.value) return;
   saving.value = true;
   justSaved.value = false;
   saveError.value = '';
   const patch: Record<string, any> = {};
   for (const k of EDITABLE) if (!same(form[k], original.value[k]))
-    patch[SERVER_KEY[k] ?? k] = SERVER_KEY[k] ? domainLines(form[k])
-      : k.endsWith('Routes') ? cleanRoutes(form[k])
-      // Routes with nothing pinned are sent as absent rather than empty, which is how the server
-      // clears a route back to its models' own defaults.
-      : k === 'routeParameters' ? Object.fromEntries(Object.entries(form[k])
-          .filter(([, values]: [string, any]) => values && Object.keys(values).length > 0))
-      : form[k];
+    patch[SERVER_KEY[k] ?? k] = SERVER_KEY[k] ? domainLines(form[k]) : form[k];
   const r = await dmxPost<any>(updateUrl(), updateBody(patch));
   saving.value = false;
   if (!r.ok) { saveError.value = r.error; return; }

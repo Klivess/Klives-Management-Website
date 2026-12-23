@@ -44,10 +44,7 @@ async function workspace(page: Page, extra: (path: string, url: URL) => any = ()
       { domain: 'tiktok.com', summary: 'Posting short videos.', steps: ['Upload from /project/outputs'], pitfalls: [], urls: [], updatedBy: 'klives', updatedAt: iso(86_400_000), verifiedAt: null, revisions: 1 },
     ] as any[],
     settings: {
-      commanderRoutes: ['anthropic/claude-sonnet-4.5'], utilityRoutes: ['openai/gpt-4.1-mini'], councilRoutes: ['anthropic/claude-sonnet-4.5'],
-      tierTextRoutes: ['openai/gpt-4.1-mini'], tierTextImageRoutes: ['openai/gpt-4.1'], tierTextImageVideoRoutes: ['anthropic/claude-sonnet-4.5'],
-      tierTextImageVideoAudioRoutes: ['google/gemini-2.5-pro'], stimulusFreeRoutes: ['openai/gpt-4.1-mini'], stimulusFallbackRoutes: ['openai/gpt-4.1-mini'],
-      routeParameters: {}, visionEnabled: true, containersEnabled: true, liveActivityStreaming: true, desktopImage: 'omnipotent/demiurge-desktop:latest',
+      visionEnabled: true, containersEnabled: true, liveActivityStreaming: true, desktopImage: 'omnipotent/demiurge-desktop:latest',
       blockedDomains: ['facebook.com'], askFirstDomains: [], allowHostShell: true, allowOutboundEmail: true, allowAccountCreation: true,
     } as Record<string, any>,
   };
@@ -357,6 +354,22 @@ test('autonomy limits save as hard rules the server enforces', async ({ page }) 
     stewardID: 'storefront', blockedDomains: ['facebook.com', 'instagram.com'], askFirstDomains: ['paypal.com'], allowOutboundEmail: false,
   });
   await expect(page.getByRole('button', { name: 'Saved' })).toBeDisabled();
+});
+
+test('settings pick no model: they lead to the routing in KliveLLM', async ({ page }) => {
+  const state = await workspace(page);
+  // A server from before the change still sends its lists. They are not shown and never sent back.
+  Object.assign(state.settings, { commanderRoutes: ['Qwen3.8'], tierTextRoutes: [], routeParameters: { commander: { temperature: 0.4 } } });
+  await page.goto('/demiurge/storefront?tab=settings');
+  const models = page.getByRole('region', { name: 'Models' });
+  await expect(models).toContainText('the router and model set for Demiurge in KliveLLM');
+  await expect(models.getByRole('textbox')).toHaveCount(0);
+  await expect(page.getByText('Qwen3.8')).toHaveCount(0);
+  await page.getByLabel('Send email').uncheck();
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect.poll(() => state.mutations.find(m => m.path === '/demiurge/settings/update')?.body).toEqual({ stewardID: 'storefront', allowOutboundEmail: false });
+  await models.getByRole('link', { name: 'Open KliveLLM routing' }).click();
+  await expect(page).toHaveURL(/\/klivellm\?tab=routing/);
 });
 
 test('workers get the host shell only from a switch of their own, which an older server does not have', async ({ page }) => {

@@ -14,10 +14,7 @@ test('a Steward is created from presets and deployed with Ctrl+Enter', async ({ 
     const json = (value: any) => route.fulfill({ contentType: 'application/json', body: JSON.stringify(value) });
     if (url.pathname === '/demiurge/system/settings') {
       return json({
-        commanderRoutes: ['anthropic/claude-sonnet-4.5'], utilityRoutes: ['openai/gpt-4.1-mini'], councilRoutes: ['anthropic/claude-sonnet-4.5'],
-        tierTextRoutes: ['openai/gpt-4.1-mini'], tierTextImageRoutes: ['openai/gpt-4.1'], tierTextImageVideoRoutes: ['anthropic/claude-sonnet-4.5'],
-        tierTextImageVideoAudioRoutes: ['google/gemini-2.5-pro'], stimulusFreeRoutes: ['openai/gpt-4.1-mini'], stimulusFallbackRoutes: ['openai/gpt-4.1-mini'],
-        routeParameters: {}, visionEnabled: true, containersEnabled: false, desktopImage: 'omnipotent/demiurge-desktop:latest',
+        visionEnabled: true, containersEnabled: false, desktopImage: 'omnipotent/demiurge-desktop:latest',
       });
     }
     if (url.pathname === '/demiurge/create') { created.push(route.request().postDataJSON()); return json({ stewardID: 'p-new' }); }
@@ -40,6 +37,9 @@ test('a Steward is created from presets and deployed with Ctrl+Enter', async ({ 
   await expect(planFirst).toBeHidden();
   await page.getByRole('button', { name: /More choices/ }).click();
   await expect(planFirst).toHaveAttribute('aria-checked', 'false');
+  // The model is KliveLLM's routing for Demiurge: there is nothing to pick here.
+  await expect(page.getByRole('button', { name: /^Models/ })).toHaveCount(0);
+  await expect(page.getByPlaceholder(/^(anthropic|openai|google|provider)\//)).toHaveCount(0);
   await page.getByLabel('Steward name').fill('Print-on-demand storefront');
   await page.getByLabel(/The goal/).fill('Build and run a profitable print-on-demand store and report weekly.');
   await page.getByRole('group', { name: 'Model budget presets' }).getByRole('button', { name: /\$25\.00/ }).click();

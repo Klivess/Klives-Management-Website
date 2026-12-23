@@ -87,7 +87,7 @@ function seed(): FakeSetting[] {
     row('KliveAgent', 'KliveAgent_Personality', String_, PERSONALITY, { DefaultValue: PERSONALITY }),
     row('KliveAgent', 'KliveAgent_TalkAudioFormat', Dropdown, 'mp3', { DropdownOptions: ['mp3', 'wav'], DefaultValue: 'mp3' }),
     row('KliveAgent', 'KliveAgent_ComputerTarget', Dropdown, 'Host', { DropdownOptions: ['Host', 'Container', 'Ask'], DefaultValue: 'Host' }),
-    row('KliveAgent', 'KliveAgent_FastModel', String_, 'example-vendor/fast-model-1', { DefaultValue: 'example-vendor/fast-model-1' }),
+    row('KliveAgent', 'KliveAgent_LiveModel', String_, 'gpt-live-1.1', { DefaultValue: 'gpt-live-1.1' }),
     // KliveLLM
     row('KliveLLM', 'ThinkingType', Dropdown, 'Medium', { DropdownOptions: ['None', 'Low', 'Medium', 'High'], DefaultValue: 'Medium' }),
     row('KliveLLM', 'RemoteLLMProvider', Dropdown, 'OpenRouter', { DropdownOptions: ['HuggingFace', 'OpenRouter', 'AIRouter', 'CustomOpenAI', 'Local'], DefaultValue: 'HuggingFace' }),

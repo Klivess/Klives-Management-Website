@@ -44,7 +44,7 @@ const ROUTERS = [
 ];
 
 const LANES = [
-  { service: 'KliveAgent', lane: 'chat', label: 'Chat', description: 'Klives talking to KliveAgent', workClass: 'Interactive', needsToolCalling: true, defaultSpending: 'PrimaryOnly', modelSource: 'KliveAgent_FastModel', fixedRouter: null, perDay: 120, prompt: 18_000, completion: 900 },
+  { service: 'KliveAgent', lane: 'chat', label: 'Chat', description: 'Klives talking to KliveAgent', workClass: 'Interactive', needsToolCalling: true, defaultSpending: 'PrimaryOnly', modelSource: null, fixedRouter: null, perDay: 120, prompt: 18_000, completion: 900 },
   { service: 'KliveAgent', lane: 'speech', label: 'Speech', description: 'Whisper and Kokoro', workClass: 'Interactive', needsToolCalling: false, defaultSpending: 'PrimaryOnly', modelSource: null, fixedRouter: 'airouter', perDay: 15, prompt: 0, completion: 0 },
   { service: 'Demiurge', lane: 'commander', label: 'Commander', description: 'Each Steward’s planner', workClass: 'Background', needsToolCalling: true, defaultSpending: 'PrimaryOnly', modelSource: 'per-Steward model routes', fixedRouter: null, perDay: 900, prompt: 42_000, completion: 1_100 },
   { service: 'Demiurge', lane: 'subagent', label: 'Sub-agents', description: 'Workers a commander starts', workClass: 'Background', needsToolCalling: true, defaultSpending: 'PrimaryOnly', modelSource: 'per-Steward model routes', fixedRouter: null, perDay: 1_500, prompt: 28_000, completion: 700 },

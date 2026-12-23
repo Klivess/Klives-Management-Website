@@ -1,4 +1,4 @@
-import { kliveApiUrl } from '../utils/kliveApiUrl';
+import { fetchWithoutRedirect, kliveApiUrl } from '../utils/kliveApiForward';
 
 /** Forwards a request to KliveAPI, and only there. */
 export default defineEventHandler(async (event) => {
@@ -7,12 +7,11 @@ export default defineEventHandler(async (event) => {
   const body = await readBody(event);
   const auth = getHeader(event, 'Authorization');
 
-  const response = await fetch(url, {
+  const response = await fetchWithoutRedirect(url, {
     method: event.method,
     headers: { 'Authorization': auth || '', 'Content-Type': 'application/json' },
     body: body ? JSON.stringify(body) : undefined,
-    redirect: 'manual', // a redirect could lead away from KliveAPI again
   });
-  if (response.status >= 300 && response.status < 400) throw createError({ statusCode: 502, statusMessage: 'KliveAPI answered with a redirect' });
+  if (!response) throw createError({ statusCode: 502, statusMessage: 'KliveAPI answered with a redirect' });
   return response.json();
 });

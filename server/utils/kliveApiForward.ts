@@ -14,3 +14,9 @@ export function kliveApiUrl(path: unknown): string | null {
     return null;
   }
 }
+
+/** KliveAPI's answer, or null when it is a redirect, which could lead away from KliveAPI again. */
+export async function fetchWithoutRedirect(url: string, init: RequestInit): Promise<Response | null> {
+  const response = await fetch(url, { ...init, redirect: 'manual' });
+  return response.status >= 300 && response.status < 400 ? null : response;
+}

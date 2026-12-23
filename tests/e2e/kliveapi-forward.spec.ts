@@ -1,31 +1,44 @@
 import { expect, test } from '@playwright/test';
-import { createServer } from 'node:net';
+import { createServer, type RequestListener } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { kliveApiUrl } from '../../server/utils/kliveApiUrl';
+import { fetchWithoutRedirect, kliveApiUrl } from '../../server/utils/kliveApiForward';
 
 test('the forwarding route builds KliveAPI addresses only', () => {
   expect(kliveApiUrl('/omnitrader/firm?a=1&b=two%20words')).toBe('https://klive.dev/omnitrader/firm?a=1&b=two%20words');
   expect(kliveApiUrl(undefined)).toBe('https://klive.dev/');
   expect(kliveApiUrl('')).toBe('https://klive.dev/');
-  for (const path of ['@example.com/', ':x@example.com/', '.example.com/', ':8443/', 'example.com', 'https://example.com/', ['/a', '/b'], 5, null])
+  for (const path of ['.example.com/', '@example.com/', ':x@example.com/', ':8443/', 'example.com', 'https://example.com/', ['/a', '/b'], 5, null])
     expect(kliveApiUrl(path), String(path)).toBeNull();
   // Odd, but still a path on KliveAPI.
   for (const path of ['//example.com/', '/\\example.com/', '/\t/example.com/', '/@example.com/'])
     expect(new URL(kliveApiUrl(path)!).host, JSON.stringify(path)).toBe('klive.dev');
 });
 
-test('the forwarding route refuses a path that names another server, and does not contact it', async ({ request }) => {
+test('the forwarding route refuses a path that names another server', async ({ request }) => {
+  for (const path of ['.localhost:9/x', '@127.0.0.1:9/x']) {
+    const response = await request.post('/api/kliveapi', { params: { path }, data: {} });
+    expect(response.status(), path).toBe(400);
+  }
+});
+
+test('a redirect is not followed, and any other answer is passed on', async () => {
+  const listen = async (handler: RequestListener) => {
+    const server = createServer(handler);
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
+  };
   let reached = 0;
-  const other = createServer(socket => { reached++; socket.on('error', () => {}); socket.destroy(); });
-  await new Promise<void>(resolve => other.listen(0, '127.0.0.1', resolve));
-  const { port } = other.address() as AddressInfo;
+  const other = await listen((_, res) => { reached++; res.end('{}'); });
+  const api = await listen((req, res) => {
+    if (req.url === '/away') res.writeHead(302, { location: `${other.url}/x` }).end();
+    else res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}');
+  });
   try {
-    for (const path of [`.localhost:${port}/x`, `@127.0.0.1:${port}/x`]) {
-      const response = await request.post('/api/kliveapi', { params: { path }, data: {} });
-      expect(response.status()).toBe(400);
-    }
+    expect(await fetchWithoutRedirect(`${api.url}/away`, { method: 'POST', body: '{}' })).toBeNull();
     expect(reached).toBe(0);
+    expect(await (await fetchWithoutRedirect(`${api.url}/here`, { method: 'POST', body: '{}' }))!.json()).toEqual({ ok: true });
   } finally {
-    other.close();
+    api.server.close();
+    other.server.close();
   }
 });

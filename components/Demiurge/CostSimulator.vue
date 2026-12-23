@@ -1,239 +1,129 @@
 <template>
-  <div class="cost-simulator" :aria-busy="loading">
-    <form class="price-panel" aria-label="Simulated prices" @submit.prevent="load()">
-      <div class="price-grid">
-        <label>
-          Input <span>$ / MTok</span>
-          <input v-model="inputPrice" type="number" min="0" step="0.01" inputmode="decimal" placeholder="e.g. 3.00" />
-        </label>
-        <label>
-          Output <span>$ / MTok</span>
-          <input v-model="outputPrice" type="number" min="0" step="0.01" inputmode="decimal" placeholder="e.g. 15.00" />
-        </label>
-        <label>
-          Cache read <span>$ / MTok</span>
-          <input v-model="cacheReadPrice" type="number" min="0" step="0.01" inputmode="decimal" placeholder="e.g. 0.30" />
-        </label>
-        <label class="optional">
-          Cache write <span>$ / MTok · optional</span>
-          <input
-            v-model="cacheWritePrice"
-            type="number"
-            min="0"
-            step="0.01"
-            inputmode="decimal"
-            placeholder="blank = input rate"
-          />
-        </label>
+  <div class="cost-simulator dch" :aria-busy="loading" @contextmenu="pageMenu">
+    <div class="dch-bar-top">
+      <div class="dmap-range" role="group" aria-label="Simulated timeframe">
+        <button v-for="option in rangeOptions" :key="option.key" type="button" :title="option.label" :aria-pressed="selectedRange === option.key" :disabled="loading" @click="selectRange(option.key)">{{ option.shortLabel }}</button>
       </div>
-
-      <div class="timeframe">
-        <div class="range-control" role="group" aria-label="Simulated timeframe">
-          <button
-            v-for="option in rangeOptions"
-            :key="option.key"
-            type="button"
-            class="range-button"
-            :class="{ active: selectedRange === option.key }"
-            :aria-pressed="selectedRange === option.key"
-            :disabled="loading"
-            @click="selectRange(option.key)"
-          >
-            {{ option.shortLabel }}
-          </button>
-        </div>
-        <template v-if="selectedRange === 'custom'">
-          <label class="stacked">From <span>{{ localTimezone }}</span>
-            <input v-model="customFrom" type="datetime-local" required :disabled="loading" />
-          </label>
-          <label class="stacked">To <span>{{ localTimezone }}</span>
-            <input v-model="customTo" type="datetime-local" required :disabled="loading" />
-          </label>
-          <button type="submit" class="refresh-button" :disabled="loading">Apply range</button>
-        </template>
-        <label class="checkbox">
-          <input v-model="includeArchived" type="checkbox" :disabled="loading" />
-          Include shelved Stewards
-        </label>
-        <button type="button" class="refresh-button" :disabled="loading" @click="load(true)">
-          {{ loading ? 'Loading…' : 'Refresh usage' }}
-        </button>
-      </div>
-      <p v-if="rangeError" class="inline-error" role="alert">{{ rangeError }}</p>
-    </form>
-
-    <div v-if="loading && !snapshot" class="state-card" role="status">
-      <span class="loading-spinner" aria-hidden="true"></span>
-      <div>
-        <strong>Preparing the cost snapshot</strong>
-        <p>Collecting recorded input, cache-read and output tokens in the background.</p>
+      <div class="dch-tools">
+        <span v-if="snapshot" :title="snapshot.buildDurationMs ? `Read in ${snapshot.buildDurationMs} ms` : undefined">Updated {{ formatDateTime(snapshot.generatedAt) }}</span>
+        <label class="dch-tick"><input v-model="includeArchived" type="checkbox" :disabled="loading" />Include shelved Stewards</label>
+        <button type="button" class="dmx-btn dmx-btn--sm" :disabled="loading" @click="load(true)"><DemiurgeIcon name="refresh" />{{ loading ? 'Refreshing' : 'Refresh' }}</button>
       </div>
     </div>
+    <form v-if="selectedRange === 'custom'" class="dch-dates" aria-label="Chosen dates" @submit.prevent="load()">
+      <label class="dmx-field" :title="localTimezone"><span class="dmx-field__label">From</span><input v-model="customFrom" class="dmx-input" type="datetime-local" required :disabled="loading" /></label>
+      <label class="dmx-field" :title="localTimezone"><span class="dmx-field__label">To</span><input v-model="customTo" class="dmx-input" type="datetime-local" required :disabled="loading" /></label>
+      <button type="submit" class="dmx-btn" :disabled="loading">Apply range</button>
+    </form>
+    <p v-if="rangeError" class="dch-fault" role="alert">{{ rangeError }}</p>
 
-    <div v-else-if="error && !snapshot" class="state-card error-state" role="alert">
-      <div>
-        <strong>Recorded usage could not be loaded</strong>
-        <p>{{ error }}</p>
-      </div>
-      <button type="button" class="refresh-button" @click="load()">Try again</button>
+    <div v-if="loading && !snapshot" class="dch-state" role="status">
+      <span class="dch-wait" aria-hidden="true"></span><p>Reading what every Steward used</p>
+    </div>
+    <div v-else-if="error && !snapshot" class="dch-state" role="alert">
+      <p><b>The usage could not be loaded</b>{{ error }}</p>
+      <button type="button" class="dmx-btn" @click="load()">Try again</button>
     </div>
 
     <template v-else-if="snapshot">
-      <p v-if="error" class="inline-error" role="alert">{{ error }} The last successful result is still shown.</p>
+      <p v-if="error" class="dch-fault" role="alert">{{ error }} The last figures are still shown.</p>
 
-      <section class="headline" aria-label="Simulated total">
-        <article class="headline-card">
-          <div class="metric-label">Simulated cost · {{ snapshot.range.label }}</div>
-          <div class="headline-value">{{ pricesSet ? money(totals.cost) : '—' }}</div>
-          <div class="metric-detail">
-            <template v-if="pricesSet">
-              {{ tokens(fleet.totalTokens) }} tokens over {{ count(fleet.requests) }} model turns
-            </template>
-            <template v-else>Enter at least one price above to simulate this window.</template>
+      <section aria-label="Simulated total" data-testid="cost-total">
+        <dl class="dch-cost">
+          <div class="dch-cost__big"><dt>{{ pricesSet ? 'At your prices' : 'What it really cost' }}</dt><dd>{{ pricesSet ? money(totals.cost) : money(fleet.actualCostUsd) }}</dd></div>
+          <div class="dch-cost__side">
+            <div v-if="pricesSet" title="From the Demiurge ledger: what these calls were really charged"><dt>What it really cost</dt><dd>{{ money(fleet.actualCostUsd) }}</dd></div>
+            <div v-if="pricesSet && hasBookedCost"><dt>Difference</dt><dd :data-good="totals.cost > fleet.actualCostUsd ? 'no' : 'yes'">{{ signedMoney(totals.cost - fleet.actualCostUsd) }}<small>{{ deltaDetail }}</small></dd></div>
+            <div :title="`${count(fleet.requests)} calls to models`"><dt>Tokens</dt><dd>{{ tokens(fleet.totalTokens) }}<small>{{ snapshot.range.label.toLowerCase() }}</small></dd></div>
           </div>
-        </article>
-        <article class="headline-card">
-          <div class="metric-label">Actually booked</div>
-          <div class="headline-value muted-value">{{ money(fleet.actualCostUsd) }}</div>
-          <div class="metric-detail">
-            What these turns really cost, from the Demiurge ledger.
-          </div>
-        </article>
-        <article class="headline-card" :class="deltaTone">
-          <div class="metric-label">Difference</div>
-          <div class="headline-value">{{ pricesSet ? signedMoney(totals.cost - fleet.actualCostUsd) : '—' }}</div>
-          <div class="metric-detail">
-            {{ deltaDetail }}
-          </div>
-        </article>
+        </dl>
+        <p v-if="!pricesSet" class="dch-note" style="margin-top: 14px">Type a price below to see what the same work would have cost.</p>
       </section>
 
-      <section class="mix" aria-label="Token mix">
-        <article v-for="item in mixCards" :key="item.label" class="mix-card">
-          <div class="metric-label">{{ item.label }}</div>
-          <div class="metric-value">{{ item.value }}</div>
-          <div class="metric-detail">{{ item.detail }}</div>
-        </article>
+      <section aria-labelledby="cost-breakdown-heading">
+        <header class="dch-head">
+          <h3 id="cost-breakdown-heading">Each Steward</h3>
+          <span v-if="pricesSet" class="dch-key" :style="{ '--key': DCH.main }">at your prices</span><span class="dch-key" style="--key: #cdd1e2">really cost</span>
+        </header>
+        <p v-if="!rows.length" class="dch-none">Nothing was used in this time. Try a longer one, or include shelved Stewards.</p>
+        <ul v-else class="dch-who">
+          <li v-for="row in more ? rows : rows.slice(0, SHOWN)" :key="row.stewardID" data-testid="cost-row" @contextmenu="stewardMenu($event, row)">
+            <NuxtLink :to="`/demiurge/${row.stewardID}`" class="dch-who__row" :title="`${count(row.requests)} calls, ${tokens(row.totalTokens)} tokens, ${sharePct(row).toFixed(1)}% of the total`">
+              <DemiurgeFace :name="row.name || 'Untitled'" :size="26" />
+              <span class="dch-who__name">{{ row.name || 'Untitled' }}</span>
+              <span class="dch-twin"><i v-if="pricesSet" :style="{ width: `${barPct(row.cost)}%`, background: DCH.main }"></i><i :style="{ width: `${barPct(row.actualCostUsd)}%`, background: '#cdd1e2' }"></i></span>
+              <b>{{ money(pricesSet ? row.cost : row.actualCostUsd) }}</b><small>{{ pricesSet ? `was ${money(row.actualCostUsd)}` : `${tokens(row.totalTokens)} tokens` }}</small>
+            </NuxtLink>
+          </li>
+          <li v-if="rows.length > SHOWN"><button type="button" class="dch-more" :aria-expanded="more" @click="more = !more">{{ more ? 'Show fewer' : `${rows.length - SHOWN} more` }}</button></li>
+        </ul>
       </section>
+    </template>
 
-      <p class="coverage">
-        <span>{{ snapshot.note }}</span>
-        <span v-if="fleet.unmeasuredCacheRequests">
-          {{ count(fleet.unmeasuredCacheRequests) }} turn(s) carrying
-          {{ tokens(fleet.unmeasuredCachePromptTokens) }} prompt tokens reported no cache metrics; those
-          are priced entirely as input.
-        </span>
-        <span v-if="snapshot.models.length">
-          Window ran on {{ snapshot.models.length }} model(s):
-          {{ snapshot.models.slice(0, 4).map(m => `${m.key} (${share(m.totalTokens)})`).join(', ')
-          }}{{ snapshot.models.length > 4 ? ' and others' : '' }} — one price applies to all of them here.
-        </span>
-        <span v-if="snapshot.silentStewards">{{ snapshot.silentStewards }} Steward(s) booked nothing in this window.</span>
-      </p>
+    <form aria-label="Simulated prices" @submit.prevent="load()">
+      <header class="dch-head"><h3 title="Prices are worked out in your browser, so a change shows at once. Nothing is charged.">Your prices</h3><span>dollars for a million tokens</span></header>
+      <div class="dch-prices">
+        <label v-for="p in priceFields" :key="p.key" :title="p.title">{{ p.label }}
+          <input v-model="p.model.value" class="dmx-input" type="number" min="0" step="0.01" inputmode="decimal" :placeholder="p.placeholder" :aria-label="`${p.label}, dollars for a million tokens`" />
+          <span v-if="snapshot" class="dch-foot">{{ p.used }}</span>
+        </label>
+      </div>
+    </form>
 
-      <section class="breakdown" aria-labelledby="cost-breakdown-heading">
-        <div class="section-heading">
-          <h3 id="cost-breakdown-heading">Cost per Steward</h3>
-          <p>Open a row to see the same breakdown per agent.</p>
-        </div>
-
-        <div v-if="!rows.length" class="state-card empty-state">
-          <div>
-            <strong>No recorded usage in this window</strong>
-            <p>Widen the timeframe, or include shelved Stewards, to see spend that has already happened.</p>
-          </div>
-        </div>
-
-        <div v-else class="table-scroll">
-          <table class="cost-table">
-            <thead>
-              <tr>
-                <th scope="col" class="name-column">Steward</th>
-                <th scope="col">Turns</th>
-                <th scope="col">Input</th>
-                <th scope="col">Cache read</th>
-                <th scope="col">Output</th>
-                <th scope="col">Simulated</th>
-                <th scope="col">Share</th>
-                <th scope="col">Booked</th>
-              </tr>
-            </thead>
+    <div v-if="snapshot && rows.length">
+      <button type="button" class="dch-fold" :aria-expanded="showAll" @click="showAll = !showAll">All the figures<DemiurgeIcon name="chevron-down" /></button>
+      <div v-if="showAll" class="dch-all">
+        <div class="dch-scroll">
+          <table class="dch-table">
+            <caption>What each Steward and each of its agents used and cost</caption>
+            <thead><tr>
+              <th scope="col">Steward</th><th scope="col" class="num" title="Calls to models">Calls</th><th scope="col" class="num" title="Input tokens the provider read fresh">Read fresh</th><th scope="col" class="num" title="Cache-read tokens">Reused</th><th scope="col" class="num" title="Output tokens">Written</th>
+              <th scope="col" class="num">At your prices</th><th scope="col" class="num">Share</th><th scope="col" class="num">Really cost</th>
+            </tr></thead>
             <tbody v-for="row in rows" :key="row.stewardID">
-              <tr class="steward-row" :class="{ open: expanded.has(row.stewardID) }">
-                <th scope="row" class="name-column">
-                  <button
-                    type="button"
-                    class="disclosure"
-                    :aria-expanded="expanded.has(row.stewardID)"
-                    :aria-label="`${expanded.has(row.stewardID) ? 'Hide' : 'Show'} agents for ${row.name}`"
-                    @click="toggle(row.stewardID)"
-                  >
-                    <span class="chevron" aria-hidden="true">{{ expanded.has(row.stewardID) ? '▾' : '▸' }}</span>
-                    <span class="row-name">{{ row.name || '(untitled)' }}</span>
-                    <span class="row-status">{{ row.status }}</span>
+              <tr @contextmenu="stewardMenu($event, row)">
+                <th scope="row">
+                  <button type="button" class="dch-open" :aria-expanded="expanded.has(row.stewardID)" :aria-label="`${expanded.has(row.stewardID) ? 'Hide' : 'Show'} agents for ${row.name}`" @click="toggle(row.stewardID)">
+                    <DemiurgeIcon name="chevron-right" />{{ row.name || 'Untitled' }}
                   </button>
                 </th>
-                <td>{{ count(row.requests) }}</td>
-                <td>{{ tokens(row.inputTokens) }}</td>
-                <td>{{ tokens(row.cacheReadTokens) }}</td>
-                <td>{{ tokens(row.outputTokens) }}</td>
-                <td class="cost">{{ pricesSet ? money(row.cost) : '—' }}</td>
-                <td class="share">
-                  <span class="share-bar" aria-hidden="true"><i :style="{ width: sharePct(row) + '%' }"></i></span>
-                  {{ sharePct(row).toFixed(1) }}%
-                </td>
-                <td class="booked">{{ money(row.actualCostUsd) }}</td>
+                <td class="num">{{ count(row.requests) }}</td><td class="num">{{ tokens(row.inputTokens) }}</td><td class="num">{{ tokens(row.cacheReadTokens) }}</td><td class="num">{{ tokens(row.outputTokens) }}</td>
+                <td class="num">{{ pricesSet ? money(row.cost) : '—' }}</td><td class="num">{{ sharePct(row).toFixed(1) }}%</td><td class="num">{{ money(row.actualCostUsd) }}</td>
               </tr>
-              <tr v-if="expanded.has(row.stewardID)" class="agent-header-row">
-                <td colspan="8">
-                  {{ row.agents.length }} agent(s) booked model turns for {{ row.name }} in this window
-                </td>
-              </tr>
-              <tr v-for="agent in row.agents" v-show="expanded.has(row.stewardID)" :key="row.stewardID + agent.agentID" class="agent-row">
-                <th scope="row" class="name-column">
-                  <span class="agent-name">
-                    {{ agent.label }}
-                    <em v-if="agent.isCommander">commander</em>
-                    <em v-else-if="!agent.onRoster" class="retired">retired</em>
-                  </span>
-                  <small>{{ agent.agentID }}</small>
-                </th>
-                <td>{{ count(agent.requests) }}</td>
-                <td>{{ tokens(agent.inputTokens) }}</td>
-                <td>{{ tokens(agent.cacheReadTokens) }}</td>
-                <td>{{ tokens(agent.outputTokens) }}</td>
-                <td class="cost">{{ pricesSet ? money(agent.cost) : '—' }}</td>
-                <td class="share">{{ row.cost > 0 ? (100 * agent.cost / row.cost).toFixed(1) + '%' : '—' }}</td>
-                <td class="booked">{{ money(agent.actualCostUsd) }}</td>
-              </tr>
+              <template v-if="expanded.has(row.stewardID)">
+                <tr v-for="agent in row.agents" :key="agent.agentID" class="dch-sub">
+                  <th scope="row">{{ agent.label || (agent.isCommander ? 'Commander' : 'An agent') }}<small v-if="agent.isCommander && !/commander/i.test(agent.label)">commander</small><small v-else-if="!agent.isCommander && !agent.onRoster">no longer on the team</small></th>
+                  <td class="num">{{ count(agent.requests) }}</td><td class="num">{{ tokens(agent.inputTokens) }}</td><td class="num">{{ tokens(agent.cacheReadTokens) }}</td><td class="num">{{ tokens(agent.outputTokens) }}</td>
+                  <td class="num">{{ pricesSet ? money(agent.cost) : '—' }}</td><td class="num">{{ row.cost > 0 ? (100 * agent.cost / row.cost).toFixed(1) + '%' : '—' }}</td><td class="num">{{ money(agent.actualCostUsd) }}</td>
+                </tr>
+              </template>
             </tbody>
-            <tfoot>
-              <tr>
-                <th scope="row" class="name-column">All Stewards</th>
-                <td>{{ count(fleet.requests) }}</td>
-                <td>{{ tokens(fleet.inputTokens) }}</td>
-                <td>{{ tokens(fleet.cacheReadTokens) }}</td>
-                <td>{{ tokens(fleet.outputTokens) }}</td>
-                <td class="cost">{{ pricesSet ? money(totals.cost) : '—' }}</td>
-                <td class="share">100%</td>
-                <td class="booked">{{ money(fleet.actualCostUsd) }}</td>
-              </tr>
-            </tfoot>
+            <tfoot><tr>
+              <th scope="row">All Stewards</th><td class="num">{{ count(fleet.requests) }}</td><td class="num">{{ tokens(fleet.inputTokens) }}</td><td class="num">{{ tokens(fleet.cacheReadTokens) }}</td><td class="num">{{ tokens(fleet.outputTokens) }}</td>
+              <td class="num">{{ pricesSet ? money(totals.cost) : '—' }}</td><td class="num">100%</td><td class="num">{{ money(fleet.actualCostUsd) }}</td>
+            </tr></tfoot>
           </table>
         </div>
-      </section>
-
-      <footer class="freshness">
-        Usage read {{ formatDateTime(snapshot.generatedAt) }}
-        <span v-if="snapshot.buildDurationMs"> · scan {{ snapshot.buildDurationMs }}ms</span>
-        · prices are applied in your browser, so changing one re-costs instantly.
-      </footer>
-    </template>
+        <section v-if="snapshot.models.length" aria-label="Models used">
+          <header class="dch-head"><h3 title="One set of prices is applied to all of them here">Models used</h3><span>{{ snapshot.models.length }}</span></header>
+          <dl class="dch-facts"><div v-for="m in snapshot.models" :key="m.key" :title="m.key"><dt>{{ m.key.split('/').pop() }}</dt><dd>{{ share(m.totalTokens) }}</dd><dd>{{ tokens(m.totalTokens) }} tokens, {{ count(m.requests) }} calls</dd></div></dl>
+        </section>
+        <p class="dch-note">{{ [
+          snapshot.note,
+          fleet.unmeasuredCacheRequests ? `${count(fleet.unmeasuredCacheRequests)} calls with ${tokens(fleet.unmeasuredCachePromptTokens)} tokens did not say what was reused, so all of it is priced as read fresh.` : '',
+          snapshot.silentStewards ? `${snapshot.silentStewards} ${snapshot.silentStewards === 1 ? 'Steward' : 'Stewards'} used nothing in this time.` : '',
+        ].filter(Boolean).join(' ') }}</p>
+      </div>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
+import { DCH } from './ExecutionTrends.vue';
+import DemiurgeFace from './Face.vue';
+import DemiurgeIcon from './Icon.vue';
+import { useDmxMenu } from '~/composables/useDemiurgeMenu';
 import { RequestGETFromKliveAPI } from '~/scripts/APIInterface';
 
 type RangeKey = '1h' | '6h' | '24h' | '7d' | '30d' | '90d' | '365d' | 'all' | 'custom';
@@ -276,14 +166,14 @@ interface Snapshot {
   note: string;
 }
 
-const rangeOptions: Array<{ key: RangeKey; shortLabel: string }> = [
-  { key: '24h', shortLabel: '24H' },
-  { key: '7d', shortLabel: '7D' },
-  { key: '30d', shortLabel: '30D' },
-  { key: '90d', shortLabel: '90D' },
-  { key: '365d', shortLabel: '1Y' },
-  { key: 'all', shortLabel: 'All' },
-  { key: 'custom', shortLabel: 'Custom' },
+const rangeOptions: Array<{ key: RangeKey; label: string; shortLabel: string }> = [
+  { key: '24h', label: 'Last 24 hours', shortLabel: '24h' },
+  { key: '7d', label: 'Last 7 days', shortLabel: '7d' },
+  { key: '30d', label: 'Last 30 days', shortLabel: '30d' },
+  { key: '90d', label: 'Last 90 days', shortLabel: '90d' },
+  { key: '365d', label: 'Last year', shortLabel: '1y' },
+  { key: 'all', label: 'All time', shortLabel: 'All' },
+  { key: 'custom', label: 'Custom range', shortLabel: 'Custom' },
 ];
 
 const PRICE_STORAGE_KEY = 'demiurge-cost-simulator-prices';
@@ -306,6 +196,10 @@ const loading = ref(false);
 const error = ref('');
 const rangeError = ref('');
 const expanded = ref(new Set<string>());
+/** The full table, folded away until asked for; and the Stewards past the first ones. */
+const showAll = ref(false);
+const more = ref(false);
+const SHOWN = 10;
 let requestGeneration = 0;
 let requestController: AbortController | null = null;
 
@@ -337,8 +231,9 @@ watch([inputPrice, outputPrice, cacheReadPrice, cacheWritePrice], () => {
 
 watch(includeArchived, () => load());
 
-const price = (raw: string) => {
-  const parsed = Number.parseFloat(raw);
+/** A number field hands its value over as a number once it is typed in, and as '' when emptied. */
+const price = (raw: string | number) => {
+  const parsed = Number.parseFloat(String(raw));
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
 };
 const prices = computed(() => ({
@@ -347,7 +242,7 @@ const prices = computed(() => ({
   cacheRead: price(cacheReadPrice.value),
   // Blank means a cache write is just an input token, which is what it costs on providers that do
   // not surcharge one. Only pull those tokens into their own rate when a price is actually given.
-  cacheWrite: cacheWritePrice.value.trim() === '' ? null : price(cacheWritePrice.value),
+  cacheWrite: String(cacheWritePrice.value ?? '').trim() === '' ? null : price(cacheWritePrice.value),
 }));
 const pricesSet = computed(() =>
   prices.value.input > 0 || prices.value.output > 0 || prices.value.cacheRead > 0);
@@ -381,54 +276,48 @@ const rows = computed(() =>
         .map(agent => ({ ...agent, cost: costOf(agent) }))
         .sort((a, b) => b.cost - a.cost || b.totalTokens - a.totalTokens),
     }))
-    .sort((a, b) => b.cost - a.cost || b.totalTokens - a.totalTokens));
+    .sort((a, b) => b.cost - a.cost || (pricesSet.value ? 0 : b.actualCostUsd - a.actualCostUsd) || b.totalTokens - a.totalTokens));
 
 const hasBookedCost = computed(() => Math.abs(fleet.value.actualCostUsd) > 0.000001);
-const deltaTone = computed(() => {
-  if (!pricesSet.value || !hasBookedCost.value) return 'tone-neutral';
-  return totals.value.cost > fleet.value.actualCostUsd ? 'tone-amber' : 'tone-green';
-});
 const deltaDetail = computed(() => {
-  if (!pricesSet.value || !hasBookedCost.value) return 'No booked cost to compare against.';
   const pct = 100 * (totals.value.cost - fleet.value.actualCostUsd) / Math.abs(fleet.value.actualCostUsd);
-  return `${pct >= 0 ? '+' : ''}${pct.toFixed(1)}% against what was actually booked.`;
+  return `${Math.abs(pct).toFixed(pct && Math.abs(pct) < 10 ? 1 : 0)}% ${pct >= 0 ? 'more' : 'less'}`;
 });
 
-const mixCards = computed(() => {
-  const bucket = fleet.value;
-  const promptTokens = bucket.inputTokens + bucket.cacheReadTokens;
-  const hitRate = promptTokens > 0 ? (100 * bucket.cacheReadTokens / promptTokens) : 0;
+/** Each price beside what was used of it, and what that comes to. */
+const priceFields = computed(() => {
+  const b = fleet.value, p = prices.value, sent = b.inputTokens + b.cacheReadTokens;
+  const written = p.cacheWrite == null ? 0 : Math.min(b.cacheWriteTokens, b.inputTokens);
+  const used = (n: number, rate: number) => `${tokens(n)}${pricesSet.value ? `, ${money(n * rate / 1_000_000)}` : ' tokens'}`;
   return [
-    {
-      label: 'Input tokens',
-      value: tokens(bucket.inputTokens),
-      detail: pricesSet.value
-        ? money(bucket.inputTokens * prices.value.input / 1_000_000) + ' at the input rate'
-        : 'Prompt tokens the provider processed fresh',
-    },
-    {
-      label: 'Cache-read tokens',
-      value: tokens(bucket.cacheReadTokens),
-      detail: `${hitRate.toFixed(1)}% of all prompt tokens` + (pricesSet.value
-        ? ` · ${money(bucket.cacheReadTokens * prices.value.cacheRead / 1_000_000)}`
-        : ''),
-    },
-    {
-      label: 'Output tokens',
-      value: tokens(bucket.outputTokens),
-      detail: pricesSet.value
-        ? money(bucket.outputTokens * prices.value.output / 1_000_000) + ' at the output rate'
-        : 'Tokens the models generated',
-    },
-    {
-      label: 'Cache writes',
-      value: tokens(bucket.cacheWriteTokens),
-      detail: prices.value.cacheWrite == null
-        ? 'Counted inside input — set a cache-write price to split them out'
-        : money(bucket.cacheWriteTokens * prices.value.cacheWrite / 1_000_000) + ' at the write rate',
-    },
+    { key: 'input', label: 'Read fresh', model: inputPrice, placeholder: '3.00', used: used(b.inputTokens - written, p.input), title: 'Input tokens the provider had to read' },
+    { key: 'read', label: 'Reused', model: cacheReadPrice, placeholder: '0.30', used: used(b.cacheReadTokens, p.cacheRead), title: `Cache-read tokens: ${sent > 0 ? (100 * b.cacheReadTokens / sent).toFixed(1) : '0'}% of everything sent` },
+    { key: 'output', label: 'Written', model: outputPrice, placeholder: '15.00', used: used(b.outputTokens, p.output), title: 'Output tokens: what the models wrote' },
+    { key: 'write', label: 'Saved for reuse', model: cacheWritePrice, placeholder: 'as fresh', used: p.cacheWrite == null ? `${tokens(b.cacheWriteTokens)}, counted as fresh` : used(written, p.cacheWrite), title: 'Cache-write tokens. Leave this empty when the provider asks no extra for them.' },
   ];
 });
+
+const longest = computed(() => Math.max(0, ...rows.value.map(r => Math.max(r.actualCostUsd, pricesSet.value ? r.cost : 0))));
+const barPct = (value: number) => longest.value > 0 ? 100 * Math.max(0, value) / longest.value : 0;
+
+const { openMenu, openPageMenu, copyText } = useDmxMenu();
+function stewardMenu(e: MouseEvent, row: { stewardID: string; name: string; status: string; cost: number; actualCostUsd: number }) {
+  const when = snapshot.value?.range.label.toLowerCase() ?? '';
+  openMenu(e, row.name || 'Untitled', [
+    ...(row.status === 'Archived' ? [] : [{ label: 'Open its story', icon: 'eye', to: `/demiurge?steward=${row.stewardID}` }]),
+    { label: 'Open its workspace', icon: 'layers', to: `/demiurge/${row.stewardID}` },
+    { label: 'Its analytics', icon: 'chart', to: `/demiurge/${row.stewardID}?tab=analytics` },
+    { label: 'Copy figure', icon: 'copy', gap: true, run: () => copyText(`${row.name}: ${pricesSet.value ? `${money(row.cost)} at these prices, ` : ''}${money(row.actualCostUsd)} really, ${when}`) },
+  ]);
+}
+function pageMenu(e: MouseEvent) {
+  openPageMenu(e, 'Costs', [
+    { label: 'Refresh now', icon: 'refresh', disabled: loading.value, run: () => load(true) },
+    ...(snapshot.value ? [{ label: showAll.value ? 'Fold the figures away' : 'All the figures', icon: 'plan', run: () => { showAll.value = !showAll.value; } }] : []),
+    ...rangeOptions.map((o, i) => ({ label: o.label, icon: selectedRange.value === o.key ? 'check' : 'clock', disabled: loading.value, gap: i === 0, run: () => selectRange(o.key) })),
+  ]);
+}
+defineExpose({ pageMenu });
 
 function sharePct(row: { cost: number; totalTokens: number }) {
   if (pricesSet.value && totals.value.cost > 0) return 100 * row.cost / totals.value.cost;
@@ -458,9 +347,9 @@ function money(n: number) {
   const digits = value !== 0 && Math.abs(value) < 0.01 ? 4 : 2;
   return '$' + value.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }
-const signedMoney = (n: number) => (n > 0 ? '+' : '') + money(n);
+const signedMoney = (n: number) => (n > 0 ? '+' : n < 0 ? '-' : '') + money(Math.abs(n));
 const formatDateTime = (iso: string) =>
-  iso ? new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
+  iso ? new Date(iso).toLocaleString('en-GB', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
 
 function selectRange(key: RangeKey) {
   if (key === selectedRange.value || loading.value) return;
@@ -512,7 +401,7 @@ async function load(forceRefresh = false) {
           pending?: boolean; after?: string; from?: string; to?: string;
         };
         if (!pending.pending || !pending.after || Date.now() >= deadline)
-          throw new Error('The cost simulator is still preparing this range. Try again shortly.');
+          throw new Error('The server is still reading this time. Try again shortly.');
         query.delete('fresh');
         query.set('after', pending.after);
         if (pending.from && pending.to) {
@@ -538,7 +427,7 @@ async function load(forceRefresh = false) {
     snapshot.value = payload;
   } catch (cause: any) {
     if (generation !== requestGeneration) return;
-    error.value = cause?.message ? String(cause.message) : 'The cost simulator did not return a result.';
+    error.value = cause?.message ? String(cause.message) : 'The server did not send the figures.';
   } finally {
     if (generation === requestGeneration) {
       loading.value = false;
@@ -548,363 +437,4 @@ async function load(forceRefresh = false) {
 }
 </script>
 
-<style scoped>
-/* Drawn in the Demiurge console's language (its --dmx-* tokens), with the ot-os tokens as fallbacks. */
-.cost-simulator {
-  --surface: linear-gradient(180deg, rgba(24, 27, 36, 0.92), rgba(18, 20, 27, 0.96));
-  --surface-raised: var(--dmx-inset, var(--ot-surface-2));
-  --border: var(--dmx-line, var(--ot-line));
-  --muted: var(--dmx-ink-3, var(--ot-muted));
-  --text: var(--dmx-ink, var(--ot-text));
-  --green: var(--dmx-accent, var(--ot-positive));
-  --green-bright: var(--dmx-accent, var(--ot-positive));
-  --amber: var(--dmx-need, var(--ot-warning));
-  color: var(--text);
-  min-width: 0;
-}
-
-.price-panel {
-  background: var(--surface);
-  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.02) inset, 0 10px 30px -18px rgba(0, 0, 0, 0.6);
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  padding: 16px;
-  margin-bottom: 18px;
-}
-
-.price-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-  gap: 12px;
-}
-
-.price-panel label {
-  color: var(--ot-text-2);
-  display: flex;
-  flex-direction: column;
-  font-size: 12px;
-  font-weight: 600;
-  gap: 5px;
-}
-
-.price-panel label span {
-  color: var(--muted);
-  font-size: 10px;
-  font-weight: 500;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
-.price-panel input[type="number"],
-.price-panel input[type="datetime-local"] {
-  background: var(--ot-surface);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  color: var(--text);
-  font-family: inherit;
-  font-size: 14px;
-  padding: 8px 10px;
-  width: 100%;
-}
-
-.price-panel input:focus-visible {
-  border-color: var(--green);
-  outline: 2px solid rgba(143, 128, 255, 0.35);
-  outline-offset: 1px;
-}
-
-.optional input::placeholder { color: var(--ot-muted); }
-
-.timeframe {
-  align-items: flex-end;
-  border-top: 1px solid var(--border);
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-top: 14px;
-  padding-top: 14px;
-}
-
-.timeframe .stacked { min-width: 190px; }
-
-.range-control {
-  background: var(--dmx-inset, var(--ot-surface));
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  display: flex;
-  gap: 2px;
-  padding: 2px;
-  flex-wrap: wrap;
-  max-width: 100%;
-}
-
-.range-button {
-  background: transparent;
-  border: 0;
-  border-radius: 5px;
-  color: var(--ot-muted);
-  cursor: pointer;
-  font-family: inherit;
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 1;
-  min-width: 38px;
-  padding: 8px 9px;
-}
-
-.range-button:hover:not(:disabled) { background: var(--ot-surface-2); color: var(--ot-text); }
-.range-button.active { background: var(--dmx-surface-3, var(--ot-accent-soft)); color: var(--text); box-shadow: 0 1px 0 rgba(0, 0, 0, 0.35); }
-.range-button:disabled, .refresh-button:disabled { cursor: default; opacity: 0.65; }
-
-.refresh-button {
-  background: var(--ot-surface-2);
-  border: 0;
-  border-radius: 5px;
-  color: var(--ot-text-2);
-  cursor: pointer;
-  font-family: inherit;
-  font-size: 12px;
-  padding: 9px 14px;
-}
-
-.refresh-button:hover:not(:disabled) { background: var(--ot-surface-3); color: var(--text); }
-
-.range-button:focus-visible,
-.refresh-button:focus-visible,
-.disclosure:focus-visible {
-  outline: 2px solid var(--green-bright);
-  outline-offset: 2px;
-}
-
-.checkbox {
-  align-items: center;
-  flex-direction: row !important;
-  font-weight: 500 !important;
-  gap: 7px !important;
-  padding-bottom: 9px;
-}
-
-.checkbox input { accent-color: var(--green); }
-
-.state-card {
-  align-items: center;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  color: var(--ot-text-2);
-  display: flex;
-  gap: 14px;
-  justify-content: space-between;
-  min-height: 130px;
-  padding: 24px;
-}
-
-/* The loading card is a spinner beside its words; only the error card spreads out to its Retry button. */
-.state-card[role='status'] { justify-content: center; }
-.state-card strong { color: var(--text); display: block; font-size: 14px; margin-bottom: 4px; }
-.state-card p { color: var(--muted); font-size: 12px; line-height: 1.5; margin: 0; }
-.error-state { background: var(--ot-negative-soft); border-color: var(--ot-negative); }
-.empty-state { justify-content: flex-start; min-height: 110px; }
-
-.loading-spinner {
-  animation: cost-spin 0.8s linear infinite;
-  border: 2px solid var(--ot-line-strong);
-  border-radius: 50%;
-  border-top-color: var(--green-bright);
-  flex-shrink: 0;
-  height: 20px;
-  width: 20px;
-}
-
-@keyframes cost-spin { to { transform: rotate(360deg); } }
-
-.inline-error {
-  background: var(--ot-negative-soft);
-  border: 1px solid var(--ot-negative);
-  border-radius: 7px;
-  color: var(--ot-negative);
-  font-size: 12px;
-  margin: 12px 0 0;
-  padding: 9px 12px;
-}
-
-.headline {
-  display: grid;
-  gap: 12px;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-  margin-bottom: 12px;
-}
-
-.headline-card, .mix-card {
-  background: var(--surface-raised);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 14px 16px;
-}
-
-.headline-card:first-child { box-shadow: inset 0 2px 0 rgba(143, 128, 255, 0.72); }
-.headline-card.tone-amber { box-shadow: inset 0 2px 0 rgba(243, 181, 74, 0.72); }
-.headline-card.tone-green { box-shadow: inset 0 2px 0 rgba(143, 128, 255, 0.72); }
-.headline-card.tone-neutral { box-shadow: inset 0 2px 0 #35353c; }
-
-.metric-label {
-  color: var(--muted);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  margin-bottom: 7px;
-  text-transform: uppercase;
-}
-
-.headline-value { color: var(--text); font-size: 28px; font-weight: 700; line-height: 1.1; }
-.headline-value.muted-value { color: var(--ot-text-2); }
-.metric-value { color: var(--text); font-size: 20px; font-weight: 700; line-height: 1.2; }
-.metric-detail { color: var(--ot-muted); font-size: 11px; line-height: 1.45; margin-top: 6px; }
-
-.mix {
-  display: grid;
-  gap: 12px;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  margin-bottom: 12px;
-}
-
-.coverage {
-  color: var(--ot-muted);
-  font-size: 11px;
-  line-height: 1.6;
-  margin: 0 0 20px;
-}
-
-.coverage span + span::before { content: " · "; }
-
-.section-heading { margin-bottom: 10px; }
-.section-heading h3 { color: var(--text); font-size: 15px; margin: 0; }
-.section-heading p { color: var(--muted); font-size: 12px; margin: 3px 0 0; }
-
-.table-scroll {
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  overflow-x: auto;
-}
-
-.cost-table {
-  border-collapse: collapse;
-  font-size: 12px;
-  min-width: 760px;
-  width: 100%;
-}
-
-.cost-table th, .cost-table td {
-  padding: 9px 12px;
-  text-align: right;
-  white-space: nowrap;
-}
-
-.cost-table thead th {
-  background: var(--ot-surface);
-  color: var(--muted);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.name-column { text-align: left !important; width: 34%; }
-
-.cost-table tbody tr { border-top: 1px solid var(--border); }
-.steward-row { background: var(--dmx-surface, var(--ot-surface)); }
-.steward-row.open { background: var(--ot-surface-2); }
-.steward-row th, .steward-row td { color: var(--ot-text-2); font-weight: 600; }
-
-.disclosure {
-  align-items: center;
-  background: transparent;
-  border: 0;
-  color: inherit;
-  cursor: pointer;
-  display: flex;
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  gap: 8px;
-  padding: 0;
-  text-align: left;
-  width: 100%;
-}
-
-.chevron { color: var(--green-bright); font-size: 10px; width: 10px; }
-.row-name { overflow: hidden; text-overflow: ellipsis; }
-
-.row-status {
-  background: var(--ot-surface-2);
-  border-radius: 20px;
-  color: var(--ot-muted);
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  padding: 2px 7px;
-  text-transform: uppercase;
-}
-
-.agent-header-row td {
-  background: var(--ot-surface);
-  color: var(--muted);
-  font-size: 10px;
-  letter-spacing: 0.06em;
-  text-align: left;
-  text-transform: uppercase;
-}
-
-.agent-row { background: var(--ot-surface); }
-.agent-row th, .agent-row td { color: var(--ot-text-2); font-weight: 500; }
-.agent-row .name-column { padding-left: 32px; }
-.agent-name { color: var(--ot-text-2); }
-
-.agent-name em {
-  background: rgba(143, 128, 255, 0.14);
-  border-radius: 20px;
-  color: var(--green-bright);
-  font-size: 9px;
-  font-style: normal;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  margin-left: 6px;
-  padding: 2px 6px;
-  text-transform: uppercase;
-}
-
-.agent-name em.retired { background: var(--ot-surface-2); color: var(--ot-muted); }
-.agent-row small { color: var(--ot-muted); display: block; font-size: 10px; margin-top: 2px; }
-
-.cost { color: var(--green-bright) !important; }
-.booked { color: var(--ot-muted) !important; }
-
-.share { color: var(--ot-text-2); }
-
-.share-bar {
-  background: var(--ot-surface-2);
-  border-radius: 2px;
-  display: inline-block;
-  height: 4px;
-  margin-right: 7px;
-  overflow: hidden;
-  vertical-align: middle;
-  width: 46px;
-}
-
-.share-bar i { background: var(--green); display: block; height: 100%; }
-
-.cost-table tfoot th, .cost-table tfoot td {
-  background: var(--ot-surface);
-  border-top: 2px solid var(--border);
-  color: var(--text);
-  font-weight: 700;
-}
-
-.freshness { color: var(--ot-muted); font-size: 11px; margin-top: 12px; }
-
-@media (max-width: 680px) {
-  .headline-value { font-size: 22px; }
-  .timeframe .stacked { min-width: 100%; }
-}
-</style>
+<style lang="scss" src="~/assets/scss/demiurge-charts.scss"></style>

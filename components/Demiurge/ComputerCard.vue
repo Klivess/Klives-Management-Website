@@ -1,93 +1,78 @@
 <template>
-  <article class="dm-computer" :class="['state-' + computer.state, { compact }]" :data-container-id="computer.containerID">
-    <header class="pc-head">
-      <div class="pc-title">
-        <strong :title="label">{{ label }}</strong>
-        <span class="pc-sub dm-mono">{{ dmShortId(computer.containerID) }}<template v-if="stewardName"> · {{ stewardName }}</template></span>
-      </div>
-      <span class="ot-chip" :class="state.tone">{{ state.label }}</span>
-    </header>
-
-    <div v-if="showLive && live" class="pc-live">
-      <DemiurgeLiveDesktop :container-id="computer.containerID" :label="label" :fps="compact ? 2 : 4" clickable @maximize="$emit('control')" />
-    </div>
-    <div v-else-if="showLive" class="pc-asleep dw-sleeping">
-      <p>{{ restingText }}</p>
-      <button v-if="computer.state === 'asleep'" class="ot-btn sm" :disabled="busy || hostDown" @click="$emit('resume')">
-        {{ busy ? 'Resuming…' : 'Resume computer' }}
+  <article class="dmpc" :data-state="computer.state" :data-tone="state.tone" :data-container-id="computer.containerID" @contextmenu="openMenu($event, menuTitle, menu)">
+    <div v-if="live" class="dmpc__screen">
+      <button class="dmpc__watch" :aria-label="glance ? `Open the computer of ${label}` : `Take control of ${label}`" :title="glance ? undefined : 'Take control'" @click="$emit('control')">
+        <DemiurgeLiveDesktop :container-id="computer.containerID" :label="label" :fps="compact ? 2 : 4" :still="!showLive" bare><DemiurgeIcon name="monitor" /></DemiurgeLiveDesktop>
       </button>
     </div>
+    <div v-else class="dmpc__screen dmpc__screen--rest dw-sleeping">
+      <svg v-if="computer.state === 'asleep'" class="dmx-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z" /></svg>
+      <DemiurgeIcon v-else name="monitor" />
+      <p>{{ restingText }}</p>
+      <button v-if="computer.state === 'asleep'" class="dmx-btn dmx-btn--sm" :aria-label="`Resume ${label}`" :disabled="busy || hostDown" @click="$emit('resume')">{{ busy ? 'Resuming…' : 'Resume' }}</button>
+    </div>
 
-    <dl class="pc-facts">
-      <div>
-        <dt>Browser</dt>
-        <dd>
-          <template v-if="!computer.daemon">—</template>
-          <template v-else-if="computer.daemon.browser.up">
-            <span class="ok">● up</span><span v-if="computer.daemon.browser.tabs != null"> · {{ computer.daemon.browser.tabs }} tab{{ computer.daemon.browser.tabs === 1 ? '' : 's' }}</span>
-          </template>
-          <span v-else-if="computer.daemon.browser.process" class="warn">● starting / busy</span>
-          <span v-else class="dm-muted">○ closed</span>
-        </dd>
+    <div class="dmpc__text">
+      <div class="dmpc__who">
+        <b :title="label">{{ label }}</b>
+        <NuxtLink v-if="stewardName" :to="`/demiurge/${computer.stewardID}?tab=computers`" class="dmx-truncate">{{ stewardName }}</NuxtLink>
       </div>
-      <div>
-        <dt>Memory</dt>
-        <dd>
-          <template v-if="memory">
-            <span class="pc-meter" :class="memoryTone" :title="`${memory.used} of ${memory.limit} MB`">
-              <i :style="{ width: memory.pct + '%' }"></i>
-            </span>
-            <span class="dm-mono">{{ memory.used }}/{{ memory.limit }} MB</span>
-            <span v-if="computer.daemon?.memory?.oomKills" class="bad" title="Processes the kernel killed for memory"> · {{ computer.daemon.memory.oomKills }} OOM</span>
-          </template>
-          <template v-else>—</template>
-        </dd>
-      </div>
-      <div>
-        <dt>Routes</dt>
-        <dd class="pc-routes">
-          <span class="ot-chip" :class="computer.vncConnected ? 'ok' : ''" title="Host VNC connection (live view, agent input)">VNC</span>
-          <span class="ot-chip" :class="daemonTone" :title="daemonTitle">Daemon{{ computer.daemon ? ' v' + computer.daemon.protocol : '' }}</span>
-        </dd>
-      </div>
-      <div>
-        <dt>Activity</dt>
-        <dd>
-          <span v-if="computer.actionInFlight" class="ok">acting now</span>
-          <span v-else-if="computer.controlledBy">held by {{ computer.controlledBy }}</span>
-          <span v-else class="dm-muted">used {{ dmAgo(computer.lastUsedAt, now) }}</span>
-        </dd>
-      </div>
-    </dl>
-
-    <ul v-if="!compact && notableEvents.length" class="pc-events">
-      <li v-for="e in notableEvents" :key="e.seq" :class="eventTone(e.kind)">
-        <span class="dm-mono">{{ dmClock(e.at) }}</span> {{ e.message }}
-      </li>
-    </ul>
-
-    <footer class="pc-actions">
-      <button v-if="live" class="ot-btn sm" @click="$emit('control')">Take control</button>
-      <button class="ot-btn ghost sm" @click="$emit('inspect')">Diagnose</button>
-      <div v-if="computer.state !== 'missing'" class="pc-repair">
-        <select class="ot-select auto pc-repair-select" :aria-label="`Repair ${label}`" :disabled="busy || hostDown" @change="onRepair">
-          <option value="">Repair…</option>
-          <option v-for="r in DM_REPAIRS" :key="r.action" :value="r.action" :title="r.detail">{{ r.label }}</option>
-        </select>
-      </div>
-    </footer>
+      <p class="dmpc__state"><span class="dmap-dot" :data-live="state.live || undefined"></span>{{ state.words }}</p>
+      <button v-if="!glance" class="dmx-btn dmx-btn--ghost dmx-btn--sm dmpc__inside" :aria-label="`Look inside ${label}`" @click="$emit('inspect')">Look inside</button>
+    </div>
+    <div v-if="memory" class="dmx-meter dmpc__memory" :data-tone="memory.pct >= 90 ? 'need' : undefined" role="img" :aria-label="memory.words" :title="memory.words"><span class="dmx-meter__fill" :style="{ width: `${memory.pct}%` }"></span></div>
   </article>
 </template>
 
+<script lang="ts">
+import type { DemiurgeComputer } from '~/composables/useDemiurgeUi';
+import { ageWords } from '~/scripts/demiurgeConsole';
+
+/** Whose computer it is, in words. `agents` is the Steward's roster once it is known. */
+export function computerName(c: DemiurgeComputer, agents?: { agentID: string; role?: string }[] | null): string {
+  if (!c.agentID || c.agentID === 'shared') return 'Shared desktop';
+  if (c.agentID === 'commander') return 'Commander';
+  const role = agents?.find(a => a.agentID === c.agentID)?.role?.trim();
+  return role ? role.charAt(0).toUpperCase() + role.slice(1) : agents ? 'Former worker' : 'Worker';
+}
+export const isAwake = (c: DemiurgeComputer) => c.state === 'running' || c.state === 'degraded';
+export const isBroken = (c: DemiurgeComputer) => c.state === 'missing' || c.state === 'unreachable' || c.state === 'degraded';
+
+/** One line on what a computer is doing. Amber is for the ones that need a look. */
+export function computerState(c: DemiurgeComputer, now: number): { words: string; tone: 'work' | 'need' | 'rest'; live: boolean } {
+  const used = c.lastUsedAt ? ` · used ${ageWords(c.lastUsedAt, now)} ago` : '';
+  if (c.state === 'missing') return { words: 'Gone from the host', tone: 'need', live: false };
+  if (c.state === 'unreachable') return { words: 'Not answering', tone: 'need', live: false };
+  if (c.state === 'degraded') return { words: 'Partly working', tone: 'need', live: false };
+  if (c.state === 'asleep') return { words: `Asleep${used}`, tone: 'rest', live: false };
+  if (c.actionInFlight) return { words: 'Working now', tone: 'work', live: true };
+  if (c.controlledBy) return { words: /^klives$/i.test(c.controlledBy) ? 'You are in control' : 'Working now', tone: 'work', live: true };
+  return { words: `On${used}`, tone: 'work', live: false };
+}
+
+/** Memory in use, as a share and in words. */
+export function computerMemory(m: { usedMB?: number | null; limitMB?: number | null } | null | undefined): { pct: number; used: string; limit: string; words: string } | null {
+  if (!m || m.usedMB == null || !m.limitMB) return null;
+  const used = megabytes(m.usedMB), limit = megabytes(m.limitMB);
+  return { pct: Math.min(100, Math.round(100 * m.usedMB / m.limitMB)), used, limit, words: `Memory: ${used} of ${limit}` };
+}
+export function megabytes(mb: number): string { return mb >= 1000 ? `${(mb / 1024).toFixed(1).replace(/\.0$/, '')} GB` : `${Math.round(mb)} MB`; }
+</script>
+
 <script setup lang="ts">
-import { computed, ref, onMounted, onBeforeUnmount } from 'vue';
+import { computed, ref } from 'vue';
+import DemiurgeIcon from '~/components/Demiurge/Icon.vue';
 import DemiurgeLiveDesktop from '~/components/Demiurge/LiveDesktop.vue';
-import { DM_REPAIRS, dmAgo, dmClock, dmComputerState, dmShortId, type DemiurgeComputer } from '~/composables/useDemiurgeUi';
+import { DM_REPAIRS } from '~/composables/useDemiurgeUi';
+import { useDmxPoll } from '~/composables/useDemiurgeConsole';
+import { useDmxMenu, type DmxMenuItem } from '~/composables/useDemiurgeMenu';
 
 const props = defineProps<{
   computer: DemiurgeComputer;
   label: string;
+  /** Named on the page of every Steward's computers; inside one Steward it goes without saying. */
   stewardName?: string;
+  /** Watch it live. Off, the card shows one picture a minute. */
   showLive?: boolean;
   compact?: boolean;
   busy?: boolean;
@@ -96,83 +81,30 @@ const props = defineProps<{
 const emit = defineEmits<{ control: []; inspect: []; resume: []; repair: [action: string] }>();
 
 const now = ref(Date.now());
-let clock: ReturnType<typeof setInterval> | null = null;
-onMounted(() => { clock = setInterval(() => { now.value = Date.now(); }, 30000); });
-onBeforeUnmount(() => { if (clock) clearInterval(clock); });
+useDmxPoll(() => { now.value = Date.now(); }, 30_000);
 
-const state = computed(() => dmComputerState(props.computer));
-const live = computed(() => props.computer.state === 'running' || props.computer.state === 'degraded');
-const restingText = computed(() => props.hostDown ? 'Waiting for the computer host to recover.'
-  : props.computer.state === 'missing' ? 'Computer is missing from the host.'
-  : props.computer.state === 'asleep' ? 'Sleeping — installed apps and files are preserved.'
-  : 'Not answering. Diagnose it, or restart it from Repair.');
+const { openMenu } = useDmxMenu();
+// The Overview shows a small card whose every action opens the Computers tab.
+const glance = computed(() => !!props.compact && !props.stewardName);
+const live = computed(() => isAwake(props.computer));
+const state = computed(() => computerState(props.computer, now.value));
+const memory = computed(() => live.value ? computerMemory(props.computer.daemon?.memory) : null);
+const restingText = computed(() => props.hostDown ? 'Waiting for the computer host to come back.'
+  : props.computer.state === 'missing' ? 'This computer is no longer on the host.'
+  : props.computer.state === 'asleep' ? 'Asleep. Its apps and files are kept.'
+  : 'Not answering. Look inside, or restart it.');
 
-const memory = computed(() => {
-  const m = props.computer.daemon?.memory;
-  if (!m || m.usedMB == null || !m.limitMB) return null;
-  return { used: Math.round(m.usedMB), limit: Math.round(m.limitMB), pct: Math.min(100, Math.round(100 * m.usedMB / m.limitMB)) };
+const REPAIR_ICONS: Record<string, string> = { 'restart-browser': 'refresh', 'restart-components': 'monitor', 'restart-computer': 'zap', 'refresh-helpers': 'settings' };
+const menuTitle = computed(() => [props.label, props.stewardName].filter(Boolean).join(' · '));
+const menu = computed<DmxMenuItem[]>(() => {
+  if (glance.value) return [{ label: 'Open its computers', icon: 'monitor', run: () => emit('control') }];
+  const off = !!props.busy || !!props.hostDown;
+  return [
+    ...(live.value ? [{ label: 'Take control', icon: 'monitor', run: () => emit('control') }] : []),
+    ...(props.computer.state === 'asleep' ? [{ label: 'Resume', icon: 'play', tone: 'go' as const, disabled: off, run: () => emit('resume') }] : []),
+    { label: 'Look inside', icon: 'gauge', run: () => emit('inspect') },
+    ...(props.computer.state !== 'missing' ? DM_REPAIRS.map((r, i) => ({ label: r.label, icon: REPAIR_ICONS[r.action] ?? 'refresh', gap: !i, disabled: off, run: () => emit('repair', r.action) })) : []),
+    ...(props.stewardName ? [{ label: `Open ${props.stewardName}`, icon: 'arrow-right', gap: true, to: `/demiurge/${props.computer.stewardID}` }] : []),
+  ];
 });
-const memoryTone = computed(() => !memory.value ? '' : memory.value.pct >= 90 ? 'bad' : memory.value.pct >= 75 ? 'warn' : 'ok');
-
-const daemonTone = computed(() => {
-  const d = props.computer.daemon;
-  if (!d) return props.computer.state === 'asleep' ? '' : 'warn';
-  return d.authConfigured ? 'ok' : 'warn';
-});
-const daemonTitle = computed(() => {
-  const d = props.computer.daemon;
-  if (!d) return 'The in-computer control daemon is not answering (asleep, outdated, or starting).';
-  return d.authConfigured
-    ? `Control daemon up for ${Math.round(d.uptimeSeconds / 60)} min — exec, input and screenshots skip Docker.`
-    : 'Control daemon up but not yet authorised; the next helper refresh delivers its token.';
-});
-
-const NOTABLE = new Set(['oom-kill', 'browser-exited', 'browser-hung-killed', 'watchdog-error']);
-const notableEvents = computed(() => (props.computer.daemon?.events ?? []).filter(e => NOTABLE.has(e.kind)).slice(-3).reverse());
-function eventTone(kind: string) { return kind === 'oom-kill' || kind === 'browser-hung-killed' ? 'bad' : 'warn'; }
-
-function onRepair(event: Event) {
-  const select = event.target as HTMLSelectElement;
-  const action = select.value;
-  select.value = '';
-  if (action) emit('repair', action);
-}
 </script>
-
-<style scoped>
-/* Drawn in the Demiurge console's language (demiurge-console.scss tokens), with ot-os fallbacks for any host
-   page outside it. The left edge carries the state's colour, like the board's rows. */
-.dm-computer { position: relative; display: flex; flex-direction: column; border: 1px solid var(--dmx-line, var(--ot-line)); border-radius: var(--dmx-radius, var(--ot-radius)); background: linear-gradient(180deg, rgba(24, 27, 36, 0.92), rgba(18, 20, 27, 0.96)); min-width: 0; overflow: hidden; }
-.dm-computer::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--pc-edge, transparent); }
-.dm-computer.state-running { --pc-edge: var(--dmx-work, var(--ot-positive)); }
-.dm-computer.state-missing, .dm-computer.state-unreachable { --pc-edge: var(--dmx-fault, var(--ot-negative)); border-color: color-mix(in srgb, var(--dmx-fault, #ff6479) 40%, transparent); }
-.dm-computer.state-degraded { --pc-edge: var(--dmx-need, var(--ot-warning)); border-color: color-mix(in srgb, var(--dmx-need, #f3b54a) 40%, transparent); }
-.pc-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--ot-space-2); padding: 10px 14px; border-bottom: 1px solid var(--dmx-line, var(--ot-line)); }
-.pc-title { display: flex; flex-direction: column; min-width: 0; }
-.pc-title strong { font-size: 13.5px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-transform: capitalize; }
-.pc-sub { font-size: 11px; color: var(--ot-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pc-live :deep(.live-desktop) { border-radius: 0; background: #070907; }
-.pc-live :deep(.ld-head) { display: none; }
-.pc-live :deep(.ld-frame) { aspect-ratio: 16 / 9; min-height: 0; background: #070907; }
-.pc-asleep { display: flex; flex-direction: column; align-items: flex-start; gap: var(--ot-space-2); padding: var(--ot-space-4) var(--ot-space-3); background: rgba(0,0,0,0.25); font-size: 12.5px; color: var(--ot-text-2); aspect-ratio: 16 / 9; justify-content: center; }
-.compact .pc-asleep { aspect-ratio: auto; }
-.pc-asleep p { margin: 0; font-size: 12.5px; }
-.pc-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; margin: 0; padding: 12px 14px; font-size: 12px; }
-.pc-facts dt { font-size: 10.5px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--dmx-ink-4, var(--ot-muted)); font-weight: 650; margin-bottom: 2px; }
-.pc-facts dd { margin: 0; display: flex; align-items: center; gap: 4px; flex-wrap: wrap; min-width: 0; }
-.pc-routes { gap: var(--ot-space-1); }
-.ok { color: var(--ot-positive); }
-.warn { color: var(--ot-warning); }
-.bad { color: var(--ot-negative); }
-.pc-meter { display: inline-block; width: 46px; height: 6px; border-radius: 999px; background: rgba(255,255,255,0.08); overflow: hidden; }
-.pc-meter i { display: block; height: 100%; background: var(--ot-positive); border-radius: 999px; }
-.pc-meter.warn i { background: var(--ot-warning); }
-.pc-meter.bad i { background: var(--ot-negative); }
-.pc-events { list-style: none; margin: 0; padding: 0 var(--ot-space-3) var(--ot-space-2); display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; }
-.pc-events li.bad { color: #ffb4b4; }
-.pc-events li.warn { color: #f5d78a; }
-.pc-events .dm-mono { color: var(--ot-muted); margin-right: 4px; }
-.pc-actions { display: flex; align-items: center; gap: var(--ot-space-2); padding: 9px 14px; border-top: 1px solid var(--dmx-line, var(--ot-line)); margin-top: auto; flex-wrap: wrap; }
-.pc-repair { margin-left: auto; }
-.pc-repair-select { height: var(--ot-control-sm); font-size: 11.5px; }
-</style>

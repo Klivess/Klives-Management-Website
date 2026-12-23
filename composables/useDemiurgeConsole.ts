@@ -77,3 +77,8 @@ export function useDmxPoll(fn: () => unknown, ms: number, options: { immediate?:
     document.removeEventListener('visibilitychange', onVisible);
   });
 }
+
+/** How much larger than drawn a wide window shows the Demiurge pages: --dmx-zoom in demiurge-console.scss. */
+export function dmxZoom(): number {
+  return import.meta.client ? Number(getComputedStyle(document.documentElement).getPropertyValue('--dmx-zoom')) || 1 : 1;
+}

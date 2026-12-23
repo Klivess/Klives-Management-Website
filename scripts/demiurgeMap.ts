@@ -43,33 +43,43 @@ const SIZES: MapSize[] = [
 const YOU_GAP = 64;
 
 export interface MapPoint { x: number; y: number }
-/** roomy: one row above and one below, so every line from You has a clear run. */
-export interface MapLayout { width: number; height: number; nodeW: number; size: MapSize; roomy: boolean; you: MapPoint; points: MapPoint[] }
+/**
+ * roomy: one row above and one below, so every line from You has a clear run.
+ * scale: how much larger than drawn here the whole map is shown, so it fills the window it has.
+ */
+export interface MapLayout { width: number; height: number; nodeW: number; size: MapSize; roomy: boolean; scale: number; you: MapPoint; points: MapPoint[] }
+const MAX_SCALE = 1.75;
 
 /**
- * Places n Stewards around You so the whole fleet is on one screen: as large as they can be while
- * the map stays within `tall`, smaller as the fleet grows. A point is the centre of a disc.
+ * Places n Stewards around You so the whole fleet is on one screen and fills it: as large as they can be
+ * while the map stays within `tall`, smaller as the fleet grows. A point is the centre of a disc.
  */
 export function mapLayout(n: number, width: number, tall = 700): MapLayout {
-  const w = Math.max(280, width);
-  // A phone is read by scrolling, so its Stewards stay large for longer.
-  const limit = w < 620 ? tall * 2 : tall;
-  let last: MapLayout | null = null;
-  for (const size of SIZES) {
-    const roomy = place(n, w, size, 2);
-    if (roomy?.roomy && roomy.height <= limit) return roomy;
-    if (n > 8 && size.key === 'l' && w >= 620) continue;
-    for (const rows of [2, 4, 6, 3, 5, 7]) {
-      last = place(n, w, size, rows);
-      if (last && last.height <= limit) return last;
+  const w = Math.max(280, width), phone = w < 620;
+  // A phone is read by scrolling: its Stewards stay large for longer, and its map is only as tall as it must be.
+  const grown = (outer: number[], size: MapSize, only: boolean): MapLayout | null => {
+    // Only the smallest size may shrink further, so that the last row never falls off the screen.
+    for (let k = phone ? 1 : MAX_SCALE; k > (size.key === 'xs' && !phone ? 0.84 : 0.99); k -= 0.05) {
+      const limit = phone ? tall * 2 : tall / k;
+      for (const rows of outer) {
+        const map = place(n, w / k, size, rows, phone ? 0 : limit);
+        if (map && (map.roomy || !only) && map.height <= limit) return { ...map, scale: k };
+      }
     }
+    return null;
+  };
+  for (const size of SIZES) {
+    const roomy = grown([2], size, true);
+    if (roomy) return roomy;
+    if (n > 8 && size.key === 'l' && !phone) continue;
+    const packed = grown([2, 4, 6, 3, 5, 7], size, false);
+    if (packed) return packed;
   }
-  const size = SIZES[SIZES.length - 1];
-  for (let rows = 2; ; rows += 2) { last = place(n, w, size, rows); if (last) return last; }
+  for (let rows = 2; ; rows += 2) { const map = place(n, w, SIZES[SIZES.length - 1], rows); if (map) return map; }
 }
 
 /** The map with this many rows above and below, or null when they cannot hold everyone. */
-function place(n: number, w: number, size: MapSize, outer: number): MapLayout | null {
+function place(n: number, w: number, size: MapSize, outer: number, fill = 0): MapLayout | null {
   const nodeW = Math.min(size.w, Math.floor(w / 2));
   const cap = Math.max(2, Math.floor(w / (nodeW + 8)));
   const side = Math.max(0, Math.floor((w / 2 - YOU_GAP) / nodeW));
@@ -80,11 +90,12 @@ function place(n: number, w: number, size: MapSize, outer: number): MapLayout | 
   for (let i = 0; i < outer; i++) { const c = Math.ceil(left / (outer - i)); if (c) counts.push(c); left -= c; }
   const above = counts.filter((_, i) => i % 2 === 0), below = counts.filter((_, i) => i % 2 === 1);
   const roomy = !inMiddle && above.length < 2 && below.length < 2;
-  const middleH = roomy ? 160 : Math.max(118, inMiddle ? size.row : 0);
+  const least = counts.length * size.row + (roomy ? 160 : Math.max(118, inMiddle ? size.row : 0)) + 24;
+  const height = Math.max(590, least, Math.floor(fill)), spare = height - least;
+  // Spare height goes round You and between the rows first, then round the edges.
+  const middleH = roomy ? 160 + Math.min(150, spare * 0.55) : Math.max(118, inMiddle ? size.row : 0);
   const rowsH = counts.length * size.row + middleH;
-  const height = Math.max(590, rowsH + 24);
-  // Spare height goes between the rows rather than round the edges.
-  const spread = roomy ? 0 : Math.min(26, (height - rowsH - 24) / (counts.length + 1)), step = size.row + spread;
+  const spread = roomy ? 0 : Math.min(size.row * 0.4, spare / (counts.length + 1)), step = size.row + spread;
   const pad = (height - (rowsH + spread * (counts.length + 1))) / 2;
   const points: MapPoint[] = [];
   const row = (count: number, top: number, bow: number) => {
@@ -96,7 +107,8 @@ function place(n: number, w: number, size: MapSize, outer: number): MapLayout | 
     }
   };
   let top = pad;
-  for (const c of above) { row(c, top, roomy ? -Math.min(16, pad) : 0); top += step; }
+  const bow = roomy ? Math.min(30, pad) : 0;
+  for (const c of above) { row(c, top, -bow); top += step; }
   const you = { x: w / 2, y: top + middleH / 2 };
   for (let i = 0; i < inMiddle; i++) {
     const right = i % 2 === 1, k = Math.floor(i / 2), room = w / 2 - YOU_GAP;
@@ -105,8 +117,8 @@ function place(n: number, w: number, size: MapSize, outer: number): MapLayout | 
     points.push({ x: w / 2 + (right ? off : -off), y: top + (middleH - size.h) / 2 + size.y });
   }
   top += middleH + spread;
-  for (const c of below) { row(c, top, roomy ? Math.min(16, pad) : 0); top += step; }
-  return { width: w, height, nodeW, size, roomy, you, points };
+  for (const c of below) { row(c, top, bow); top += step; }
+  return { width: w, height, nodeW, size, roomy, scale: 1, you, points };
 }
 
 /** Which place each Steward takes: in order, except that in a crowd those that need Klives sit nearest You. */
@@ -243,6 +255,15 @@ export function isImageFile(m: Pick<StoryMadeItem, 'filePath' | 'mimeType'>): bo
   return !!m.filePath && (m.mimeType ? /^image\/(png|jpe?g|webp|gif)$/i.test(m.mimeType) : /\.(png|jpe?g|webp|gif)$/i.test(m.filePath));
 }
 export const hasPicture = (m: StoryMadeItem) => !!m.artifactID || isImageFile(m);
+export const artifactPath = (stewardID: string, artifactID: string) => `/demiurge/artifacts/get?${new URLSearchParams({ stewardID, artifactID })}`;
+
+/** The latest screen as something that can be enlarged and saved like anything else it made. */
+export function latestScreen(story: StoryView | null): StoryMadeItem | null {
+  return story?.now.artifactID ? {
+    kind: 'highlight', title: 'Latest screen', detail: story.now.text, at: story.now.pictureAt ?? story.generatedAt, count: 1,
+    by: story.now.by, artifactID: story.now.artifactID, filePath: null, mimeType: null,
+  } : null;
+}
 
 /** A steady colour and letter for a Steward that has no picture yet. */
 export function face(name: string): { letter: string; hue: number } {

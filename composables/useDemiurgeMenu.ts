@@ -4,7 +4,7 @@ import { dmxHoldPicture, dmxReleasePicture } from '~/composables/useDemiurgeStor
 
 /** One line of a right-click menu. `to` is a page, `run` an action; `gap` draws a divider above it. */
 export interface DmxMenuItem { label: string; icon: string; to?: string; run?: () => unknown; disabled?: boolean; tone?: 'stop' | 'go'; gap?: boolean }
-export interface DmxMenu { title: string; items: DmxMenuItem[]; x: number; y: number; target: HTMLElement | null }
+export interface DmxMenu { title: string; items: DmxMenuItem[]; x: number; y: number; target: HTMLElement | null; /** Where the target stood when it opened. */ top: number; left: number }
 
 // Only ever set by a click in the browser. components/Demiurge/Menu.vue, mounted by the shell, draws it.
 const menu = shallowRef<DmxMenu | null>(null);
@@ -26,7 +26,7 @@ export function useDmxMenu() {
     const target = e.currentTarget as HTMLElement | null, box = target?.getBoundingClientRect();
     const keyboard = !e.clientX && !e.clientY && !!box;
     target?.setAttribute('data-menu', '');
-    menu.value = { title, items, target, x: keyboard ? box!.left + box!.width / 2 : e.clientX, y: keyboard ? box!.top + box!.height / 2 : e.clientY };
+    menu.value = { title, items, target, top: box?.top ?? 0, left: box?.left ?? 0, x: keyboard ? box!.left + box!.width / 2 : e.clientX, y: keyboard ? box!.top + box!.height / 2 : e.clientY };
   }
   /** The menu of the empty space on a page. Links and buttons there keep the browser's own menu. */
   function openPageMenu(e: MouseEvent, title: string, items: DmxMenuItem[]) {

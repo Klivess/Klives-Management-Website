@@ -1,177 +1,130 @@
 <template>
   <DemiurgeShell>
-    <section class="dmx-card dmx-verdict" data-tone="accent" aria-label="New Steward">
-      <span class="dmx-verdict__glyph"><DemiurgeIcon name="rocket" /></span>
-      <div class="dmx-verdict__text">
-        <h1 class="dmx-verdict__headline">Start a Steward</h1>
-        <p class="dmx-verdict__sub">A goal and a budget, pursued around the clock by a Commander and its agents. {{ settings.planApprovalRequired ? 'It starts at once, but only prepares until you approve its plan.' : 'It starts working the moment you deploy it and writes its plan as it goes.' }}</p>
-      </div>
-    </section>
-
-    <div class="dmx-new">
+    <section class="dmx-new" aria-label="New Steward">
       <div class="dmx-new__main">
-        <!-- 1 · goal -->
-        <section class="dmx-card" aria-label="Goal">
-          <header class="dmx-card__head"><h2 class="dmx-card__title dmx-step"><span class="dmx-step__n" :data-done="(form.name && form.goal) || undefined">1</span>What should it achieve?</h2></header>
-          <div class="dmx-card__body" style="display: flex; flex-direction: column; gap: 12px">
-            <div class="dmx-field">
-              <label for="np-name">Steward name</label>
-              <input id="np-name" ref="nameInput" v-model.trim="form.name" class="dmx-input dmx-name" placeholder="e.g. Print-on-demand storefront" maxlength="80" />
-            </div>
-            <div class="dmx-field">
-              <label for="np-goal">The goal <span class="dmx-faint">· given to the Commander word for word; it is the north star</span></label>
-              <textarea id="np-goal" v-model.trim="form.goal" class="dmx-textarea dmx-goal" rows="5" placeholder="e.g. Build and run a profitable print-on-demand store, reinvest the profit, and report to me every week."></textarea>
-              <span class="dmx-faint" style="font-size: 11px">Say what done looks like and how you want to hear about progress. The Commander turns it into milestones.</span>
-            </div>
-          </div>
-        </section>
+        <header class="dmx-new__head">
+          <h1>Start a Steward</h1>
+          <p>{{ settings.planApprovalRequired ? 'It starts at once, but only prepares until you approve its plan.' : 'It starts working the moment you deploy it and writes its plan as it goes.' }}</p>
+        </header>
 
-        <!-- 2 · budget -->
-        <section class="dmx-card" aria-label="Budget and autonomy">
-          <header class="dmx-card__head"><h2 class="dmx-card__title dmx-step"><span class="dmx-step__n" :data-done="(form.tokenBudgetUsd || 0) > 0 || undefined">2</span>Budget and autonomy</h2></header>
-          <div class="dmx-card__body" style="display: flex; flex-direction: column; gap: 14px">
-            <div class="dmx-field">
-              <span class="dmx-field__label">Model budget: what it may spend on AI</span>
-              <div class="dmx-presets" role="group" aria-label="Model budget presets">
-                <button v-for="p in TOKEN_PRESETS" :key="p.v" type="button" class="dmx-preset" :aria-pressed="form.tokenBudgetUsd === p.v" @click="form.tokenBudgetUsd = p.v"><b>{{ dmUsd(p.v) }}</b><span>{{ p.note }}</span></button>
-              </div>
-            </div>
-            <div class="dmx-field">
-              <span class="dmx-field__label">Real money: ads, subscriptions, services</span>
-              <div class="dmx-presets" role="group" aria-label="External budget presets">
-                <button v-for="p in MONEY_PRESETS" :key="p.v" type="button" class="dmx-preset" :aria-pressed="form.moneyBudgetUsd === p.v" @click="form.moneyBudgetUsd = p.v"><b>{{ p.v ? dmUsd(p.v) : 'None' }}</b><span>{{ p.note }}</span></button>
-              </div>
-            </div>
-            <div class="dmx-grid2">
-              <div class="dmx-field">
-                <label for="np-token">Model budget (USD)</label>
-                <input id="np-token" v-model.number="form.tokenBudgetUsd" class="dmx-input dmx-num" type="number" min="0" step="0.5" />
-                <span class="dmx-faint" style="font-size: 11px">Warned at 80%; paused for a top-up at 100%.</span>
-              </div>
-              <div class="dmx-field">
-                <label for="np-money">Money budget (USD)</label>
-                <input id="np-money" v-model.number="form.moneyBudgetUsd" class="dmx-input dmx-num" type="number" min="0" step="1" />
-                <span class="dmx-faint" style="font-size: 11px">0 means no real money at all.</span>
-              </div>
-              <div class="dmx-field">
-                <label for="np-auto">Spend without asking, per action (USD)</label>
-                <input id="np-auto" v-model.number="form.moneyAutonomousThresholdUsd" class="dmx-input dmx-num" type="number" min="0" step="1" />
-                <span class="dmx-faint" style="font-size: 11px">Anything above this waits for your approval.</span>
-              </div>
-              <div class="dmx-field">
-                <label for="np-cap">Agent cap</label>
-                <input id="np-cap" v-model.number="form.subAgentCap" class="dmx-input dmx-num" type="number" min="1" max="50" step="1" />
-                <span class="dmx-faint" style="font-size: 11px">Commander, sub-agents and their helpers at once.</span>
-              </div>
-            </div>
-          </div>
-        </section>
+        <div class="dmx-new__ask">
+          <label for="np-name">Steward name</label>
+          <input id="np-name" ref="nameInput" v-model.trim="form.name" class="dmx-name" placeholder="Print-on-demand storefront" maxlength="80" />
+        </div>
+        <div class="dmx-new__ask">
+          <label for="np-goal">The goal</label>
+          <textarea id="np-goal" v-model.trim="form.goal" class="dmx-goal" rows="4" placeholder="Build and run a profitable print-on-demand store, reinvest the profit, and tell me how it went every week."></textarea>
+          <p class="dmx-dim">Say what done looks like. It gets this word for word.</p>
+        </div>
 
-        <!-- 3 · behaviour -->
-        <section class="dmx-card" aria-label="Computers and behaviour">
-          <header class="dmx-card__head"><h2 class="dmx-card__title dmx-step"><span class="dmx-step__n" data-done>3</span>Computers and behaviour</h2><span class="dmx-card__meta">from your Steward defaults</span></header>
-          <div class="dmx-card__body" style="padding-top: 2px; padding-bottom: 2px">
-            <button type="button" class="dmx-toggle" role="switch" :aria-checked="!!settings.containersEnabled" aria-label="Desktop computers" @click="settings.containersEnabled = !settings.containersEnabled">
-              <span class="dmx-toggle__copy"><b>Desktop computers</b><span>Agents get real desktops: mouse, keyboard, screen and a browser. Leave off for a text-only Steward.</span></span>
-              <span class="dmx-switch" :data-on="settings.containersEnabled || undefined" aria-hidden="true"></span>
-            </button>
-            <div v-if="settings.containersEnabled" class="dmx-toggle" style="cursor: default">
-              <span class="dmx-toggle__copy"><b>Browser sign-ins</b><span>Shared: every agent uses one signed-in browser, taking turns.</span></span>
-              <select v-model="settings.desktopAllocation" class="dmx-select" aria-label="Browser sign-ins">
-                <option value="PerAgentContainers">A browser per agent</option>
-                <option value="SharedDesktopWithInputLock">One shared browser</option>
-              </select>
-            </div>
-            <button type="button" class="dmx-toggle" role="switch" :aria-checked="!!settings.visionEnabled" aria-label="Vision" @click="settings.visionEnabled = !settings.visionEnabled">
-              <span class="dmx-toggle__copy"><b>Vision</b><span>Agents see a screenshot after each desktop action.</span></span>
-              <span class="dmx-switch" :data-on="settings.visionEnabled || undefined" aria-hidden="true"></span>
-            </button>
-            <button type="button" class="dmx-toggle" role="switch" :aria-checked="!!settings.planApprovalRequired" aria-label="Approve the plan first" @click="settings.planApprovalRequired = !settings.planApprovalRequired">
-              <span class="dmx-toggle__copy"><b>Approve the plan first</b><span>The Steward only prepares until you approve its Grand Plan. Leave off to have it work straight away.</span></span>
-              <span class="dmx-switch" :data-on="settings.planApprovalRequired || undefined" aria-hidden="true"></span>
-            </button>
-            <div v-if="settings.containersEnabled && showAdvanced" class="dmx-toggle" style="cursor: default">
-              <span class="dmx-toggle__copy"><b>Desktop image</b><span>The container image each computer starts from.</span></span>
-              <input v-model.trim="settings.desktopImage" class="dmx-input dmx-mono" style="max-width: 300px" aria-label="Desktop image" placeholder="omnipotent/demiurge-desktop:latest" />
-            </div>
+        <div class="dmx-new__ask">
+          <span>What it may spend on AI</span>
+          <div class="dmx-picks" role="group" aria-label="Model budget presets">
+            <button v-for="p in TOKEN_PRESETS" :key="p.v" type="button" :aria-pressed="form.tokenBudgetUsd === p.v" @click="form.tokenBudgetUsd = p.v"><b>{{ dmUsd(p.v) }}</b><span>{{ p.note }}</span></button>
           </div>
-        </section>
+        </div>
+        <div class="dmx-new__ask">
+          <span>Real money, for ads and services</span>
+          <div class="dmx-picks" role="group" aria-label="External budget presets">
+            <button v-for="p in MONEY_PRESETS" :key="p.v" type="button" :aria-pressed="form.moneyBudgetUsd === p.v" @click="form.moneyBudgetUsd = p.v"><b>{{ p.v ? dmUsd(p.v) : 'None' }}</b><span>{{ p.note }}</span></button>
+          </div>
+        </div>
 
-        <!-- 4 · files -->
-        <section class="dmx-card" aria-label="Starting files">
-          <header class="dmx-card__head"><h2 class="dmx-card__title dmx-step"><span class="dmx-step__n" :data-done="uploadState.selected ? (uploadState.ready || undefined) : true">4</span>Starting files</h2><span class="dmx-card__meta">optional · placed under <code class="dmx-mono">inputs/</code> before the first wake</span></header>
-          <div class="dmx-card__body ot-os dmx-embed">
+        <!-- Everything else keeps your defaults. It stays mounted while folded, so files go on uploading. -->
+        <div class="dmx-new__more">
+          <button type="button" class="dmx-new__fold" :aria-expanded="showMore" aria-controls="np-more" @click="showMore = !showMore">
+            <DemiurgeIcon name="chevron-right" /><b>More choices</b><span class="dmx-dim">exact amounts, team size, computers, files, models</span>
+          </button>
+          <div v-show="showMore" id="np-more" class="dmx-new__rest">
+            <div class="dmx-new__exact">
+              <div class="dmx-field"><label for="np-token">Model budget (USD)</label><input id="np-token" v-model.number="form.tokenBudgetUsd" class="dmx-input dmx-num" type="number" min="0" step="0.5" /><small>You hear at 80%. It pauses at 100%.</small></div>
+              <div class="dmx-field"><label for="np-money">Money budget (USD)</label><input id="np-money" v-model.number="form.moneyBudgetUsd" class="dmx-input dmx-num" type="number" min="0" step="1" /><small>0 means no real money at all.</small></div>
+              <div class="dmx-field"><label for="np-auto">Spend without asking (USD)</label><input id="np-auto" v-model.number="form.moneyAutonomousThresholdUsd" class="dmx-input dmx-num" type="number" min="0" step="1" /><small>At a time. Anything above waits for you.</small></div>
+              <div class="dmx-field"><label for="np-cap">Agent cap</label><input id="np-cap" v-model.number="form.subAgentCap" class="dmx-input dmx-num" type="number" min="1" max="50" step="1" /><small>How large its team may grow.</small></div>
+            </div>
+
+            <div>
+              <template v-for="s in SWITCHES" :key="s.key">
+                <button type="button" class="dmx-toggle" role="switch" :aria-checked="!!settings[s.key]" :aria-label="s.label" @click="settings[s.key] = !settings[s.key]">
+                  <span class="dmx-toggle__copy"><b>{{ s.label }}</b><span>{{ s.help }}</span></span>
+                  <span class="dmx-switch" :data-on="settings[s.key] || undefined" aria-hidden="true"></span>
+                </button>
+                <template v-if="s.key === 'containersEnabled' && settings.containersEnabled">
+                  <div class="dmx-toggle dmx-set__field">
+                    <span class="dmx-toggle__copy"><b>Browser sign-ins</b><span>Shared: one login serves every agent, and they take turns.</span></span>
+                    <select v-model="settings.desktopAllocation" class="dmx-select" aria-label="Browser sign-ins">
+                      <option value="PerAgentContainers">A browser each</option>
+                      <option value="SharedDesktopWithInputLock">One shared browser</option>
+                    </select>
+                  </div>
+                  <div class="dmx-toggle dmx-set__field">
+                    <span class="dmx-toggle__copy"><b>Desktop image</b><span>What each new computer starts from.</span></span>
+                    <input v-model.trim="settings.desktopImage" class="dmx-input dmx-mono dmx-set__image" aria-label="Desktop image" placeholder="omnipotent/demiurge-desktop:latest" />
+                  </div>
+                </template>
+              </template>
+            </div>
+
             <DemiurgeFileUploader
               ref="initialUploader"
               purpose="initial"
-              title="Briefs, research, datasets, brand kits or whole folders"
-              hint="Folder structure is kept, and every agent can see who uploaded each file and when."
+              title="Starting files"
+              hint="Briefs, research, brand kits or whole folders. They are there before it first wakes."
               @state="onUploadState"
             />
-          </div>
-        </section>
 
-        <!-- 5 · models -->
-        <section class="dmx-card" aria-label="Model routing">
-          <header class="dmx-card__head">
-            <h2 class="dmx-card__title dmx-step"><span class="dmx-step__n" :data-done="routesValid || undefined">5</span>Model routing</h2>
-            <span class="dmx-card__meta">{{ showModels ? 'per role; the tier list doubles as a price list' : `inherits your defaults · Commander ${settings.commanderRoutes?.[0] || '—'}` }}</span>
-            <div class="dmx-card__tools">
-              <button type="button" class="dmx-btn dmx-btn--ghost dmx-btn--sm" :aria-expanded="showModels" @click="showModels = !showModels; showAdvanced = showAdvanced || showModels">{{ showModels ? 'Hide' : 'Customize' }}</button>
-            </div>
-          </header>
-          <div v-if="showModels" class="dmx-card__body ot-os dmx-embed" style="display: flex; flex-direction: column; gap: 12px">
-            <ModelRouteList
-              v-for="f in modelFields"
-              :key="f.key"
-              v-model="settings[f.key]"
-              v-model:parameters="settings.routeParameters[f.route]"
-              :label="f.label"
-              :placeholder="f.placeholder"
-              :show-parameters="!('parametersNote' in f)"
-              :parameters-note="'parametersNote' in f ? f.parametersNote : ''"
-            />
-            <p v-if="!routesValid" class="dmx-note" data-tone="fault">Every model route needs a provider/model value.</p>
-          </div>
-        </section>
-      </div>
-
-      <!-- ── rail ── -->
-      <aside class="dmx-new__rail" aria-label="Ready to deploy">
-        <div class="dmx-card">
-          <div class="dmx-rail__section">
-            <div class="dmx-rail__label">Ready to deploy?</div>
-            <ul class="dmx-checklist">
-              <li :data-done="!!form.name || undefined"><DemiurgeIcon :name="form.name ? 'check-circle' : 'dot'" />Named</li>
-              <li :data-done="!!form.goal || undefined"><DemiurgeIcon :name="form.goal ? 'check-circle' : 'dot'" />Goal written</li>
-              <li :data-done="(form.tokenBudgetUsd || 0) > 0 || undefined"><DemiurgeIcon :name="(form.tokenBudgetUsd || 0) > 0 ? 'check-circle' : 'dot'" />Model budget set</li>
-              <li v-if="uploadState.selected" :data-done="(uploadState.ready && !uploadState.busy) || undefined"><DemiurgeIcon :name="uploadState.ready && !uploadState.busy ? 'check-circle' : 'hourglass'" />{{ uploadState.ready && !uploadState.busy ? `${uploadState.selected} ${uploadState.selected === 1 ? 'file' : 'files'} ready` : 'Uploading files…' }}</li>
-              <li v-if="!routesValid"><DemiurgeIcon name="alert" />A model route is empty</li>
-            </ul>
-          </div>
-          <div class="dmx-rail__section">
-            <dl class="dmx-recap">
-              <dt>Model budget</dt><dd>{{ dmUsd(form.tokenBudgetUsd || 0) }}</dd>
-              <dt>Real money</dt><dd>{{ form.moneyBudgetUsd ? dmUsd(form.moneyBudgetUsd) : 'none' }}</dd>
-              <dt>Without asking</dt><dd>{{ form.moneyAutonomousThresholdUsd ? `≤ ${dmUsd(form.moneyAutonomousThresholdUsd)} an action` : 'always asks' }}</dd>
-              <dt>Agents</dt><dd>up to {{ form.subAgentCap || 5 }}</dd>
-              <dt>Computers</dt><dd>{{ settings.containersEnabled ? (settings.desktopAllocation === 'SharedDesktopWithInputLock' ? 'on · shared browser' : 'on · own browsers') : 'off' }}</dd>
-              <dt>Commander</dt><dd :title="settings.commanderRoutes?.[0]" class="dmx-mono">{{ settings.commanderRoutes?.[0] || '—' }}</dd>
-            </dl>
-          </div>
-          <div class="dmx-rail__section" style="display: flex; flex-direction: column; gap: 8px">
-            <p v-if="error" class="dmx-note" data-tone="fault" role="alert">{{ error }}</p>
-            <button class="dmx-btn dmx-btn--primary" style="width: 100%; height: 38px" :disabled="!canDeploy || deploying" aria-keyshortcuts="Control+Enter" @click="deploy">
-              <DemiurgeIcon name="rocket" />{{ deploying ? 'Deploying…' : uploadState.busy ? 'Waiting for files…' : 'Deploy Steward' }}
-            </button>
-            <div style="display: flex; justify-content: space-between; align-items: center">
-              <button class="dmx-btn dmx-btn--ghost dmx-btn--sm" :disabled="deploying" @click="cancel">Cancel</button>
-              <span class="dmx-faint" style="font-size: 11px"><span class="dmx-kbd">Ctrl</span> <span class="dmx-kbd">Enter</span> deploys</span>
+            <div>
+              <button type="button" class="dmx-set__route" :aria-expanded="showModels" @click="showModels = !showModels">
+                <b>Models</b><span class="dmx-dim dmx-truncate" :title="settings.commanderRoutes?.[0]">{{ shortModel(settings.commanderRoutes?.[0]) || 'No model' }} leads</span><DemiurgeIcon name="chevron-down" />
+              </button>
+              <template v-if="showModels">
+                <ModelRouteList
+                  v-for="f in modelFields"
+                  :key="f.key"
+                  v-model="settings[f.key]"
+                  v-model:parameters="settings.routeParameters[f.route]"
+                  :label="f.label"
+                  :placeholder="f.placeholder"
+                  :show-parameters="!('parametersNote' in f)"
+                  :parameters-note="'parametersNote' in f ? f.parametersNote : ''"
+                />
+              </template>
             </div>
           </div>
         </div>
+      </div>
+
+      <!-- ── how it will stand on the map ── -->
+      <aside class="dmx-new__side" aria-label="Ready to deploy">
+        <div class="dmx-new__map" aria-hidden="true">
+          <svg viewBox="0 0 300 268">
+            <path d="M150 50V98" />
+            <circle v-for="(s, i) in seats" :key="i" :cx="s.x" :cy="s.y" :r="i ? 5.5 : 8" :data-first="!i || undefined" />
+            <circle class="ring" cx="150" cy="158" r="58" />
+          </svg>
+          <span class="dmx-new__you">You</span>
+          <DemiurgeFace v-if="form.name" class="dmx-new__face" :name="form.name" :size="98" />
+          <DemiurgeFace v-else class="dmx-new__face" name="" :size="98"><DemiurgeIcon name="plus" /></DemiurgeFace>
+        </div>
+        <b class="dmx-new__name" :data-empty="!form.name || undefined">{{ form.name || 'Your new Steward' }}</b>
+        <dl class="dmx-recap">
+          <div><dt>AI</dt><dd>{{ dmUsd(form.tokenBudgetUsd || 0) }}</dd></div>
+          <div><dt>Real money</dt><dd>{{ form.moneyBudgetUsd ? dmUsd(form.moneyBudgetUsd) : 'none' }}</dd></div>
+          <div v-if="form.moneyBudgetUsd"><dt>Without asking</dt><dd>{{ form.moneyAutonomousThresholdUsd ? `up to ${dmUsd(form.moneyAutonomousThresholdUsd)} a time` : 'never' }}</dd></div>
+          <div><dt>Team</dt><dd>up to {{ form.subAgentCap || 5 }}</dd></div>
+          <div><dt>Computers</dt><dd>{{ settings.containersEnabled ? (settings.desktopAllocation === 'SharedDesktopWithInputLock' ? 'on · shared browser' : 'on · a browser each') : 'off' }}</dd></div>
+          <div v-if="uploadState.selected"><dt>Files</dt><dd>{{ uploadState.ready && !uploadState.busy ? uploadState.selected : 'uploading…' }}</dd></div>
+        </dl>
+        <p v-if="error" class="dmx-note" data-tone="fault" role="alert">{{ error }}</p>
+        <button class="dmx-btn dmx-btn--primary dmx-new__go" :disabled="!canDeploy || deploying" aria-keyshortcuts="Control+Enter" @click="deploy">
+          <DemiurgeIcon name="rocket" />{{ deploying ? 'Deploying…' : uploadState.busy ? 'Waiting for files…' : 'Deploy Steward' }}
+        </button>
+        <p class="dmx-new__foot">
+          <span class="dmx-dim">{{ missing || 'Ctrl + Enter deploys' }}</span>
+          <button class="dmx-btn dmx-btn--ghost dmx-btn--sm" :disabled="deploying" @click="cancel">Cancel</button>
+        </p>
       </aside>
-    </div>
+    </section>
   </DemiurgeShell>
 </template>
 
@@ -180,6 +133,7 @@ import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick } from 'v
 import { useRouter } from 'vue-router';
 import { RequestGETFromKliveAPI, RequestPOSTFromKliveAPI } from '~/scripts/APIInterface';
 import { dmUsd } from '~/scripts/demiurgeConsole';
+import DemiurgeFace from '~/components/Demiurge/Face.vue';
 import DemiurgeFileUploader from '~/components/Demiurge/FileUploader.vue';
 import ModelRouteList from '~/components/Demiurge/ModelRouteList.vue';
 import DemiurgeShell from '~/components/Demiurge/Shell.vue';
@@ -190,7 +144,7 @@ useHead({ title: 'Demiurge · New Steward' });
 
 const router = useRouter();
 
-// One-click starting points; the exact fields below take any value.
+// One-click starting points; the exact fields under More choices take any value.
 const TOKEN_PRESETS = [
   { v: 5, note: 'a trial run' },
   { v: 10, note: 'a few days' },
@@ -215,19 +169,25 @@ const form = reactive({
 // `route` is the server-side RouteParameters key for the same route the `key` list configures.
 const modelFields = [
   { key: 'commanderRoutes', route: 'commander', legacy: 'commanderModel', label: 'Commander', placeholder: 'anthropic/claude-sonnet-4.5' },
-  { key: 'utilityRoutes', route: 'utility', legacy: 'utilityModel', label: 'Utility (digests/reports)', placeholder: 'openai/gpt-4.1-mini' },
-  { key: 'councilRoutes', route: 'council', legacy: 'councilModel', label: 'Council', placeholder: 'anthropic/claude-sonnet-4.5' },
-  { key: 'tierTextRoutes', route: 'tierText', legacy: 'tierTextModel', label: 'Tier: Text', placeholder: 'openai/gpt-4.1-mini' },
-  { key: 'tierTextImageRoutes', route: 'tierTextImage', legacy: 'tierTextImageModel', label: 'Tier: Text+Image', placeholder: 'openai/gpt-4.1' },
-  { key: 'tierTextImageVideoRoutes', route: 'tierTextImageVideo', legacy: 'tierTextImageVideoModel', label: 'Tier: +Video', placeholder: 'anthropic/claude-sonnet-4.5' },
-  { key: 'tierTextImageVideoAudioRoutes', route: 'tierTextImageVideoAudio', legacy: 'tierTextImageVideoAudioModel', label: 'Tier: +Audio', placeholder: 'google/gemini-2.5-pro' },
-  { key: 'stimulusFreeRoutes', route: 'stimulusFree', legacy: 'stimulusFreeModel', label: 'Triage (free)', placeholder: 'openai/gpt-4.1-mini' },
+  { key: 'utilityRoutes', route: 'utility', legacy: 'utilityModel', label: 'Reports', placeholder: 'openai/gpt-4.1-mini' },
+  { key: 'councilRoutes', route: 'council', legacy: 'councilModel', label: 'Second opinions', placeholder: 'anthropic/claude-sonnet-4.5' },
+  { key: 'tierTextRoutes', route: 'tierText', legacy: 'tierTextModel', label: 'Agents that read', placeholder: 'openai/gpt-4.1-mini' },
+  { key: 'tierTextImageRoutes', route: 'tierTextImage', legacy: 'tierTextImageModel', label: 'Agents that see pictures', placeholder: 'openai/gpt-4.1' },
+  { key: 'tierTextImageVideoRoutes', route: 'tierTextImageVideo', legacy: 'tierTextImageVideoModel', label: 'Agents that watch video', placeholder: 'anthropic/claude-sonnet-4.5' },
+  { key: 'tierTextImageVideoAudioRoutes', route: 'tierTextImageVideoAudio', legacy: 'tierTextImageVideoAudioModel', label: 'Agents that hear', placeholder: 'google/gemini-2.5-pro' },
+  { key: 'stimulusFreeRoutes', route: 'stimulusFree', legacy: 'stimulusFreeModel', label: 'Sorting what arrives', placeholder: 'openai/gpt-4.1-mini' },
   {
     key: 'stimulusFallbackRoutes', route: 'stimulusFallback', legacy: 'stimulusFallbackModel',
-    label: 'Triage (fallback)', placeholder: 'openai/gpt-4.1-mini',
-    parametersNote: 'These models are appended to the free triage route’s single request, so Triage (free) parameters govern them too.',
+    label: 'Sorting, in reserve', placeholder: 'openai/gpt-4.1-mini',
+    parametersNote: 'These stand in when “Sorting what arrives” fails, and share its fine-tuning.',
   },
 ] as const;
+const SWITCHES = [
+  { key: 'containersEnabled', label: 'Desktop computers', help: 'Real desktops with a mouse, a keyboard and a browser.' },
+  { key: 'visionEnabled', label: 'Vision', help: 'Agents see the screen after each thing they do.' },
+  { key: 'planApprovalRequired', label: 'Approve the plan first', help: 'It only prepares until you say yes to its plan.' },
+];
+const shortModel = (route: string | undefined) => String(route ?? '').trim().split('/').pop()!;
 
 const settings = reactive<Record<string, any>>({
   visionEnabled: true,
@@ -243,8 +203,8 @@ const settings = reactive<Record<string, any>>({
 });
 const defaults = ref<Record<string, any>>({});
 
+const showMore = ref(false);
 const showModels = ref(false);
-const showAdvanced = ref(false);
 const deploying = ref(false);
 const error = ref('');
 const nameInput = ref<HTMLInputElement | null>(null);
@@ -253,6 +213,21 @@ const uploadState = ref({ sessionID: null as string | null, selected: 0, ready: 
 
 const routesValid = computed(() => modelFields.every(f => Array.isArray(settings[f.key]) && settings[f.key].length > 0 && settings[f.key].every((r: string) => !!r.trim())));
 const canDeploy = computed(() => !!form.name && !!form.goal && (form.tokenBudgetUsd || 0) > 0 && uploadState.value.ready && !uploadState.value.busy && routesValid.value);
+/** What still stands between this and Deploy, in one line. */
+const missing = computed(() => {
+  const needs = [!form.name && 'a name', !form.goal && 'a goal', !((form.tokenBudgetUsd || 0) > 0) && 'an AI budget'].filter(Boolean) as string[];
+  if (needs.length) return `Still needs ${needs.length > 1 ? `${needs.slice(0, -1).join(', ')} and ` : ''}${needs[needs.length - 1]}`;
+  if (!routesValid.value) return 'A model line is empty, under More choices';
+  return uploadState.value.ready ? '' : uploadState.value.busy ? 'Files are still uploading' : 'Some files did not upload';
+});
+/** The team it may grow to, as places around it: the Commander first, from the left round underneath. */
+const seats = computed(() => {
+  const n = Math.min(24, Math.max(1, Math.round(Number(form.subAgentCap)) || 5)), gap = Math.min(34, 290 / n);
+  return Array.from({ length: n }, (_, i) => {
+    const a = (90 + (i - (n - 1) / 2) * gap) * Math.PI / 180;
+    return { x: 150 + 92 * Math.cos(a), y: 158 + 92 * Math.sin(a) };
+  }).reverse();
+});
 function onUploadState(value: typeof uploadState.value) { uploadState.value = value; }
 
 // Prefill model routing + behaviour from the system defaults so the page shows the

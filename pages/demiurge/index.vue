@@ -44,7 +44,7 @@
     <DemiurgeFigures v-if="data && live.length && !focusID" class="dfig--fleet" :items="fleetFigures(data)" label="Fleet figures" data-testid="fleet-figures" />
 
     <div v-if="data && (live.length || focusID)" class="dmap-layout">
-      <DemiurgeFleetMap :stewards="ordered" :focus-id="focusID" :waiting="waiting" :waiting-count="needs.length" @menu="stewardMenu">
+      <DemiurgeFleetMap :below="shelved ? 30 : 0" :stewards="ordered" :focus-id="focusID" :waiting="waiting" :waiting-count="needs.length" @menu="stewardMenu">
         <DemiurgeStoryPanel :story="story" :state="storyState" :row="focus" :selected="selected" :now="now" @select="pick" @reload="reload">
           <template v-if="focus" #figures><DemiurgeFigures :items="stewardFigures(focus, data.range.key, now)" label="Figures" data-testid="steward-figures" /></template>
         </DemiurgeStoryPanel>
@@ -66,6 +66,17 @@
           <h2 class="dmap-side__title">{{ needs.length === shownNeeds.length ? `${needs.length} waiting on you` : 'Waiting on you' }}</h2>
           <DemiurgeNeedCard v-for="n in shownNeeds" :key="n.key" :need="n" :now="now" :busy="busy" :can-resolve="can.gates" :can-control="can.manage" @resolve="resolveGate" @resume="id => act('resume', id)" @contextmenu="stewardMenu($event, n.stewardID, focusID ? 'story' : '')" />
         </template>
+        <section v-if="fresh.length" class="dmap-fresh" aria-label="Newest work" data-testid="fresh">
+          <h2 class="dmap-side__title">Newest work</h2>
+          <ul>
+            <li v-for="p in fresh" :key="p.stewardID" @contextmenu="stewardMenu($event, p.stewardID)">
+              <NuxtLink class="dmade" :to="{ path: '/demiurge', query: { steward: p.stewardID } }">
+                <DemiurgePicture class="dmade__pic" :steward-id="p.stewardID" :artifact-id="p.latestMade!.artifactID" :file-path="isImageFile(p.latestMade!) ? p.latestMade!.filePath : null" alt=""><span class="dmade__none"><DemiurgeIcon :name="madeIcon(p.latestMade!)" /></span></DemiurgePicture>
+                <b>{{ p.latestMade!.title }}</b><span>{{ p.name }}, {{ shortDate(p.latestMade!.at, now) }}</span>
+              </NuxtLink>
+            </li>
+          </ul>
+        </section>
         <section v-if="team.length" class="dmap-team" aria-label="Team" data-testid="team">
           <h2 class="dmap-side__title">Team</h2>
           <ul><li v-for="(a, i) in team" :key="i" :data-state="a.state"><b>{{ a.name }}</b><span>{{ a.words }}</span></li></ul>
@@ -90,7 +101,7 @@ import { useDemiurgeOverview } from '~/composables/useDemiurgeOverview';
 import { useDemiurgeFleet } from '~/composables/useDemiurgeFleet';
 import { useDemiurgeStory } from '~/composables/useDemiurgeStory';
 import { stewardState, type DmCommand } from '~/scripts/demiurgeConsole';
-import { STONE_WORDS, currentStone, milestoneDate, milestoneDateNote, milestoneSentence, fleetFigures, stewardFigures, teamRows } from '~/scripts/demiurgeMap';
+import { STONE_WORDS, hasPicture, isImageFile, madeIcon, shortDate, currentStone, milestoneDate, milestoneDateNote, milestoneSentence, fleetFigures, stewardFigures, teamRows } from '~/scripts/demiurgeMap';
 import DemiurgeShell from '~/components/Demiurge/Shell.vue';
 import DemiurgeIcon from '~/components/Demiurge/Icon.vue';
 import DemiurgePicture from '~/components/Demiurge/Picture.vue';
@@ -125,6 +136,9 @@ useHead({ title: computed(() => focus.value ? `${focus.value.name} · Demiurge` 
 const picked = ref<number | null>(null);
 watch(focusID, () => { picked.value = null; if (import.meta.client) window.scrollTo({ top: 0 }); });
 const selected = computed(() => picked.value ?? currentStone(story.value?.milestones ?? []));
+// Beside the decisions, the newest pictures from the fleet use the rest of the column's height.
+const fresh = computed(() => focusID.value || !shownNeeds.value.length ? [] : live.value.filter(p => p.latestMade && hasPicture(p.latestMade))
+  .sort((a, b) => Date.parse(b.latestMade!.at) - Date.parse(a.latestMade!.at)).slice(0, Math.max(0, 6 - 2 * shownNeeds.value.length)));
 const team = computed(() => focusID.value ? teamRows(focus.value, now.value) : []);
 const stone = computed(() => focusID.value ? story.value?.milestones[selected.value] ?? null : null);
 
@@ -150,5 +164,3 @@ function onKey(e: KeyboardEvent) {
 onMounted(() => window.addEventListener('keydown', onKey));
 onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
 </script>
-
-<style lang="scss" src="~/assets/scss/demiurge-map.scss"></style>

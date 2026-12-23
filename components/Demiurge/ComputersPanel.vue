@@ -11,20 +11,22 @@
 
     <DemiurgeCard title="Computers" icon="monitor" :meta="meta" flush>
       <template #tools><NuxtLink to="/demiurge/computers" class="dmx-btn dmx-btn--ghost dmx-btn--sm">Every Steward's computers<DemiurgeIcon name="arrow-right" /></NuxtLink></template>
-      <p class="dmx-dim dmx-cpanel__hint">Each agent's computer, live. Take control to clear a login or a CAPTCHA by hand; the agent is told when you are done.</p>
-      <div v-if="loading" class="dmx-computers"><div v-for="n in 2" :key="n" class="dmx-skel" style="height: 120px"></div></div>
+      <div v-if="loading" class="dmx-computers"><div v-for="n in 2" :key="n" class="dmx-skel dmpcs__skel"></div></div>
       <div v-else-if="!computers.length" class="dmx-empty">
         <DemiurgeIcon name="monitor" /><b>No computers yet</b>
-        <span>An agent's computer appears the first time it uses a desktop, browser or terminal tool.</span>
+        <span>An agent gets one the first time it needs a screen, a browser or a terminal.</span>
       </div>
-      <div v-else class="dmx-computers" :data-single="computers.length === 1 || undefined">
-        <DemiurgeComputerCard
-          v-for="c in computers" :key="c.containerID"
-          :computer="c" :label="labelFor(c)" show-live :host-down="!!hostProblem"
-          :busy="busy === c.containerID"
-          @control="control = c" @inspect="inspecting = c" @resume="resume(c)" @repair="action => repair(c, action)"
-        />
-      </div>
+      <template v-else>
+        <div class="dmx-computers dmx-computers--large" :data-single="computers.length === 1 || undefined">
+          <DemiurgeComputerCard
+            v-for="c in computers" :key="c.containerID"
+            :computer="c" :label="labelFor(c)" show-live :host-down="!!hostProblem"
+            :busy="busy === c.containerID"
+            @control="control = c" @inspect="inspecting = c" @resume="resume(c)" @repair="action => repair(c, action)"
+          />
+        </div>
+        <p class="dmx-faint dmx-cpanel__hint">Click a screen to take control, for a login or a CAPTCHA. The agent is told when you are done.</p>
+      </template>
     </DemiurgeCard>
 
     <Teleport to="body">
@@ -32,7 +34,7 @@
         <div class="dmx-layer dmx-scrim" @click="control = null"></div>
         <section class="dmx-layer dmx-dialog dmx-control" role="dialog" aria-modal="true" :aria-label="`Control ${labelFor(control)}`" @keydown.esc="control = null">
           <header class="dmx-sheet__head">
-            <div class="dmx-sheet__titles"><div class="dmx-sheet__title">{{ labelFor(control) }}</div><div class="dmx-sheet__sub">Remote control · your input goes straight to this computer</div></div>
+            <div class="dmx-sheet__titles"><div class="dmx-sheet__title">{{ labelFor(control) }}</div><div class="dmx-sheet__sub">What you type and click goes straight to this computer.</div></div>
             <button class="dmx-iconbtn" aria-label="Close" @click="control = null"><DemiurgeIcon name="x" /></button>
           </header>
           <div class="dmx-control__body ot-os dmx-embed">
@@ -42,9 +44,9 @@
       </template>
     </Teleport>
 
-    <DemiurgeComputerDrawer ref="drawer" :open="!!inspecting" :container-id="inspecting?.containerID ?? null"
+    <DemiurgeComputerDrawer ref="drawer" :open="!!inspecting" :container-id="inspecting?.containerID ?? null" :computer="inspected"
       :label="inspecting ? labelFor(inspecting) : ''" :busy="!!busy"
-      @close="inspecting = null" @repair="action => inspecting && repair(inspecting, action)" />
+      @close="inspecting = null" @control="control = inspecting; inspecting = null" @repair="action => inspecting && repair(inspecting, action)" />
   </div>
 </template>
 
@@ -52,7 +54,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import DemiurgeCard from '~/components/Demiurge/Card.vue';
 import DemiurgeIcon from '~/components/Demiurge/Icon.vue';
-import DemiurgeComputerCard from '~/components/Demiurge/ComputerCard.vue';
+import DemiurgeComputerCard, { computerName, isAwake, isBroken } from '~/components/Demiurge/ComputerCard.vue';
 import DemiurgeComputerDrawer from '~/components/Demiurge/ComputerDrawer.vue';
 import DemiurgeContainerRemoteDesktop from '~/components/Demiurge/ContainerRemoteDesktop.vue';
 import { useDmxToasts } from '~/composables/useDemiurgeConsole';
@@ -62,6 +64,7 @@ const props = defineProps<{ stewardId: string }>();
 
 const computers = ref<DemiurgeComputer[]>([]);
 const agents = ref<any[]>([]);
+const rosterKnown = ref(false);
 const health = ref<DemiurgeHostHealth | null>(null);
 const loading = ref(true);
 const busy = ref('');
@@ -76,18 +79,12 @@ const hostProblem = computed(() => health.value?.daemonProblem
   || (health.value?.restartRequired ? 'Windows needs one restart to bring the computer host (WSL) back.' : ''));
 const meta = computed(() => {
   if (loading.value || !computers.value.length) return '';
-  const running = computers.value.filter(c => c.state === 'running' || c.state === 'degraded').length;
-  const asleep = computers.value.filter(c => c.state === 'asleep').length;
-  const other = computers.value.length - running - asleep;
-  return [`${running} running`, asleep ? `${asleep} asleep` : '', other ? `${other} need a look` : ''].filter(Boolean).join(' · ');
+  const count = (test: (c: DemiurgeComputer) => boolean, words: string) => { const n = computers.value.filter(test).length; return n ? `${n} ${words}` : ''; };
+  return [count(isAwake, 'running'), count(c => c.state === 'asleep', 'asleep'), count(isBroken, 'need a look')].filter(Boolean).join(', ');
 });
+const inspected = computed(() => computers.value.find(c => c.containerID === inspecting.value?.containerID) ?? inspecting.value);
 
-function labelFor(c: DemiurgeComputer) {
-  if (!c.agentID || c.agentID === 'shared') return 'Shared desktop';
-  if (c.agentID === 'commander') return 'Commander';
-  const agent = agents.value.find((a: any) => a.agentID === c.agentID);
-  return agent ? `${agent.role} · ${c.agentID}` : c.agentID;
-}
+function labelFor(c: DemiurgeComputer) { return computerName(c, rosterKnown.value ? agents.value : null); }
 
 /** Older servers have no /computers/list: fall back to the bare inventory. */
 async function loadComputers(): Promise<DemiurgeComputer[] | null> {
@@ -109,7 +106,7 @@ async function load() {
     dmGet<DemiurgeHostHealth>('/demiurge/computers/health'),
   ]);
   if (list) computers.value = list;
-  if (Array.isArray(roster)) agents.value = roster;
+  if (Array.isArray(roster)) { agents.value = roster; rosterKnown.value = true; }
   if (host) health.value = host;
   loading.value = false;
 }
@@ -120,7 +117,7 @@ async function resume(c: DemiurgeComputer) {
     await dmPost(`/demiurge/computers/resume?stewardID=${encodeURIComponent(props.stewardId)}`, { containerID: c.containerID });
     toast(`${labelFor(c)} is awake again.`, 'work');
     await load();
-  } catch (e: any) { toast(e?.message || 'The computer could not resume.', 'fault', 6000); }
+  } catch (e: any) { toast(e?.message || 'The computer could not wake.', 'fault', 6000); }
   finally { busy.value = ''; }
 }
 

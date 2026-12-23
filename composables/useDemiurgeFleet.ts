@@ -178,12 +178,10 @@ export function useDemiurgeFleet(data: Ref<OverviewSnapshot | null>, now: Ref<nu
     items.push({ label: 'Refresh now', icon: 'refresh', gap: true, run: refresh });
     openPageMenu(e, 'Whole fleet', items);
   }
-  const shellStatus = computed(() => !data.value ? '' : `${working.value} working · ${live.value.length} live${data.value.attention.length ? ` · ${data.value.attention.length} need you` : ''}`);
-  const shellTone = computed<'ok' | 'warn' | 'bad'>(() => cacheHalt.value?.engaged ? 'bad' : (data.value?.attention.length ?? 0) > 0 ? 'warn' : 'ok');
 
   return {
-    can, live, working, haltedCount, haltable, cacheHalt, needs, oldestNeed, verdict, busy, confirm,
-    broadcastOpen, broadcastText, defaultsOpen, commands, shellStatus, shellTone,
+    can, live, working, haltedCount, haltable, cacheHalt, needs, verdict, busy, confirm,
+    broadcastOpen, broadcastText, defaultsOpen, commands,
     act, fleet, clearCacheHalt, openBroadcast, sendBroadcast, resolveGate, stewardMenu, fleetMenu,
   };
 }

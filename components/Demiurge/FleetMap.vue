@@ -1,7 +1,7 @@
 <template>
   <section ref="root" class="dmap" :data-focus="focusId ? '' : undefined" :data-narrow="narrow || undefined" :data-settled="settled || undefined" :data-size="focusId ? undefined : layout.size.key" :style="{ minHeight: `${height}px` }" aria-label="Map of your Stewards" data-testid="fleet-map">
     <template v-if="!focusId">
-      <svg class="dmap__spokes" :viewBox="`0 0 ${layout.width} ${layout.height}`" :width="layout.width" :height="layout.height" aria-hidden="true">
+      <svg class="dmap__spokes" :viewBox="`0 0 ${layout.width} ${layout.height}`" :width="layout.width * layout.scale" :height="layout.height * layout.scale" aria-hidden="true">
         <defs>
           <linearGradient v-for="s in spokes" :id="s.fade" :key="s.id" gradientUnits="userSpaceOnUse" :x1="s.x1" :y1="s.y1" :x2="s.x2" :y2="s.y2">
             <stop offset="0" :stop-color="s.asks ? '#f3b54a' : '#a8b0d6'" :stop-opacity="s.asks ? 0.85 : 0.38" /><stop offset="1" :stop-color="s.asks ? '#f3b54a' : '#a8b0d6'" :stop-opacity="s.asks ? 0.45 : 0.14" />
@@ -16,7 +16,7 @@
         <path v-for="s in spokes" :key="s.id" :d="s.d" fill="none" :stroke="`url(#${s.fade})`" :data-asks="s.asks || undefined" />
         </g>
       </svg>
-      <div class="dmap__you" :data-asks="waiting.length || undefined" :style="{ left: `${layout.you.x}px`, top: `${layout.you.y}px` }">
+      <div class="dmap__you" :data-asks="waiting.length || undefined" :style="{ left: `${layout.you.x * layout.scale}px`, top: `${layout.you.y * layout.scale}px`, transform: `scale(${layout.scale})` }">
         <b>You</b><span>{{ waitingCount ? `${waitingCount} waiting` : 'All clear' }}</span>
       </div>
     </template>
@@ -54,13 +54,14 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { OverviewSteward } from '~/composables/useDemiurgeOverview';
+import { dmxZoom } from '~/composables/useDemiurgeConsole';
 import { needsYou, stewardState } from '~/scripts/demiurgeConsole';
 import { doneCount, face, isImageFile, mapBrief, mapLayout, mapLine, mapSmall, ringArcs, seats, spoke, turnTrend } from '~/scripts/demiurgeMap';
 import DemiurgeIcon from '~/components/Demiurge/Icon.vue';
 import DemiurgeSpark from '~/components/Demiurge/Spark.vue';
 import DemiurgePicture from '~/components/Demiurge/Picture.vue';
 
-const props = defineProps<{ stewards: OverviewSteward[]; focusId: string; waiting: string[]; waitingCount: number }>();
+const props = defineProps<{ stewards: OverviewSteward[]; focusId: string; waiting: string[]; waitingCount: number; /** Height kept free under the map. */ below?: number }>();
 
 defineEmits<{ (e: 'menu', event: MouseEvent, stewardID: string): void }>();
 
@@ -75,9 +76,9 @@ const narrow = computed(() => width.value < 820);
 let observer: ResizeObserver | null = null;
 function measure() {
   if (!root.value) return;
-  const box = root.value.getBoundingClientRect();
-  width.value = Math.round(box.width);
-  if (!props.focusId && box.width >= 620) tall.value = Math.max(590, Math.round(window.innerHeight - (box.top + window.scrollY) - 12));
+  const box = root.value.getBoundingClientRect(), zoom = dmxZoom();
+  width.value = Math.round(box.width / zoom);
+  if (!props.focusId && width.value >= 620) tall.value = Math.max(590, Math.round((window.innerHeight - (box.top + window.scrollY)) / zoom - 12 - (props.below ?? 0)));
 }
 onMounted(() => {
   observer = new ResizeObserver(measure);
@@ -97,11 +98,11 @@ const layout = computed(() => mapLayout(props.stewards.length, width.value, tall
 const small = computed(() => !props.focusId && ['s', 'xs'].includes(layout.value.size.key));
 const asking = computed(() => props.stewards.map(p => props.waiting.includes(p.stewardID) || needsYou(p)));
 const places = computed(() => seats(layout.value, asking.value));
-const height = computed(() => props.focusId ? (narrow.value ? 0 : Math.max(590, 84 + Math.min(11, props.stewards.length) * 48)) : layout.value.height);
+const height = computed(() => props.focusId ? (narrow.value ? 0 : Math.max(590, 84 + Math.min(11, props.stewards.length) * 48)) : layout.value.height * layout.value.scale);
 const nodes = computed(() => props.stewards.map((p, i) => {
   const state = stewardState(p), stones = p.milestones ?? [], at = places.value[i];
   const asks = asking.value[i], line = mapLine(p, asks);
-  const w = layout.value.nodeW, size = layout.value.size, long = props.stewards.length > 11;
+  const w = layout.value.nodeW, size = layout.value.size, k = layout.value.scale, long = props.stewards.length > 11;
   return {
     p, state, line, asks, brief: mapBrief(p, asks), edge: at.x < 110 ? 'left' : at.x > layout.value.width - 110 ? 'right' : undefined, face: face(p.name || '?'), arcs: ringArcs(stones), small: mapSmall(p), trend: turnTrend(p),
     // A dot only for what is happening: working now, or waiting on Klives.
@@ -109,7 +110,7 @@ const nodes = computed(() => props.stewards.map((p, i) => {
     still: p.halted || ['Paused', 'BudgetPaused', 'Completed'].includes(p.status),
     style: props.focusId
       ? { left: '0px', top: `${(long ? 0 : 62) + i * 48}px`, width: '180px', height: '44px' }
-      : { left: `${at.x - w / 2}px`, top: `${at.y - size.y}px`, width: `${w}px`, height: `${size.h}px` },
+      : { left: `${(at.x - w / 2) * k}px`, top: `${(at.y - size.y) * k}px`, width: `${w}px`, height: `${size.h}px`, transform: `scale(${k})` },
     say: `Open ${p.name}. ${state.label}${asks ? ', needs you' : ''}. ${line}${stones.length ? `. ${doneCount(stones)} of ${stones.length} milestones done` : ''}`,
   };
 }));

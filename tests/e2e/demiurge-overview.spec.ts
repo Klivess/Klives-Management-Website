@@ -154,13 +154,22 @@ test('peeking a Steward shows its result and pins another one', async ({ page })
   await rows(page).filter({ hasText:'AI freelance services' }).locator('.dmx-row__work').click();
   const sheet = page.getByTestId('steward-sheet');
   await expect(sheet).toContainText('Revenue earned');
-  await expect(sheet).toContainText('event #123');
+  await expect(sheet).toContainText('backed by 1 file');
   await sheet.getByLabel('Primary result').selectOption('alternative-1');
   await sheet.getByLabel('Favourable direction').selectOption('lower');
   await sheet.getByRole('button', { name:'Save selection' }).click();
   await expect.poll(() => state.mutations.at(-1)?.body).toEqual({ stewardID:'steward-1', observableID:'alternative-1', direction:'lower' });
   await page.keyboard.press('Escape');
   await expect(sheet).toBeHidden();
+});
+
+test('right-click on a Steward in the list offers what can be done to it', async ({ page }) => {
+  const state = await setup(page);
+  await rows(page).filter({ hasText:'TikTok publishing' }).click({ button:'right' });
+  const menu = page.getByRole('menu', { name:'TikTok publishing' });
+  await expect(menu.getByRole('menuitem')).toContainText(['Open its story', 'Open its workspace', 'Open in a new tab', 'Message']);
+  await menu.getByRole('menuitem', { name:'Pause' }).click();
+  await expect.poll(() => state.mutations.at(-1)).toEqual({ path:'/demiurge/pause', body:{ stewardID:'steward-5' } });
 });
 
 test('halt all asks first and halts the fleet', async ({ page }) => {

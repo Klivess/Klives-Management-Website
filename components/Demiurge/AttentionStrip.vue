@@ -50,12 +50,12 @@ const items = computed<AttentionItem[]>(() => {
 .as-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
 .as-icon { font-size: 15px; }
 .as-title { font-weight: 600; color: #e8c877; font-size: 14px; }
-.as-count { margin-left: 4px; background: #d9a441; color: #201f20; font-size: 11px; font-weight: 700; border-radius: 10px; padding: 1px 8px; }
+.as-count { margin-left: 4px; background: #d9a441; color: #201f20; font-size: 12.5px; font-weight: 700; border-radius: 10px; padding: 1px 8px; }
 .as-items { display: flex; flex-wrap: wrap; gap: 8px; }
 .as-item { display: flex; align-items: center; gap: 8px; text-decoration: none; background: #1c1a15; border: 1px solid #3a3320; border-radius: 8px; padding: 7px 11px; transition: background 0.1s, border-color 0.1s; }
 .as-item:hover { background: #24211a; border-color: #5a4a24; }
-.as-name { font-weight: 600; color: #e6e6e6; font-size: 13px; }
-.as-label { font-size: 12px; }
+.as-name { font-weight: 600; color: #e6e6e6; font-size: 14px; }
+.as-label { font-size: 13px; }
 .k-approval .as-label { color: #e8c877; }
 .k-budget .as-label { color: #e08a8a; }
 .k-blocked .as-label { color: #e8a877; }

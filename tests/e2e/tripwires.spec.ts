@@ -88,8 +88,9 @@ test.describe('Tripwires console', () => {
     // Scammer was edited last, and it does not honour Do Not Track: the new one starts the same way.
     expect(create.body.settings.honourDoNotTrack).toBe(false);
     expect(create.body.settings.maxTrips).toBeNull();
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/^https:\/\/klive\.dev\/t\?key=new-/);
+    // The page says so once the copy is done; the new tripwire is open a moment before that.
     await expect(page.getByTestId('twx-toast').first()).toContainText('on your clipboard');
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/^https:\/\/klive\.dev\/t\?key=new-/);
   });
 
   test('the full form takes several pasted links and shows the cost of honouring Do Not Track', async ({ page }) => {

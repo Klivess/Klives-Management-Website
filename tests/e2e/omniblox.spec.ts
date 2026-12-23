@@ -882,6 +882,7 @@ test('playing a game mid-build: Roblox in one click, Studio, Follow and what pla
     await sheet.getByLabel('Fresh saves').check();
     const [tab2] = await Promise.all([context.waitForEvent('page'), sheet.getByTestId('obx-play-roblox').click()]);
     await expect.poll(() => state.mutations.filter(m => m.path === '/omniblox/games/playtest').at(-1)?.body).toEqual({ gameId: meta.Building, build: 'r1', fresh: true });
+    await expect(tab2).toHaveURL(/roblox\.com\/games\/start/); // closing it while it is being sent there can hang the browser
     await tab2.close();
 
     await sheet.getByLabel('Build', { exact: true }).selectOption('latest');

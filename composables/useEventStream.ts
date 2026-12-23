@@ -6,7 +6,10 @@ import { KliveAPIUrl, GetAuthToken } from '~/scripts/APIInterface';
  * WebSocket and delivers events without polling. Two modes:
  *   - per-Steward: pass `stewardID`; receives every StewardEvent (the server first replays events
  *     after `sinceRef`, then streams live). `sinceRef` is advanced as events arrive so a reconnect
- *     resumes without a gap.
+ *     resumes without a gap. A page that loads its own recent events passes `latest` instead: the
+ *     first connection asks for new events only, and a reconnect for those after the newest one the
+ *     socket delivered or was told of (`cursor`). A server from before `latest` reads it as 0 and
+ *     replays its oldest events, as it does for a client that names no start.
  *   - fleet firehose: omit `stewardID`; `onFleet(stewardID, type)` fires on any Steward's event so a
  *     dashboard can refresh live.
  * Mirrors useScreenStream's auth (the session token as `authorization=`) and auto-reconnect.
@@ -18,6 +21,7 @@ import { KliveAPIUrl, GetAuthToken } from '~/scripts/APIInterface';
 export function useEventStream(opts: {
   stewardId?: string | null;
   sinceRef?: Ref<number>;
+  latest?: boolean;
   onEvent?: (e: any) => void;
   onFleet?: (stewardID: string, type: string) => void;
   onActivity?: (a: any) => void;
@@ -27,6 +31,9 @@ export function useEventStream(opts: {
   let ws: WebSocket | null = null;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let stopped = false;
+  /** With `latest`: the newest sequence this socket knows of; null until it knows one. */
+  let newest: number | null = null;
+  const reached = (sequence: unknown) => { if (typeof sequence === 'number' && sequence > (newest ?? -1)) newest = sequence; };
 
   function wsBase() {
     return KliveAPIUrl.replace('https', 'wss').replace('http', 'ws');
@@ -37,6 +44,7 @@ export function useEventStream(opts: {
     const parts = [`authorization=${encodeURIComponent(GetAuthToken())}`];
     if (opts.stewardId) parts.push(`stewardID=${encodeURIComponent(opts.stewardId)}`);
     if (opts.stewardId && opts.sinceRef) parts.push(`since=${opts.sinceRef.value ?? 0}`);
+    else if (opts.stewardId && opts.latest) parts.push(`since=${newest ?? 'latest'}`);
     try {
       ws = new WebSocket(`${wsBase()}/demiurge/events/stream?${parts.join('&')}`);
       ws.onopen = () => { connected.value = true; };
@@ -47,7 +55,10 @@ export function useEventStream(opts: {
         if (msg.kind === 'event' && msg.event) {
           if (opts.sinceRef && typeof msg.event.sequence === 'number' && msg.event.sequence > opts.sinceRef.value)
             opts.sinceRef.value = msg.event.sequence;
+          reached(msg.event.sequence);
           opts.onEvent?.(msg.event);
+        } else if (msg.kind === 'cursor') {
+          reached(msg.sequence);
         } else if (msg.kind === 'steward-event') {
           opts.onFleet?.(msg.stewardID, msg.type);
         } else if (msg.kind === 'resync') {

@@ -296,8 +296,10 @@ function onEvents(all: any[]) { events.value = all; }
 function selectEvent(ev: any) { selectedEvent.value = ev; }
 
 // The rail and header need to know who is mid-turn, cheaply: one socket for the whole page.
+// What is on the page was just loaded, so only new events matter to it.
 const activityStream = useEventStream({
   stewardId,
+  latest: true,
   onEvent: () => scheduleRefresh(),
   onActivity: (a: any) => { activity.value = { ...activity.value, [a.agentID]: a }; },
   onActivityEnded: (id: string) => { const next = { ...activity.value }; delete next[id]; activity.value = next; },

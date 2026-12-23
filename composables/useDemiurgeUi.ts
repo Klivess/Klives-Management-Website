@@ -115,6 +115,28 @@ export function useStewardSchedule(stewardId: () => string, intervalMs = 15000) 
   return { schedule, reload };
 }
 
+/** `load`, asked for by events: a burst of them (a reconnect replays what was missed) is one request, a quarter of a
+ *  second after its first event, and never two at a time. */
+export function useDmReload(load: () => Promise<unknown>) {
+  let soon: ReturnType<typeof setTimeout> | null = null;
+  let loading = false, again = false, closed = false;
+  async function run() {
+    soon = null;
+    if (loading) { again = true; return; }
+    loading = true;
+    try { await load(); } finally {
+      loading = false;
+      if (again) { again = false; reload(); }
+    }
+  }
+  function reload() {
+    if (closed || soon) return;
+    soon = setTimeout(run, 250);
+  }
+  onBeforeUnmount(() => { closed = true; if (soon) clearTimeout(soon); });
+  return reload;
+}
+
 /** An ot-os design token's value, for canvas painters (Chart.js cannot read var()). */
 export function dmToken(name: string, fallback: string): string {
   if (typeof window === 'undefined') return fallback;

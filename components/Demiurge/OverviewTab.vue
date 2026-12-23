@@ -95,7 +95,7 @@ import { useEventStream } from '~/composables/useEventStream';
 import { useAccess } from '~/composables/useAccess';
 import { dmxPost, useDmxPoll, useDmxToasts } from '~/composables/useDemiurgeConsole';
 import { useDmxMenu } from '~/composables/useDemiurgeMenu';
-import { DM_SCHEDULE_STATE, dmAgo, dmGet, dmNextRun, useStewardSchedule, type DemiurgeComputer } from '~/composables/useDemiurgeUi';
+import { DM_SCHEDULE_STATE, dmAgo, dmGet, dmNextRun, useDmReload, useStewardSchedule, type DemiurgeComputer } from '~/composables/useDemiurgeUi';
 import { ageWords, heldUpBy, isOldNote, messageBody, observableSeries, plainNote, type DmNeed } from '~/scripts/demiurgeConsole';
 import type { StoryMilestone, StoryStone, StoryView } from '~/scripts/demiurgeMap';
 
@@ -127,13 +127,16 @@ const recent = ref<any[]>([]);
 const now = ref(Date.now());
 let clock: ReturnType<typeof setInterval> | null = null;
 
+const gatesChanged = useDmReload(() => loadGates());
+// The messages before now come with `events` (the chat panel loads the newest 500), so the socket brings only new ones.
 const stream = useEventStream({
   stewardId: props.stewardId,
+  latest: true,
   onActivity: (a: any) => { activity.value = { ...activity.value, [a.agentID]: a }; },
   onActivityEnded: (id: string) => { const next = { ...activity.value }; delete next[id]; activity.value = next; },
   onEvent: (e: any) => {
     if (e.type === 'commander-message' || e.type === 'klives-message') recent.value = [...recent.value, e].slice(-12);
-    if (e.type === 'approval-requested' || e.type === 'approval-resolved') loadGates();
+    if (e.type === 'approval-requested' || e.type === 'approval-resolved') gatesChanged();
     if (SCHEDULE_EVENTS.has(e.type)) loadSchedule();
   },
 });

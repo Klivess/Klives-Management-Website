@@ -113,7 +113,7 @@ import { dmxPost, useDmxToasts } from '~/composables/useDemiurgeConsole';
 import { messageBody, type DmNeed, type DmTone } from '~/scripts/demiurgeConsole';
 import { artifactPath } from '~/scripts/demiurgeMap';
 import DemiurgeArtifactImage from '~/components/Demiurge/ArtifactImage.vue';
-import { DM_SCHEDULE_STATE, dmNextRun, useStewardSchedule } from '~/composables/useDemiurgeUi';
+import { DM_SCHEDULE_STATE, dmNextRun, useDmReload, useStewardSchedule } from '~/composables/useDemiurgeUi';
 
 const props = withDefaults(defineProps<{ stewardId: string; agentLabels?: Record<string, string> }>(), { agentLabels: () => ({}) });
 const emit = defineEmits<{ (e: 'events', events: any[]): void; (e: 'select', ev: any): void }>();
@@ -152,6 +152,7 @@ let ro: ResizeObserver | null = null;
 const SCHEDULE_EVENTS = new Set(['commander-wake', 'wake-completed', 'wake-waiting', 'wake-deferred', 'wake-failed', 'wake-cancelled']);
 const { schedule, reload: reloadSchedule } = useStewardSchedule(() => props.stewardId, 15000);
 
+const gatesChanged = useDmReload(() => loadGates());
 const stream = useEventStream({
   stewardId: props.stewardId,
   sinceRef: since,
@@ -248,7 +249,7 @@ function appendEvents(batch: any[]) {
     }
     events.value.push(e);
     added = true;
-    if (e.type === 'approval-requested' || e.type === 'approval-resolved') loadGates();
+    if (e.type === 'approval-requested' || e.type === 'approval-resolved') gatesChanged();
   }
   if (added) {
     emit('events', events.value);

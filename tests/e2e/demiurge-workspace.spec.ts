@@ -187,6 +187,48 @@ test('a message he sends from the overview shows once, and sending the same word
   await expect(mine).toHaveCount(2);
 });
 
+test('the page asks its sockets for new events only, and after a drop for what it missed', async ({ page }) => {
+  await workspace(page);
+  const opened: { since: string | null; send: (frame: any) => void; close: () => void }[] = [];
+  await page.routeWebSocket('wss://klive.dev/demiurge/**', ws => {
+    const since = new URL(ws.url()).searchParams.get('since');
+    const send = (frame: any) => ws.send(JSON.stringify(frame));
+    opened.push({ since, send, close: () => ws.close({ code: 1001 }) });
+    if (since === 'latest') setTimeout(() => send({ kind: 'cursor', sequence: 12 }), 50);
+  });
+  await page.goto('/demiurge/storefront');
+  const starts = (from: number) => opened.slice(from).map(s => s.since).sort();
+  // The chat panel goes on from the events it loaded; the overview and the page start at the newest.
+  await expect.poll(() => starts(0), { timeout: 30_000 }).toEqual(['10', 'latest', 'latest']);
+  await expect(page.locator('.po-messages')).toContainText('Not yet');
+
+  // One of the two that started at the newest has seen event 14 when all three drop.
+  await page.waitForTimeout(300);
+  opened.find(s => s.since === 'latest')!.send({ kind: 'event', event: { sequence: 14, eventID: 'e14', type: 'wake-completed', author: 'system', agentID: 'commander', text: '', timestamp: new Date().toISOString() } });
+  await page.waitForTimeout(200);
+  opened.slice(0, 3).forEach(s => s.close());
+  await expect.poll(() => starts(3), { timeout: 10_000 }).toEqual(['10', '12', '14']);
+});
+
+test('a server that still replays old events causes one read of the approvals, not one for each', async ({ page }) => {
+  let reads = 0;
+  await workspace(page, path => { if (path === '/demiurge/gates') reads++; return undefined; });
+  let replayed = 0;
+  await page.routeWebSocket('wss://klive.dev/demiurge/**', ws => {
+    if (new URL(ws.url()).searchParams.get('since') !== 'latest') return;
+    setTimeout(() => {
+      for (let i = 1; i <= 30; i++) ws.send(JSON.stringify({ kind: 'event', event: { sequence: i, eventID: `old${i}`, type: 'approval-requested', author: 'commander', agentID: 'commander', text: 'Old', timestamp: iso(9 * 86_400_000) } }));
+      replayed++;
+    }, 50);
+  });
+  await page.goto('/demiurge/storefront');
+  await expect(page.getByRole('region', { name: 'Right now' })).toBeVisible({ timeout: 30_000 });
+  await expect.poll(() => replayed).toBe(2);
+  await page.waitForTimeout(1500);
+  // The overview's and the chat panel's own first reads, and one or two for the burst.
+  expect(reads).toBeLessThanOrEqual(4);
+});
+
 const OLD_TITLE = "72h re-measure of the first ORIGINAL post (video 7698489597700885782, 'me at 2am') and make the pivot decision: if it has ANY real distribution/engagement (vs the 42-day scraped baseline of 0) → origi…";
 const OLD_NOTE = 'BLOCKED on Docker daemon wedge (2026-10-30 22:24Z: docker ps timed out 90s, host shell alive — known wedge pattern; directive 0d8ad427 = Klives is fixing it, do not touch). o1 re-measure already done (11d flat, recorded 19:36Z). NEXT ON DOCKER RECOVERY (900s docker-up-detect hook bd6f0a6601814a8a961bf04c238cc1c9 will fire): wake desktop, clean any stale lock in /ho…';
 const withStep = (step: any) => (path: string) => path === '/demiurge/steps' ? { steps: [{ stepID: 's1', status: 'Active', ...step }] } : undefined;

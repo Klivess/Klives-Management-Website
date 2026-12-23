@@ -309,4 +309,23 @@ test.describe('an answer for the text before the last key', () => {
     await searches.letIn('synthetic b');
     await expect(page.getByTestId('person-name')).toHaveText('Synthetic Bo', { timeout: 30_000 });
   });
+
+  test('Omniscience v3: letters that only a row\'s message count has do not open that person', async ({ page }) => {
+    await page.setViewportSize({ width: 1500, height: 1000 });
+    const searches = await holdSearches(page, '/omniscience/v3/people');
+    await signedIn(page);
+    await mockV3(page);
+    await loadPage(page, '/omniscience-v3');
+    const { palette, input, status } = await openPalette(page, '.omni-palette');
+    await input.fill('synthetic');
+    await expect.poll(searches.asked).toEqual(['synthetic']);
+    await searches.letIn('synthetic');
+    await expect(palette.getByRole('option', { name: /Synthetic Ada/ })).toHaveCount(1);
+    // "1,234 messages" stands beside each person, and has "sage" in it.
+    await input.fill('sage');
+    await input.press('Enter');
+    await expect.poll(searches.asked).toEqual(['synthetic', 'sage']);
+    await expect(status).toContainText('the first match opens when they are in');
+    await expect(page).toHaveURL(/\/omniscience-v3$/);
+  });
 });

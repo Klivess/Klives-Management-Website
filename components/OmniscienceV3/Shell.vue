@@ -320,7 +320,8 @@ const { pick, point: pointRow, enter, note } = usePaletteEnter({
     loading: () => searching.value || tacticsReading.value || (!status.value && !statusError.value),
     // Pages are always there, whatever could not be read.
     ready: () => true,
-    rows: () => flat.value.map(entry => ({ title: entry.label, keywords: entry.group })), active: paletteIndex, run: index => choose(flat.value[index]),
+    // Only the name: the text beside it ("Core · 1,234 messages", "Start") is not what was typed.
+    rows: () => flat.value.map(entry => ({ title: entry.label })), active: paletteIndex, run: index => choose(flat.value[index]),
 });
 
 // Opened before the engine had answered: read what it needs as soon as it has (at once, so the two reads leave no gap).

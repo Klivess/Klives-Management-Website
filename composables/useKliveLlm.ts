@@ -261,6 +261,13 @@ export function useKliveLlm() {
     errors.value = failed === null ? others : { ...others, [name]: failed };
   }
 
+  /** Shows what a command answered. A read still open may have been worked out before it, so its answer no longer counts. */
+  function showSlow(name: 'routing' | 'routers', target: { value: any }, value: any) {
+    slowAsked[name]++;
+    slowOpen[name] = false;
+    target.value = value;
+  }
+
   /** `tick`: the timer asks, and leaves alone whichever is still being read. */
   async function refreshSlow(tick = false): Promise<void> {
     if (!allowed.value.view) return;
@@ -369,7 +376,7 @@ export function useKliveLlm() {
 
   const applyRouting = (document: any, baseRevision: number, note: string) => run('apply', async () => {
     const result = await post('/klivellm/routing/apply', { document, baseRevision, note });
-    if (result?.routing) routing.value = result.routing;
+    if (result?.routing) showSlow('routing', routing, result.routing);
     return result;
   }, (r: any) => `Routing saved as revision ${r?.revision ?? ''}.`);
 
@@ -378,40 +385,40 @@ export function useKliveLlm() {
   /** Puts a past revision back in force (as a new revision); `before` restores what it replaced. */
   const restoreRevision = (revision: number, note?: string, before = false) => run('restore', async () => {
     const result = await post('/klivellm/routing/revert', { revision, note, before });
-    if (result?.routing) routing.value = result.routing;
+    if (result?.routing) showSlow('routing', routing, result.routing);
     void refreshMain();
     return result;
   }, (r: any) => `${before ? 'The routing before revision' : 'Revision'} ${revision} restored as revision ${r?.revision ?? ''}.`);
 
   const setOverride = (body: { router: string; model?: string | null; minutes: number; reason?: string; services?: string[] }) => run('override', async () => {
     const result = await post('/klivellm/routing/override', body);
-    if (result?.routing) routing.value = result.routing;
+    if (result?.routing) showSlow('routing', routing, result.routing);
     void refreshMain();
     return result;
   }, `Everything goes to ${body.router} for ${body.minutes} minutes.`);
 
   const clearOverride = () => run('override', async () => {
     const result = await post('/klivellm/routing/override', { clear: true });
-    if (result?.routing) routing.value = result.routing;
+    if (result?.routing) showSlow('routing', routing, result.routing);
     void refreshMain();
     return result;
   }, 'Override cleared.');
 
   const setPaused = (service: string, lane: string | null, paused: boolean, reason?: string) => run(`pause:${service}/${lane ?? ''}`, async () => {
     const result = await post('/klivellm/service/pause', { service, lane, paused, reason });
-    if (result?.routing) routing.value = result.routing;
+    if (result?.routing) showSlow('routing', routing, result.routing);
     return result;
   }, `${service}${lane ? ' › ' + lane : ''} ${paused ? 'paused' : 'resumed'}.`);
 
   const saveBudget = (scope: string, budget: any | null) => run(`budget:${scope}`, async () => {
     const result = await post('/klivellm/budgets/save', { scope, budget });
-    if (result?.routing) routing.value = result.routing;
+    if (result?.routing) showSlow('routing', routing, result.routing);
     return result;
   }, budget ? `Budget saved for ${scope}.` : `Budget removed for ${scope}.`);
 
   const setCapture = (scope: string, minutes: number) => run(`capture:${scope}`, async () => {
     const result = await post('/klivellm/content/capture', { scope, minutes });
-    if (result?.routing) routing.value = result.routing;
+    if (result?.routing) showSlow('routing', routing, result.routing);
     return result;
   }, minutes > 0 ? `Keeping prompt and reply text for ${scope} for ${minutes} minutes.` : `Stopped keeping text for ${scope}.`);
 
@@ -423,14 +430,14 @@ export function useKliveLlm() {
 
   const saveRouter = (definition: any) => run('router-save', async () => {
     const result = await post('/klivellm/routers/save', { router: definition });
-    if (result?.routers) routers.value = result.routers;
+    if (result?.routers) showSlow('routers', routers, result.routers);
     void refreshSlow();
     return result;
   }, (r: any) => `${definition.name || r?.id} saved.`);
 
   const deleteRouter = (id: string) => run('router-delete', async () => {
     const result = await post('/klivellm/routers/delete', { id });
-    if (result?.routers) routers.value = result.routers;
+    if (result?.routers) showSlow('routers', routers, result.routers);
     void refreshSlow();
     return result;
   }, `Router ${id} removed.`);

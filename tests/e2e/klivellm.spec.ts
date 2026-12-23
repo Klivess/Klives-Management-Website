@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { openLlm } from './fixtures/klivellm-api';
+import { openLlm, type LlmApiMock, type LlmMockOptions } from './fixtures/klivellm-api';
 import { blankScenario, llmUsd, simulateCost } from '../../scripts/kliveLlm';
 
 /**
@@ -15,6 +15,23 @@ async function hide(page: Page, hidden: boolean) {
     Object.defineProperty(document, 'hidden', { configurable: true, get: () => value });
     document.dispatchEvent(new Event('visibilitychange'));
   }, hidden);
+}
+
+/** Lets the minute timer read `path`, and holds that one read. `release` answers it, as things were when it was asked. */
+async function holdMinuteRead(page: Page, api: LlmApiMock, options: LlmMockOptions, path: string) {
+  let open = () => {};
+  options.hold = { [path]: new Promise<void>(resolve => { open = resolve; }) };
+  const asks = () => api.directGets.filter(p => p === path).length;
+  const before = asks();
+  for (let i = 0; i < 35 && asks() === before; i++) await page.clock.runFor(2_000);
+  await expect.poll(asks).toBe(before + 1);
+  options.hold = {};
+  return async () => {
+    const answered = page.waitForResponse(r => new URL(r.url()).pathname === path && r.request().method() === 'GET');
+    open();
+    await (await answered).finished();
+    await page.waitForTimeout(300);
+  };
 }
 
 const horizontalOverflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
@@ -213,6 +230,44 @@ test.describe('KliveLLM console', () => {
     await expect(page.getByText('The ledger is locked.')).toBeVisible();
     await page.getByTestId('tab-routing').click();
     await expect(page.getByTestId('lane-router-Demiurge/commander')).toBeVisible();
+  });
+
+  test('a routing read begun before a lane was paused does not show it running again', async ({ page }) => {
+    await page.setViewportSize({ width: 1600, height: 1000 });
+    await page.clock.install({ time: Date.now() });
+    const options: LlmMockOptions = {};
+    const api = await openLlm(page, options);
+    await page.getByTestId('tab-services').click();
+    await page.getByTestId('lane-Demiurge/commander').click();
+    const pause = page.getByTestId('llx-lane-sheet').getByTestId('lane-pause');
+    await expect(pause).toContainText('Pause');
+
+    const release = await holdMinuteRead(page, api, options, '/klivellm/routing');
+    await pause.click();
+    await page.getByTestId('llx-confirm-yes').click();
+    await expect(pause).toContainText('Resume');
+    await release();
+    await expect(pause).toContainText('Resume');
+  });
+
+  test('a routers read begun before a router was added does not take it away again', async ({ page }) => {
+    await page.setViewportSize({ width: 1600, height: 1000 });
+    await page.clock.install({ time: Date.now() });
+    const options: LlmMockOptions = {};
+    const api = await openLlm(page, options);
+    await page.getByTestId('tab-routers').click();
+    await expect(page.getByTestId('router-openrouter')).toBeVisible();
+
+    const release = await holdMinuteRead(page, api, options, '/klivellm/routers');
+    await page.getByTestId('router-add').click();
+    const dialog = page.getByTestId('llx-router-dialog');
+    await dialog.getByTestId('router-name').fill('Groq');
+    await dialog.getByTestId('router-url').fill('https://api.groq.example/openai/v1');
+    await dialog.getByTestId('router-model').fill('llama-4-70b');
+    await dialog.getByTestId('router-save').click();
+    await expect(page.getByTestId('router-groq')).toBeVisible();
+    await release();
+    await expect(page.getByTestId('router-groq')).toBeVisible();
   });
 
   test('a profile that may look but not change sees the routing read-only', async ({ page }) => {

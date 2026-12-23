@@ -23,7 +23,8 @@ export interface LlmApiMock {
 export interface LlmMockOptions {
   /** Permission keys the signed-in profile holds; everything (the owner) when left out. */
   permissions?: string[];
-  /** Paths whose answer waits for this promise, asked for directly or inside a /batch. */
+  /** Paths whose answer waits for this promise, asked for directly or inside a /batch. What a direct GET answers is
+   *  settled when it is asked, as on a slow server; a test may set or clear this while it runs. */
   hold?: Record<string, Promise<void>>;
   /** Paths that answer 500 with this message. */
   fail?: Record<string, string>;
@@ -510,7 +511,7 @@ export async function installLlmApiMock(page: Page, options: LlmMockOptions = {}
 
     if (request.method() === 'GET') {
       mock.directGets.push(pathWithQuery);
-      await options.hold?.[url.pathname];
+      const held = options.hold?.[url.pathname];
       if (url.pathname === '/KMProfiles/LoginStatus') {
         await route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*', 'content-type': 'text/plain' }, body: 'SessionActive' });
         return;
@@ -520,6 +521,7 @@ export async function installLlmApiMock(page: Page, options: LlmMockOptions = {}
         return;
       }
       const answer = getResponse(pathWithQuery);
+      await held;
       await fulfilJson(route, answer.body, answer.status);
       return;
     }

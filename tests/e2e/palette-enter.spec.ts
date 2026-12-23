@@ -232,3 +232,81 @@ test.describe('pointing at a row before the names are in', () => {
     await expect(page.getByTestId('omx-dossier-name')).toHaveCount(0);
   });
 });
+
+/**
+ * Holds the answer of every search under `path` until its text is let in. `letInOnEnter` lets one in as
+ * the Enter key goes up, so it arrives before the search for the text typed last has even been sent.
+ */
+async function holdSearches(page: Page, path: string) {
+  await page.addInitScript((held) => {
+    const w = window as any;
+    const waiting: Record<string, (() => void)[]> = {};
+    w.__searches = [];
+    w.__letIn = (q: string) => { for (const go of waiting[q] ?? []) go(); };
+    const real = window.fetch.bind(window);
+    window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const text = `${url} ${typeof init?.body === 'string' ? init.body : ''}`;
+      const found = text.includes(held) ? text.slice(text.indexOf(held)).match(/[?&]q=([^&"\s]*)/) : null;
+      if (!found) return real(input, init);
+      const q = decodeURIComponent(found[1]!.replace(/\+/g, ' '));
+      const answer = await real(input, init);
+      await new Promise<void>((resolve) => { (waiting[q] ??= []).push(resolve); w.__searches.push(q); });
+      return answer;
+    };
+  }, path);
+  return {
+    /** The searches whose answers are held, in the order they came. */
+    asked: () => page.evaluate(() => (window as any).__searches as string[]),
+    letIn: (q: string) => page.evaluate(text => (window as any).__letIn(text), q),
+    letInOnEnter: (q: string) => page.evaluate((text) => {
+      window.addEventListener('keyup', (event) => {
+        if (event.key === 'Enter') (window as any).__letIn(text);
+      });
+    }, q),
+  };
+}
+
+test.describe('an answer for the text before the last key', () => {
+  test('Omniscience: it opens nobody, and Enter waits for the new search', async ({ page }) => {
+    await page.setViewportSize({ width: 1500, height: 1000 });
+    const searches = await holdSearches(page, '/omniscience/workspace/search');
+    await openOmniscience(page);
+    const { palette, input, status } = await openPalette(page, 'omx-palette');
+    await input.fill('ad');
+    await expect.poll(searches.asked).toEqual(['ad']);
+    await searches.letInOnEnter('ad');
+    await input.press('e');
+    await input.press('Enter');
+    await expect.poll(searches.asked).toEqual(['ad', 'ade']);
+    await expect(status).toContainText('the first match opens when they are in');
+    await expect(palette.getByRole('button', { name: /Ada Example/ })).toHaveCount(0);
+    await expect(page).not.toHaveURL(/view=/);
+    // Nobody is called that, so the first match is the search of the messages.
+    await searches.letIn('ade');
+    await expect(palette).toHaveCount(0);
+    await expect(page).toHaveURL(/view=ask/);
+    await expect(page).toHaveURL(/q=ade/);
+  });
+
+  test('Omniscience v3: it opens nobody, and Enter waits for the new search', async ({ page }) => {
+    await page.setViewportSize({ width: 1500, height: 1000 });
+    const searches = await holdSearches(page, '/omniscience/v3/people');
+    await signedIn(page);
+    await mockV3(page);
+    await loadPage(page, '/omniscience-v3');
+    const { palette, input, status } = await openPalette(page, '.omni-palette');
+    // Ada is the first of everyone with these letters; one more letter leaves only Bo.
+    await input.fill('synthetic ');
+    await expect.poll(searches.asked).toEqual(['synthetic']);
+    await searches.letInOnEnter('synthetic');
+    await input.press('b');
+    await input.press('Enter');
+    await expect.poll(searches.asked).toEqual(['synthetic', 'synthetic b']);
+    await expect(status).toContainText('the first match opens when they are in');
+    await expect(palette.getByRole('option', { name: /Synthetic Ada/ })).toHaveCount(0);
+    await expect(page).toHaveURL(/\/omniscience-v3$/);
+    await searches.letIn('synthetic b');
+    await expect(page.getByTestId('person-name')).toHaveText('Synthetic Bo', { timeout: 30_000 });
+  });
+});

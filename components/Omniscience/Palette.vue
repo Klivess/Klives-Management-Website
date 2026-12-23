@@ -111,11 +111,12 @@ const { pick, point, enter, note } = usePaletteEnter({
 watch(text, value => {
     cursor.value = 0;
     if (timer) clearTimeout(timer);
+    // From here on an answer for the older text counts for nothing, also before the new search is sent.
+    const mine = ++asked;
     const q = value.trim();
     if (q.length < 2) { found.value = []; searching.value = false; return; }
     searching.value = true;
     timer = setTimeout(async () => {
-        const mine = ++asked;
         try {
             const data = await omx.api.get('/omniscience/workspace/search?limit=12&q=' + encodeURIComponent(q), { retries: 1 });
             if (mine === asked) found.value = Array.isArray(data?.results) ? data.results : [];

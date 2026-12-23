@@ -297,11 +297,12 @@ async function loadTactics() {
 /** People by name, as you type: the fastest way to a person from anywhere. */
 function searchPeople(text: string) {
     if (searchTimer) clearTimeout(searchTimer);
+    // From here on an answer for the older text counts for nothing, also before the new search is sent.
+    const mine = ++searchSeq;
     const q = text.trim();
-    if (q.length < 2 || !can('omniscience.persons.read') || status.value?.phase !== 'Ready') { searchSeq++; peopleEntries.value = []; searching.value = false; return; }
+    if (q.length < 2 || !can('omniscience.persons.read') || status.value?.phase !== 'Ready') { peopleEntries.value = []; searching.value = false; return; }
     searching.value = true;
     searchTimer = setTimeout(async () => {
-        const mine = ++searchSeq;
         try {
             const page = await omniGet<DirectoryPageDto>('people', { q, sort: 'Messages', limit: 6 });
             if (mine !== searchSeq) return;

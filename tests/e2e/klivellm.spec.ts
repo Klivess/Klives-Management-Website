@@ -195,6 +195,26 @@ test.describe('KliveLLM console', () => {
     await expect.poll(() => live()).toBeGreaterThan(hiddenLives);
   });
 
+  test('a slow routers list holds up neither the routing nor the overview', async ({ page }) => {
+    let release = () => {};
+    const api = await openLlm(page, { hold: { '/klivellm/routers': new Promise<void>(resolve => { release = resolve; }) } });
+    await page.getByTestId('tab-routing').click();
+    await expect(page.getByTestId('lane-router-Demiurge/commander')).toBeVisible();
+    await page.getByTestId('tab-routers').click();
+    await expect(page.getByText('Reading the routers…')).toBeVisible();
+    release();
+    await expect(page.getByText('Reading the routers…')).toHaveCount(0);
+    expect(api.batchCalls.flat().filter(p => p === '/klivellm/routing' || p === '/klivellm/routers')).toEqual([]);
+  });
+
+  test('a routers list that fails says why, and the routing is still there', async ({ page }) => {
+    await openLlm(page, { fail: { '/klivellm/routers': 'The ledger is locked.' } });
+    await page.getByTestId('tab-routers').click();
+    await expect(page.getByText('The ledger is locked.')).toBeVisible();
+    await page.getByTestId('tab-routing').click();
+    await expect(page.getByTestId('lane-router-Demiurge/commander')).toBeVisible();
+  });
+
   test('a profile that may look but not change sees the routing read-only', async ({ page }) => {
     await openLlm(page, { permissions: ['klivellm.overview.view', 'klivellm.analytics.read'] });
     await expect(page.getByTestId('tab-calls')).toHaveCount(0);

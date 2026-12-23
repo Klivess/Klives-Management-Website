@@ -12,7 +12,8 @@ import {
  *
  * Request tiers. What is in flight right now (calls, AIRouter's slots, router minutes) is read every
  * 5 s from memory on the server. The overview of the window, and the open tab's own reads, every
- * 20 s in one /batch. The routing in force and the routers every 60 s. Nothing at all while the tab is
+ * 20 s in one /batch. The routing in force and the routers every 60 s, each by itself: the routers can take
+ * tens of seconds on a cold disk, and the routing must not wait for them. Nothing at all while the tab is
  * hidden, and nothing a profile's permissions would refuse. Every field is optional: the site and
  * the server deploy separately.
  */
@@ -127,9 +128,11 @@ export function useKliveLlm() {
     try { return await run(controller.signal); } finally { window.clearTimeout(timer); }
   }
 
-  /** One GET; resolves to the parsed body, or throws with the server's message. */
-  async function get<T = any>(path: string): Promise<T> {
-    const response = await withTimeout(signal => RequestGETFromKliveAPI(path, false, false, {}, signal));
+  /** One GET; resolves to the parsed body, or throws with the server's message. With a `signal` the caller keeps the time. */
+  async function get<T = any>(path: string, own?: AbortSignal): Promise<T> {
+    const response = own
+      ? await RequestGETFromKliveAPI(path, false, false, {}, own)
+      : await withTimeout(signal => RequestGETFromKliveAPI(path, false, false, {}, signal));
     const text = await response.text();
     const body = parse<any>(text);
     if (!response.ok) {
@@ -238,18 +241,35 @@ export function useKliveLlm() {
     } finally { busy.value = { ...busy.value, main: false }; }
   }
 
-  async function refreshSlow(): Promise<void> {
+  const slowAsked = { routing: 0, routers: 0 };
+  const slowOpen = { routing: false, routers: false };
+
+  /** Reads one of the two. Only the newest question's answer counts: one asked before a save must not undo what the save showed. */
+  async function readSlow(name: 'routing' | 'routers', target: { value: any }): Promise<void> {
+    const mine = ++slowAsked[name];
+    slowOpen[name] = true;
+    let failed: string | null = null;
+    try {
+      const body = await withTimeout(signal => get<any>(`/klivellm/${name}`, signal));
+      if (mine === slowAsked[name]) target.value = body && typeof body === 'object' ? body : null;
+    } catch (e: any) {
+      failed = e instanceof LlmRequestError && e.status !== 504 ? e.message : 'The server did not answer.';
+    }
+    if (mine !== slowAsked[name]) return;
+    slowOpen[name] = false;
+    const { [name]: _, ...others } = errors.value;
+    errors.value = failed === null ? others : { ...others, [name]: failed };
+  }
+
+  /** `tick`: the timer asks, and leaves alone whichever is still being read. */
+  async function refreshSlow(tick = false): Promise<void> {
     if (!allowed.value.view) return;
     busy.value = { ...busy.value, slow: true };
-    try {
-      const answers = await batch(['/klivellm/routing', '/klivellm/routers']);
-      const r = answers.get('/klivellm/routing');
-      const rs = answers.get('/klivellm/routers');
-      if (!(r instanceof Error)) routing.value = r; else errors.value = { ...errors.value, routing: r.message };
-      if (!(rs instanceof Error)) routers.value = rs; else errors.value = { ...errors.value, routers: rs.message };
-    } catch (e: any) {
-      errors.value = { ...errors.value, routing: e?.message ?? 'Unavailable' };
-    } finally { busy.value = { ...busy.value, slow: false }; }
+    await Promise.all([
+      tick && slowOpen.routing ? null : readSlow('routing', routing),
+      tick && slowOpen.routers ? null : readSlow('routers', routers),
+    ]);
+    busy.value = { ...busy.value, slow: slowOpen.routing || slowOpen.routers };
   }
 
   async function refreshAll() {
@@ -268,7 +288,7 @@ export function useKliveLlm() {
     if (!prefs.value.live || hidden.value) return;
     liveTimer = window.setInterval(() => void refreshLive(), LIVE_MS);
     mainTimer = window.setInterval(() => void refreshMain(), MAIN_MS);
-    slowTimer = window.setInterval(() => void refreshSlow(), SLOW_MS);
+    slowTimer = window.setInterval(() => void refreshSlow(true), SLOW_MS);
   }
   function setLive(on: boolean) {
     prefs.value = { ...prefs.value, live: on };

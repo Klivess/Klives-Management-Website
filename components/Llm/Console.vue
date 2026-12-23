@@ -225,8 +225,8 @@ const navigator = computed(() => {
 });
 
 // ── command palette ──
-/** What the palette searches has not been read yet, and nothing says it cannot be. */
-const namesComing = computed(() => !c.routing.value && !c.routers.value && !c.errors.value.routing && !c.errors.value.routers && (!access.ready.value || c.allowed.value.view));
+/** Some of what the palette searches (services, routers) has not been read yet, and nothing says it cannot be. */
+const namesComing = computed(() => ((!c.routing.value && !c.errors.value.routing) || (!c.routers.value && !c.errors.value.routers)) && (!access.ready.value || c.allowed.value.view));
 function commands(query: string): LlmCommand[] {
   const list: LlmCommand[] = [];
   const q = query.toLowerCase();

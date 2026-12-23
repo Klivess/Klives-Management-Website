@@ -23,6 +23,10 @@ export interface LlmApiMock {
 export interface LlmMockOptions {
   /** Permission keys the signed-in profile holds; everything (the owner) when left out. */
   permissions?: string[];
+  /** Paths whose answer waits for this promise, asked for directly or inside a /batch. */
+  hold?: Record<string, Promise<void>>;
+  /** Paths that answer 500 with this message. */
+  fail?: Record<string, string>;
 }
 
 export const llmTestOrigin = new URL(
@@ -355,6 +359,7 @@ export async function installLlmApiMock(page: Page, options: LlmMockOptions = {}
     if (path === '/KMProfiles/me') return { status: 200, body: me };
     if (path === '/KMProfiles/permissions/catalog') return { status: 200, body: catalogPayload(true) };
     const need = (key: string) => me.permissions.includes(key) || me.isOwner;
+    if (options.fail?.[path]) return { status: 500, body: { error: options.fail[path] } };
     switch (path) {
       case '/klivellm/overview': return { status: 200, body: overview(q) };
       case '/klivellm/live':
@@ -494,6 +499,7 @@ export async function installLlmApiMock(page: Page, options: LlmMockOptions = {}
       const paths = entries.map(e => e.path).filter((p): p is string => typeof p === 'string');
       mock.batchCalls.push(paths);
       mock.requestedPaths.push(...paths);
+      await Promise.all(paths.map(path => options.hold?.[path]));
       await fulfilJson(route, paths.map(path => {
         const answer = getResponse(path);
         return { path, status: answer.status, ok: answer.status >= 200 && answer.status < 300, contentType: 'application/json', body: answer.body };
@@ -504,6 +510,7 @@ export async function installLlmApiMock(page: Page, options: LlmMockOptions = {}
 
     if (request.method() === 'GET') {
       mock.directGets.push(pathWithQuery);
+      await options.hold?.[url.pathname];
       if (url.pathname === '/KMProfiles/LoginStatus') {
         await route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*', 'content-type': 'text/plain' }, body: 'SessionActive' });
         return;

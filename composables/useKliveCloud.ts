@@ -187,7 +187,9 @@ export function useKliveCloud() {
         // The stamp read before the fetch is kept: a change landing in between shows up next time.
         stamps.items = items;
         stamps.links = linkStamp;
-        if (treeChanged || linksChanged) await load({ tree: treeChanged, links: linksChanged || treeChanged, drive: treeChanged });
+        // Nothing shown yet, because KliveCloud was still loading when this page asked: ask for everything again.
+        if (state.value === 'error') await load();
+        else if (treeChanged || linksChanged) await load({ tree: treeChanged, links: linksChanged || treeChanged, drive: treeChanged });
     }
 
     let pollTimer: ReturnType<typeof setInterval> | null = null;

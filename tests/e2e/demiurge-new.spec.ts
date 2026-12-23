@@ -35,7 +35,10 @@ test('a Steward is created from presets and deployed with Ctrl+Enter', async ({ 
   const deploy = page.getByRole('button', { name: 'Deploy Steward' });
   await expect(deploy).toBeDisabled();
   await expect(page.getByRole('region', { name: 'New Steward' })).toContainText('starts working the moment you deploy it');
+  // Everything beyond the name, the goal and the budget keeps his defaults, folded away until he opens it.
   const planFirst = page.getByRole('switch', { name: 'Approve the plan first' });
+  await expect(planFirst).toBeHidden();
+  await page.getByRole('button', { name: /More choices/ }).click();
   await expect(planFirst).toHaveAttribute('aria-checked', 'false');
   await page.getByLabel('Steward name').fill('Print-on-demand storefront');
   await page.getByLabel(/The goal/).fill('Build and run a profitable print-on-demand store and report weekly.');
@@ -43,7 +46,10 @@ test('a Steward is created from presets and deployed with Ctrl+Enter', async ({ 
   await expect(page.getByLabel('Model budget (USD)')).toHaveValue('25');
   await page.getByRole('switch', { name: 'Desktop computers' }).click();
   await page.getByLabel('Browser sign-ins').selectOption('SharedDesktopWithInputLock');
-  await expect(page.getByRole('complementary', { name: 'Ready to deploy' })).toContainText('on · shared browser');
+  const preview = page.getByRole('complementary', { name: 'Ready to deploy' });
+  await expect(preview).toContainText('on · shared browser');
+  await expect(preview).toContainText('Print-on-demand storefront');
+  await expect(preview).toContainText('$25.00');
   await expect(deploy).toBeEnabled();
   await page.screenshot({ path: testInfo.outputPath('new-steward.png'), fullPage: true });
 

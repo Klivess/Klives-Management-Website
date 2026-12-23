@@ -62,7 +62,7 @@ async function workspace(page: Page, extra: (path: string, url: URL) => any = ()
       state.mutations.push({ path: url.pathname, body });
       if (url.pathname === '/demiurge/gates/resolve') state.gates = state.gates.filter(g => g.gateID !== body.gateID);
       if (url.pathname === '/demiurge/playbooks/save') {
-        state.playbooks = [...state.playbooks.filter(p => p.domain !== body.domain), { ...body, updatedBy: 'klives', updatedAt: new Date().toISOString(), verifiedAt: body.verified ? new Date().toISOString() : null, revisions: 1 }];
+        state.playbooks = [...state.playbooks.filter(p => p.domain !== body.domain), { ...state.playbooks.find(p => p.domain === body.domain), ...body, updatedBy: 'klives', updatedAt: new Date().toISOString(), verifiedAt: body.verified ? new Date().toISOString() : null, revisions: 1 }];
         return json({ ok: true, playbook: body });
       }
       if (url.pathname === '/demiurge/playbooks/delete') { state.playbooks = state.playbooks.filter(p => p.domain !== body.domain); return json({ ok: true }); }
@@ -143,7 +143,8 @@ test('the Steward overview puts decisions first and summarises the work', async 
   const approvals = page.getByRole('region', { name: 'Approvals waiting for you' });
   await expect(approvals).toContainText('First visit to paypal.com');
   await expect(page.getByRole('region', { name: 'Steward at a glance' })).toContainText('$12.50');
-  await expect(page.getByText('List the first ten products')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Right now' })).toContainText('List the first ten products');
+  await expect(page.getByRole('group', { name: 'Milestones' }).locator('.dstone')).toHaveCount(3);
   await expect(page.getByText('Next: Upload the mug photos from outputs/photos')).toBeVisible();
   await expect(page.getByRole('list', { name: 'Up next' })).toContainText('Write the about page');
   await expect(page.locator('.po-messages')).toContainText('Two listings are live; photos for the rest are uploading.');
@@ -156,12 +157,78 @@ test('the Steward overview puts decisions first and summarises the work', async 
     .toEqual({ stewardID: 'storefront', gateID: 'g1', decision: 'Approve', comment: '' });
   await expect(approvals).toHaveCount(0);
 
-  // A one-line steer from the overview goes as Chat (it ages out), not as a durable task.
   await page.getByRole('textbox', { name: 'Message the Commander' }).fill('Prioritise the mugs');
   await page.getByRole('button', { name: 'Send' }).click();
   await expect.poll(() => state.mutations.find(m => m.path === '/demiurge/message')?.body)
-    .toEqual({ stewardID: 'storefront', text: 'Prioritise the mugs', kind: 'steering' });
+    .toEqual({ stewardID: 'storefront', text: 'Prioritise the mugs' });
   expect(errors).toEqual([]);
+});
+
+test('he never picks a kind of message: a plain question is marked, everything else is left to the server', async ({ page }) => {
+  const state = await workspace(page);
+  const sent = () => state.mutations.filter(m => m.path === '/demiurge/message').map(m => m.body);
+  await page.goto('/demiurge/storefront?tab=conversation');
+  await expect(page.getByRole('group', { name: 'Message kind' })).toHaveCount(0);
+  const box = page.getByRole('textbox', { name: 'Message the Commander' });
+  for (const text of ['How many mugs are live?', 'Can you write the about page?', 'What about a second shop?', 'Never open Facebook.']) {
+    await box.fill(text);
+    await box.press('Enter');
+    await expect(box).toHaveValue('');
+  }
+  await expect.poll(() => sent().length).toBe(4);
+  expect(sent().map(m => m.kind)).toEqual(['steering', undefined, undefined, undefined]);
+});
+
+test('right-click works on the Steward, its team and its messages', async ({ page }) => {
+  const state = await workspace(page);
+  await page.goto('/demiurge/storefront');
+  await page.locator('.dws-head__goal').click({ button: 'right' });
+  const menu = page.getByRole('menu', { name: 'Etsy storefront' });
+  await expect(menu.getByRole('menuitem')).toContainText(['Open its story', 'Open in a new tab', 'Message', 'Change its budgets', 'Rename', 'Pause', 'Shelve', 'Refresh now']);
+  await menu.getByRole('menuitem', { name: 'Change its budgets' }).click();
+  await expect(page.getByRole('dialog', { name: 'Budgets' }).getByLabel('Model budget ($)')).toHaveValue('50');
+  await page.keyboard.press('Escape');
+  // The page scrolls down to the team first. That must not close the menu; scrolling away from it does.
+  const worker = page.getByRole('list', { name: 'Agent schedule' }).getByText('scraper'), openTeam = page.getByRole('menuitem', { name: 'Open the team' });
+  await worker.click({ button: 'right' });
+  await page.waitForTimeout(300);
+  await expect(openTeam).toBeVisible();
+  await page.evaluate(() => window.scrollBy(0, -200));
+  await expect(openTeam).toHaveCount(0);
+  await worker.click({ button: 'right' });
+  await openTeam.click();
+  await expect(page.getByRole('tab', { name: 'Agents' })).toHaveAttribute('aria-selected', 'true');
+  await page.getByRole('tab', { name: 'Chat' }).click();
+  await page.locator('.cp-event', { hasText: 'Two listings are live' }).click({ button: 'right' });
+  await expect(page.getByRole('menu', { name: 'Commander' }).getByRole('menuitem')).toHaveText(['Copy text', 'Show details', 'Answer it']);
+  expect(state.mutations).toEqual([]);
+});
+
+test('a very wide window is filled: the chat has company, and the team is joined by its lines', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 2940, height: 1397 });
+  await workspace(page);
+  await page.goto('/demiurge/storefront');
+  await page.getByRole('tab', { name: 'Chat' }).click();
+  await expect(page.getByRole('complementary', { name: 'Beside the chat' })).toContainText('Team');
+  const box = (await page.getByRole('textbox', { name: 'Message the Commander' }).boundingBox())!;
+  expect(box.y + box.height).toBeLessThanOrEqual(1397);
+  expect(box.y + box.height).toBeGreaterThan(1397 - 90);
+  await page.screenshot({ path: testInfo.outputPath('chat-wide.png') });
+  await page.getByRole('tab', { name: 'Agents' }).click();
+  const line = page.locator('.dteam__lines path').first();
+  await expect(line).toBeAttached();
+  // The line starts under the Commander, wherever the window's scale puts it.
+  const off = await page.evaluate(() => {
+    const l = document.querySelector('.dteam__lines path')!.getBoundingClientRect(), c = document.querySelector('.ap-item .dface')!.getBoundingClientRect(), mid = c.x + c.width / 2;
+    return mid >= l.left - 4 && mid <= l.right + 4;
+  });
+  expect(off).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath('team-wide.png') });
+  for (const tab of ['Overview', 'Plan', 'Timeline', 'Files', 'Results', 'Settings']) {
+    await page.getByRole('tab', { name: tab }).click();
+    await page.waitForTimeout(250);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), tab).toBeLessThanOrEqual(0);
+  }
 });
 
 test('a message that fails to send goes back in the box', async ({ page }) => {
@@ -181,15 +248,93 @@ test('a wake trigger with a broken spec is refused before it is sent', async ({ 
   const state = await workspace(page);
   await page.goto('/demiurge/storefront?tab=settings');
   await page.getByRole('button', { name: 'New trigger' }).click();
+  await page.getByRole('button', { name: 'Exact settings' }).click();
   const spec = page.getByLabel('Source spec');
   await spec.fill('{"intervalSeconds": 60');
   await expect(page.getByText('not valid JSON')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Create trigger' })).toBeDisabled();
   await spec.fill('{"intervalSeconds": 60}');
+  await expect(page.getByLabel('Every how many minutes')).toHaveValue('1');
   await page.getByRole('button', { name: 'Create trigger' }).click();
   await expect.poll(() => state.mutations.find(m => m.path === '/demiurge/hooks/create')?.body).toEqual({
     stewardID: 'storefront', sourceKind: 'timer', recognitionCriterion: '', sourceSpecJson: '{"intervalSeconds":60}',
   });
+});
+
+test('a wake trigger reads as a sentence and is deleted only after a second click', async ({ page }) => {
+  const agentID = '3f2a9c1b7d4e4f0aa1b2c3d4e5f60718';
+  const state = await workspace(page, path => path === '/demiurge/hooks' ? [
+    { hookID: 'h1', sourceKind: 'timer', sourceSpecJson: '{"intervalSeconds":7200}', recognitionCriterion: '', enabled: true, armState: 'Armed', armDetail: '', destinationAgentID: 'commander' },
+    { hookID: 'h2', sourceKind: 'email', sourceSpecJson: '{"to":"orders@klive.dev","subjectContains":"quote"}', recognitionCriterion: 'a supplier replied with a price', enabled: true, armState: 'Armed', armDetail: '', destinationAgentID: agentID },
+  ] : undefined);
+  await page.goto('/demiurge/storefront?tab=settings');
+  const mail = page.getByRole('listitem').filter({ hasText: 'When mail arrives at orders@klive.dev with “quote” in the subject' });
+  await expect(page.getByText('Every 2 hours')).toBeVisible();
+  await expect(mail).toContainText('only if: a supplier replied with a price');
+  await expect(mail).not.toContainText(agentID.slice(0, 8));
+
+  await mail.click({ button: 'right' });
+  await page.getByTestId('menu').getByRole('menuitem', { name: 'Delete' }).click();
+  expect(state.mutations).toEqual([]);
+  const sent = page.waitForRequest(r => r.url().includes('/demiurge/hooks/delete') && r.url().includes('hookID=h2'));
+  await mail.getByRole('button', { name: 'Delete', exact: true }).click();
+  await sent;
+});
+
+const files = [
+  { fileID: 'f1', stewardID: 'storefront', path: 'outputs', kind: 'Directory', size: 0, mimeType: '', important: false, origin: 'AgentTool', createdBy: { type: 'Agent', id: 'w1-3f2a9c1b', displayName: 'Designer' }, modifiedUtc: iso(3_600_000) },
+  { fileID: 'f2', stewardID: 'storefront', path: 'mug.png', kind: 'File', size: 48_000, mimeType: 'image/png', important: false, origin: 'AgentTool', createdBy: { type: 'Agent', id: 'w1-3f2a9c1b', displayName: 'Designer' }, modifiedUtc: iso(7_200_000) },
+  { fileID: 'f3', stewardID: 'storefront', path: 'prices.csv', kind: 'File', size: 2_100, mimeType: 'text/csv', description: 'Competitor prices', important: true, origin: 'UserUpload', createdBy: { type: 'User', id: 'u-77', displayName: 'Klives' }, modifiedUtc: iso(86_400_000) },
+];
+
+test('files show as pictures or as a list, and right-click offers what the buttons do', async ({ page }) => {
+  const state = await workspace(page, path => path === '/demiurge/files/list' ? { entries: files, total: 3, limit: 100 } : undefined);
+  await page.goto('/demiurge/storefront?tab=files');
+  await expect(page.getByRole('list', { name: 'Folders' }).getByRole('button', { name: /outputs/ })).toBeVisible();
+  const mug = page.getByRole('list', { name: 'Files', exact: true }).getByRole('button', { name: /mug\.png/ });
+  await expect(mug).toContainText('Designer · 2h ago');
+  await expect(page.locator('.dmx-fs')).not.toContainText('3f2a9c1b');
+
+  const menu = page.getByTestId('menu');
+  await mug.click({ button: 'right' });
+  await expect(menu.getByRole('menuitem')).toHaveText(['Open picture', 'Save picture', 'Copy picture', 'Notes for the agents', 'Mark as important', 'Move or rename', 'Make a copy', 'Copy its location', 'Delete']);
+  await menu.getByRole('menuitem', { name: 'Delete' }).click();
+  expect(state.mutations).toEqual([]);
+  const confirm = page.getByRole('dialog', { name: 'Delete mug.png?' });
+  await confirm.getByRole('button', { name: 'Delete' }).click();
+  await expect.poll(() => state.mutations).toEqual([{ path: '/demiurge/files/delete', body: { stewardID: 'storefront', path: 'mug.png', recursive: false } }]);
+
+  await page.getByRole('group', { name: 'Files view' }).getByRole('button', { name: 'List' }).click();
+  const row = page.getByRole('row', { name: /prices\.csv/ });
+  await expect(row).toContainText('Competitor prices');
+  await row.click({ button: 'right' });
+  await menu.getByRole('menuitem', { name: 'No longer important' }).click();
+  await expect.poll(() => state.mutations.at(-1)).toEqual({ path: '/demiurge/files/metadata', body: { stewardID: 'storefront', path: 'prices.csv', description: 'Competitor prices', important: false } });
+});
+
+test('a finished Steward offers no change to its files', async ({ page }) => {
+  await workspace(page, path => path === '/demiurge/files/list' ? { entries: files, total: 3, limit: 100 }
+    : path === '/demiurge/get' ? { stewardID: 'storefront', name: 'Etsy storefront', goal: 'x', status: 'Completed', createdAt: iso(5 * 86_400_000), tokenBudgetUsd: 50, moneyBudgetUsd: 20, moneyAutonomousThresholdUsd: 5, subAgentCap: 4 } : undefined);
+  await page.goto('/demiurge/storefront?tab=files');
+  await page.getByRole('button', { name: /prices\.csv/ }).click({ button: 'right' });
+  await expect(page.getByTestId('menu').getByRole('menuitem')).toHaveText(['Open details', 'Download', 'Copy its location']);
+  await expect(page.getByRole('button', { name: 'Upload' })).toHaveCount(0);
+});
+
+test('a result opens its chart, and right-click deletes it only after a second click', async ({ page }) => {
+  const state = await workspace(page);
+  await page.goto('/demiurge/storefront?tab=observables');
+  const revenue = page.locator('.dmx-ob__tile').filter({ hasText: 'Revenue this week' });
+  await expect(revenue).toContainText('$120.00');
+  await revenue.click();
+  const detail = page.getByRole('region', { name: 'Revenue this week in detail' });
+  await expect(detail.locator('canvas')).toBeVisible();
+  await revenue.click({ button: 'right' });
+  await page.getByTestId('menu').getByRole('menuitem', { name: 'Delete' }).click();
+  expect(state.mutations).toEqual([]);
+  await expect(detail).toContainText('Delete it and its history?');
+  await detail.getByRole('button', { name: 'Delete' }).click();
+  await expect.poll(() => state.mutations).toEqual([{ path: '/demiurge/observables/delete', body: { stewardID: 'storefront', name: 'Revenue this week' } }]);
 });
 
 test('old tab links still land on the right section', async ({ page }) => {
@@ -239,22 +384,28 @@ test('the computers page shows the whole fleet and repairs gently', async ({ pag
   const state = await workspace(page);
   await page.goto('/demiurge/computers');
   const summary = page.getByRole('region', { name: 'Computer host summary' });
-  await expect(summary).toContainText(/1\s*of 3 slots/);
+  await expect(summary).toContainText(/1\s*of 3/);
   await expect(page.getByTestId('computers-verdict')).toContainText('1 computer needs attention');
   await expect(page.locator('[data-container-id]')).toHaveCount(3);
   await page.screenshot({ path: testInfo.outputPath('computers-fleet.png'), fullPage: true });
 
-  await page.getByRole('group', { name: 'Filter computers' }).getByRole('button', { name: /Problems/ }).click();
+  await page.getByRole('group', { name: 'Filter computers' }).getByRole('button', { name: /Need a look/ }).click();
   await expect(page.locator('[data-container-id]')).toHaveCount(1);
-  await expect(page.locator('[data-container-id="c-writer-0003"]')).toContainText('Unreachable');
+  await expect(page.locator('[data-container-id="c-writer-0003"]')).toContainText('Not answering');
 
   await page.getByRole('group', { name: 'Filter computers' }).getByRole('button', { name: /All/ }).click();
-  await page.getByLabel('Repair Commander').selectOption('restart-components');
+  // Names, not ids: whose computer it is, and whose Steward.
+  await expect(page.locator('[data-container-id="c-scraper-0002"]')).toContainText('Scraper');
+  await expect(page.locator('[data-container-id="c-scraper-0002"]')).toContainText('Etsy storefront');
+  expect(await page.locator('.dmx-main').innerText()).not.toMatch(/c-commander|c-scraper|\bw1\b|\bw7\b/);
+  await page.locator('[data-container-id="c-commander-0001"]').click({ button: 'right' });
+  await expect(page.getByTestId('menu').getByRole('menuitem', { name: 'Open Etsy storefront' })).toHaveAttribute('href', '/demiurge/storefront');
+  await page.getByTestId('menu').getByRole('menuitem', { name: 'Restart desktop' }).click();
   await expect.poll(() => state.mutations.find(m => m.path === '/demiurge/computers/repair')?.body)
     .toEqual({ containerID: 'c-commander-0001', action: 'restart-components' });
   await expect(page.getByText('Desktop components restarted; the browser kept running.')).toBeVisible();
 
-  await page.locator('[data-container-id="c-commander-0001"]').getByRole('button', { name: 'Diagnose' }).click();
+  await page.locator('[data-container-id="c-commander-0001"]').getByRole('button', { name: 'Look inside Commander' }).click();
   const drawer = page.getByRole('dialog', { name: /Commander/ });
   await expect(drawer).toContainText('chromium');
   await expect(drawer).toContainText('klive-computerd started.');
@@ -313,6 +464,20 @@ test('playbooks can be searched, written and removed', async ({ page }, testInfo
   });
   await expect(page.locator('.pb-item')).toHaveCount(3);
 
+  // A site opens as the way through it; an agent's signature reads as its Steward's name.
+  const etsy = page.locator('.pb-item', { hasText: 'etsy.com' }), menu = page.getByTestId('menu');
+  await expect(etsy).toContainText('by Etsy storefront');
+  await expect(etsy).toContainText('1 thing to avoid');
+  await etsy.click();
+  await expect(page.getByRole('dialog', { name: 'etsy.com playbook' })).toContainText('Add a listing');
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await expect(page.getByLabel('Summary', { exact: true })).toHaveValue('Listing products and replying to buyers.');
+  await page.keyboard.press('Escape');
+  await etsy.click({ button: 'right' });
+  for (const name of ['Open', 'Edit', 'Go to etsy.com', 'Copy the steps', 'Delete…']) await expect(menu.getByRole('menuitem', { name, exact: true })).toBeEnabled();
+  await menu.getByRole('menuitem', { name: 'Mark as working' }).click();
+  await expect.poll(() => state.mutations.filter(m => m.path === '/demiurge/playbooks/save').at(-1)?.body).toEqual({ domain: 'etsy.com', verified: true });
+
   await page.locator('.pb-item', { hasText: 'tiktok.com' }).click();
   await page.getByRole('button', { name: 'Delete', exact: true }).click();
   await page.getByRole('dialog', { name: 'Delete the tiktok.com playbook?' }).getByRole('button', { name: 'Delete for every Steward' }).click();
@@ -324,7 +489,7 @@ test('the shell links every Demiurge section', async ({ page }) => {
   await workspace(page);
   await page.goto('/demiurge/playbooks');
   const nav = page.getByRole('navigation', { name: 'Demiurge sections' });
-  for (const [name, path] of [['Computers', '/demiurge/computers'], ['Accounts', '/demiurge/accounts'], ['Analytics', '/demiurge/analytics'], ['Costs', '/demiurge/cost-simulator'], ['Operations', '/demiurge']] as const) {
+  for (const [name, path] of [['Computers', '/demiurge/computers'], ['Accounts', '/demiurge/accounts'], ['Analytics', '/demiurge/analytics'], ['Costs', '/demiurge/cost-simulator'], ['List', '/demiurge/board'], ['Map', '/demiurge']] as const) {
     await nav.getByRole('link', { name, exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`${path.replace(/\//g, '\\/')}$`));
   }
@@ -334,30 +499,28 @@ test('quiet agents say why, and instant replies are labelled', async ({ page }) 
   await workspace(page);
   await page.goto('/demiurge/storefront');
   const schedule = page.getByRole('list', { name: 'Agent schedule' });
-  await expect(schedule).toContainText('Waiting for LLM');
-  await expect(schedule).toContainText('waiting for LLM capacity');
+  await expect(schedule).toContainText('Waiting its turn');
+  await expect(schedule.locator('li').first()).toHaveAttribute('title', /waiting for LLM capacity/);
   await expect(schedule).toContainText('scraper');
-  await expect(page.getByText('3/3 slots busy', { exact: false })).toBeVisible();
-  await expect(page.getByText('Commander is waiting for an LLM slot')).toBeVisible();
+  await expect(schedule).toContainText(/Resting, back in 1[12]m/);
+  await expect(page.getByText('The models are busy: 3 of 3 in use, 4 waiting.')).toBeVisible();
 
   await page.getByRole('tab', { name: 'Chat' }).click();
   const status = page.locator('.cp-status');
-  await expect(status).toContainText('Waiting for LLM');
+  await expect(status).toContainText('Waiting its turn');
   await expect(status).toContainText('starts by itself the moment a slot frees');
   await expect(page.locator('.cp-type', { hasText: 'instant reply' })).toBeVisible();
 });
 
-test('timeline lanes sit on the dark surface, not a pale band', async ({ page }, testInfo) => {
+test('timeline lanes are thin quiet lines, not bands', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1400, height: 900 });
   await workspace(page);
   await page.goto('/demiurge/storefront?tab=timeline');
-  const lane = page.locator('rect.lane-bg.lane-commander').first();
+  const lane = page.locator('line.lane-line.lane-commander').first();
   await expect(lane).toBeAttached();
-  // The Commander's lane is a faint accent tint over the dark card; the colour mapping had turned every
-  // lane into the light axis grey, which read as a pale band across the timeline. The tint is the
-  // Demiurge console's accent violet.
-  const fill = await lane.evaluate(el => getComputedStyle(el).fill);
-  expect(fill).toBe('rgba(143, 128, 255, 0.06)');
-  expect(fill).not.toBe('rgb(111, 125, 106)');
+  // Every lane is one hairline on the page itself. They were once filled bands, which a colour mapping had
+  // turned into pale stripes across the timeline.
+  expect(await lane.evaluate(el => getComputedStyle(el).stroke)).toBe('rgba(168, 176, 214, 0.2)');
+  await expect(page.locator('rect.lane-bg')).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath('timeline.png'), fullPage: true });
 });

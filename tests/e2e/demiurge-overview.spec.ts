@@ -87,7 +87,7 @@ async function setup(page: Page, count = 9, options: { startupResponses?: number
     await route.fallback();
   });
   for (let attempt = 0; attempt < 3; attempt++) {
-    await page.goto('/demiurge', { waitUntil:'domcontentloaded' });
+    await page.goto('/demiurge/board', { waitUntil:'domcontentloaded' });
     try { await expect(page.getByTestId('fleet-verdict')).toBeVisible({ timeout:20_000 }); break; }
     catch (e) { if (attempt === 2) throw e; } // the dev server's first compile can leave the page blank
   }
@@ -154,13 +154,22 @@ test('peeking a Steward shows its result and pins another one', async ({ page })
   await rows(page).filter({ hasText:'AI freelance services' }).locator('.dmx-row__work').click();
   const sheet = page.getByTestId('steward-sheet');
   await expect(sheet).toContainText('Revenue earned');
-  await expect(sheet).toContainText('event #123');
+  await expect(sheet).toContainText('backed by 1 file');
   await sheet.getByLabel('Primary result').selectOption('alternative-1');
   await sheet.getByLabel('Favourable direction').selectOption('lower');
   await sheet.getByRole('button', { name:'Save selection' }).click();
   await expect.poll(() => state.mutations.at(-1)?.body).toEqual({ stewardID:'steward-1', observableID:'alternative-1', direction:'lower' });
   await page.keyboard.press('Escape');
   await expect(sheet).toBeHidden();
+});
+
+test('right-click on a Steward in the list offers what can be done to it', async ({ page }) => {
+  const state = await setup(page);
+  await rows(page).filter({ hasText:'TikTok publishing' }).click({ button:'right' });
+  const menu = page.getByRole('menu', { name:'TikTok publishing' });
+  await expect(menu.getByRole('menuitem')).toContainText(['Open its story', 'Open its workspace', 'Open in a new tab', 'Message']);
+  await menu.getByRole('menuitem', { name:'Pause' }).click();
+  await expect.poll(() => state.mutations.at(-1)).toEqual({ path:'/demiurge/pause', body:{ stewardID:'steward-5' } });
 });
 
 test('halt all asks first and halts the fleet', async ({ page }) => {
@@ -202,7 +211,7 @@ test('the palette jumps to a Steward', async ({ page }) => {
   await expect(palette).toBeVisible();
   await palette.getByLabel('Search Stewards, pages and actions').fill('tiktok');
   await page.keyboard.press('Enter');
-  await expect(page).toHaveURL(/\/demiurge\/steward-5$/);
+  await expect(page).toHaveURL(/\/demiurge\?steward=steward-5$/);
 });
 
 test('Enter in the palette before the Stewards are in opens the match once they are', async ({ page }) => {
@@ -217,7 +226,7 @@ test('Enter in the palette before the Stewards are in opens the match once they 
   await page.keyboard.press('Enter');
   await expect(status).toContainText('the first match opens when they are in');
   release();
-  await expect(page).toHaveURL(/\/demiurge\/steward-5$/);
+  await expect(page).toHaveURL(/\/demiurge\?steward=steward-5$/);
 });
 
 test('a phone gets the same board without sideways scrolling', async ({ page }, testInfo) => {

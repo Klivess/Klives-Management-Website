@@ -1,87 +1,86 @@
 <template>
-  <div class="dmx-ledger">
-    <div class="dmx-ledger__bar">
-      <span class="dmx-dim">{{ summary }}</span>
-      <button class="dmx-iconbtn dmx-iconbtn--sm" :disabled="loading" title="Refresh the step ledger" aria-label="Refresh the step ledger" @click="load">
+  <div class="dsteps">
+    <div class="dsteps__bar">
+      <span class="dmx-dim" role="status">{{ summary }}</span>
+      <span v-if="steps.length" class="dmx-meter" aria-hidden="true"><span class="dmx-meter__fill" :style="{ width: `${(doneCount / steps.length) * 100}%` }"></span></span>
+      <button class="dmx-iconbtn dmx-iconbtn--sm" :disabled="loading" title="Refresh the steps" aria-label="Refresh the steps" @click="load">
         <DemiurgeIcon name="refresh" :class="{ 'dmx-spin': loading }" />
       </button>
     </div>
 
     <div v-if="error" class="dmx-banner" data-tone="fault" role="alert"><DemiurgeIcon name="alert" /><div class="dmx-banner__body">{{ error }}</div></div>
 
-    <!-- The one step in flight. Attempts are counted from real tool calls, not from what the agent reports. -->
-    <article v-if="active" class="dmx-ledger__active" aria-label="Active step">
-      <div class="dmx-ledger__active-top">
-        <span class="dmx-chip" data-tone="work" data-live><span class="dmx-chip__dot"></span>Active</span>
-        <span v-if="active.milestoneID" class="dmx-chip dmx-chip--quiet">{{ active.milestoneID }}</span>
-        <span class="dmx-chip" :data-tone="active.attempts >= 6 ? 'fault' : 'rest'" title="Counted from real tool calls, not from what the agent reports">
-          {{ active.attempts }} {{ active.attempts === 1 ? 'attempt' : 'attempts' }}
-        </span>
-        <span class="dmx-mono dmx-faint">{{ active.stepID }}</span>
-        <span v-if="active.startedAt" class="dmx-dim dmx-ledger__since">active for {{ ageWords(active.startedAt, now) }}</span>
-      </div>
-      <h3 class="dmx-ledger__title">{{ active.title }}</h3>
-      <dl class="dmx-ledger__kv">
-        <template v-if="active.lastAttemptOutcome"><dt>Last attempt</dt><dd>{{ active.lastAttemptOutcome }}</dd></template>
-        <dt>Next action</dt>
-        <dd :data-missing="!active.nextConcreteAction || undefined">{{ active.nextConcreteAction || 'Not set: a renewed context has nothing to resume from.' }}</dd>
-      </dl>
-      <div class="dmx-ledger__actions">
-        <button class="dmx-btn dmx-btn--go dmx-btn--sm" :disabled="busy" @click="close(active!, 'done')"><DemiurgeIcon name="check" />Mark done</button>
-        <button class="dmx-btn dmx-btn--ghost dmx-btn--sm" :disabled="busy" @click="close(active!, 'abandoned')"><DemiurgeIcon name="x" />Abandon</button>
-      </div>
-    </article>
-    <div v-else-if="loaded && queued.length" class="dmx-banner" data-tone="need">
-      <DemiurgeIcon name="hourglass" />
-      <div class="dmx-banner__body">Nothing is active. The Commander activates the first queued step on its next wake, or start one now with <DemiurgeIcon name="play" />.</div>
-    </div>
+    <!-- One path, read from the top: what is behind it, what it is on now, what comes next. -->
+    <div v-if="loaded" class="dsteps__path">
+      <section v-if="closed.length" class="dstep" data-kind="past" aria-label="Closed steps">
+        <span class="dstep__node"><DemiurgeIcon name="check" /></span>
+        <div class="dstep__body">
+          <button class="dsteps__fold" type="button" :aria-expanded="pastOpen" @click="pastOpen = !pastOpen">{{ pastWords }}<DemiurgeIcon name="chevron-down" /></button>
+          <template v-if="pastOpen">
+            <button v-if="closed.length > CLOSED_SHOWN" class="dmx-btn dmx-btn--ghost dmx-btn--xs" @click="showAllClosed = !showAllClosed">{{ showAllClosed ? 'Show fewer' : `Show all ${closed.length}` }}</button>
+            <ul class="dsteps__past">
+              <li v-for="s in closedShown" :key="s.stepID" :data-dropped="s.status !== 'Done' || undefined" @contextmenu="stepMenu($event, s)">
+                <DemiurgeIcon :name="s.status === 'Done' ? 'check' : 'x'" />
+                <div>
+                  <span>{{ s.title }}</span>
+                  <small>{{ pastNote(s) }}</small>
+                </div>
+              </li>
+            </ul>
+          </template>
+        </div>
+      </section>
 
-    <section v-if="queued.length" class="dmx-ledger__group" aria-label="Queued steps">
-      <h4 class="dmx-ledger__label">Queue <span class="dmx-num">{{ queued.length }}</span></h4>
-      <ol class="dmx-ledger__list">
-        <li v-for="(s, i) in queued" :key="s.stepID" :data-blocked="s.status === 'Blocked' || undefined">
-          <span class="dmx-ledger__n dmx-num">{{ i + 1 }}</span>
-          <span class="dmx-ledger__item dmx-truncate" :title="s.title">{{ s.title }}</span>
-          <span v-if="s.milestoneID" class="dmx-chip dmx-chip--quiet">{{ s.milestoneID }}</span>
-          <span v-if="s.status === 'Blocked'" class="dmx-chip" data-tone="need" :title="s.closureReason || 'Blocked'">Blocked</span>
-          <span class="dmx-ledger__tools">
-            <button class="dmx-iconbtn dmx-iconbtn--sm" :disabled="busy || i === 0" title="Move up" aria-label="Move up" @click="move(i, -1)"><DemiurgeIcon name="arrow-up" /></button>
-            <button class="dmx-iconbtn dmx-iconbtn--sm" :disabled="busy || i === queued.length - 1" title="Move down" aria-label="Move down" @click="move(i, 1)"><DemiurgeIcon name="arrow-down" /></button>
-            <button class="dmx-iconbtn dmx-iconbtn--sm" :disabled="busy" title="Make this the active step" aria-label="Make this the active step" @click="activate(s)"><DemiurgeIcon name="play" /></button>
-            <button class="dmx-iconbtn dmx-iconbtn--sm" data-tone="fault" :disabled="busy" title="Drop this step" aria-label="Drop this step" @click="close(s, 'abandoned')"><DemiurgeIcon name="x" /></button>
-          </span>
+      <!-- Tries are counted from real tool calls, not from what the agent reports. -->
+      <article v-if="active" class="dstep" data-kind="now" aria-label="Active step" @contextmenu="stepMenu($event, active)">
+        <span class="dstep__node"></span>
+        <div class="dstep__body">
+          <h3>{{ active.title }}</h3>
+          <p class="dstep__meta">
+            <span v-if="active.startedAt">On it for {{ ageWords(active.startedAt, now) }}</span>
+            <span v-if="active.attempts" :data-many="active.attempts >= 6 || undefined" title="Counted from real tool calls, not from what the agent reports">{{ plural(active.attempts, 'try', 'tries') }}</span>
+          </p>
+          <dl>
+            <div><dt>Next move</dt><dd :data-missing="!active.nextConcreteAction || undefined">{{ active.nextConcreteAction || 'Not written down yet, so a fresh start would have nothing to pick up from.' }}</dd></div>
+            <div v-if="active.lastAttemptOutcome"><dt>Last try</dt><dd>{{ active.lastAttemptOutcome }}</dd></div>
+          </dl>
+          <div class="dstep__acts">
+            <button class="dmx-btn dmx-btn--go dmx-btn--sm" :disabled="busy" @click="close(active!, 'done')"><DemiurgeIcon name="check" />Mark done</button>
+            <button class="dmx-btn dmx-btn--ghost dmx-btn--sm" :disabled="busy" @click="close(active!, 'abandoned')">Abandon</button>
+          </div>
+        </div>
+      </article>
+      <div v-else-if="queued.length" class="dstep" data-kind="idle">
+        <span class="dstep__node"></span>
+        <div class="dstep__body"><p>Nothing is being worked on. The Commander starts the first step when it next wakes, or start one now with <DemiurgeIcon name="play" />.</p></div>
+      </div>
+
+      <ol v-if="queued.length" class="dsteps__queue" aria-label="Queued steps">
+        <li v-for="(s, i) in queuedShown" :key="s.stepID" class="dstep" data-kind="next" :data-blocked="s.status === 'Blocked' || undefined" @contextmenu="stepMenu($event, s, i)">
+          <span class="dstep__node"></span>
+          <div class="dstep__body">
+            <span class="dstep__title">{{ s.title }}<small v-if="s.status === 'Blocked'">Blocked{{ s.closureReason ? `: ${s.closureReason}` : '' }}</small></span>
+            <span class="dstep__tools">
+              <button class="dmx-iconbtn dmx-iconbtn--sm" :disabled="busy || i === 0" title="Move up" aria-label="Move up" @click="move(i, -1)"><DemiurgeIcon name="arrow-up" /></button>
+              <button class="dmx-iconbtn dmx-iconbtn--sm" :disabled="busy || i === queued.length - 1" title="Move down" aria-label="Move down" @click="move(i, 1)"><DemiurgeIcon name="arrow-down" /></button>
+              <button class="dmx-iconbtn dmx-iconbtn--sm" :disabled="busy" title="Make this the active step" aria-label="Make this the active step" @click="activate(s)"><DemiurgeIcon name="play" /></button>
+              <button class="dmx-iconbtn dmx-iconbtn--sm" data-tone="fault" :disabled="busy" title="Drop this step" aria-label="Drop this step" @click="close(s, 'abandoned')"><DemiurgeIcon name="x" /></button>
+            </span>
+          </div>
         </li>
       </ol>
-    </section>
+      <div v-if="queued.length > QUEUE_SHOWN" class="dstep" data-kind="more">
+        <div class="dstep__body"><button class="dmx-btn dmx-btn--ghost dmx-btn--xs" @click="showAllQueued = !showAllQueued">{{ showAllQueued ? 'Show fewer' : `Show ${queued.length - QUEUE_SHOWN} more` }}</button></div>
+      </div>
 
-    <!-- The path is steerable, not just observable. -->
-    <form class="dmx-ledger__add" @submit.prevent="add">
-      <input v-model="draft" class="dmx-input" :disabled="busy" placeholder="Add a step to the end of the queue…" aria-label="New step" />
-      <button class="dmx-btn dmx-btn--sm" type="submit" :disabled="busy || !draft.trim()"><DemiurgeIcon name="plus" />Add</button>
-    </form>
-
-    <section v-if="closed.length" class="dmx-ledger__group" aria-label="Closed steps">
-      <h4 class="dmx-ledger__label">
-        Closed <span class="dmx-num">{{ closed.length }}</span>
-        <button v-if="closed.length > CLOSED_SHOWN" class="dmx-btn dmx-btn--ghost dmx-btn--xs" @click="showAllClosed = !showAllClosed">
-          {{ showAllClosed ? 'Show fewer' : `Show all ${closed.length}` }}
-        </button>
-      </h4>
-      <ul class="dmx-ledger__list" data-closed>
-        <li v-for="s in closedShown" :key="s.stepID">
-          <span class="dmx-ledger__mark" :data-tone="s.status === 'Done' ? 'work' : 'rest'" :title="s.status"><DemiurgeIcon :name="s.status === 'Done' ? 'check' : 'x'" /></span>
-          <span class="dmx-ledger__item dmx-truncate" :title="s.title">{{ s.title }}</span>
-          <span class="dmx-ledger__meta dmx-truncate" :title="s.closureReason || ''">
-            <template v-if="s.attempts != null">{{ s.attempts }} {{ s.attempts === 1 ? 'attempt' : 'attempts' }} · </template>{{ ageShort(s.closedAt || s.updatedAt, now) }}<template v-if="s.closureReason"> · {{ s.closureReason }}</template>
-          </span>
-        </li>
-      </ul>
-    </section>
-
-    <div v-if="loaded && !steps.length" class="dmx-empty">
-      <DemiurgeIcon name="plan" />
-      <b>No steps yet</b>
-      <span>The Commander queues them as it plans (<code class="dmx-mono">checkpoint op:queue_steps</code>), or add the first one above.</span>
+      <!-- The path can be steered, not only watched. -->
+      <form class="dstep" data-kind="add" @submit.prevent="add">
+        <span class="dstep__node"><DemiurgeIcon name="plus" /></span>
+        <div class="dstep__body">
+          <input v-model="draft" class="dmx-input" :disabled="busy" :placeholder="steps.length ? 'Add a step to the end…' : 'Add the first step, or let the Commander plan them…'" aria-label="New step" />
+          <button class="dmx-btn dmx-btn--sm" type="submit" :disabled="busy || !draft.trim()">Add</button>
+        </div>
+      </form>
     </div>
   </div>
 </template>
@@ -90,41 +89,52 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import DemiurgeIcon from '~/components/Demiurge/Icon.vue';
 import { dmxGet, dmxPost } from '~/composables/useDemiurgeConsole';
-import { ageShort, ageWords } from '~/scripts/demiurgeConsole';
+import { useDmxMenu, type DmxMenuItem } from '~/composables/useDemiurgeMenu';
+import { ageWords } from '~/scripts/demiurgeConsole';
+import { shortDate } from '~/scripts/demiurgeMap';
 
 const props = defineProps<{ stewardId: string }>();
 
-const CLOSED_SHOWN = 6;
+const CLOSED_SHOWN = 6, QUEUE_SHOWN = 8;
 const steps = ref<any[]>([]);
 const loading = ref(false);
 const loaded = ref(false);
 const busy = ref(false);
 const error = ref('');
 const draft = ref('');
+const pastOpen = ref(false);
 const showAllClosed = ref(false);
+const showAllQueued = ref(false);
 const now = ref(Date.now());
 let clock: ReturnType<typeof setInterval> | null = null;
 
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const active = computed(() => steps.value.find(s => s.status === 'Active') ?? null);
 // Blocked steps stay in the queue: they are still work, just not workable yet.
 const queued = computed(() => steps.value
   .filter(s => s.status === 'Queued' || s.status === 'Blocked')
   .sort((a, b) => a.order - b.order));
+const queuedShown = computed(() => showAllQueued.value ? queued.value : queued.value.slice(0, QUEUE_SHOWN));
+// Oldest first, so the path runs down into the step it is on now.
 const closed = computed(() => steps.value
   .filter(s => s.status === 'Done' || s.status === 'Abandoned')
-  .sort((a, b) => new Date(b.closedAt || b.updatedAt).getTime() - new Date(a.closedAt || a.updatedAt).getTime()));
-const closedShown = computed(() => showAllClosed.value ? closed.value : closed.value.slice(0, CLOSED_SHOWN));
-const summary = computed(() => {
-  if (!loaded.value) return 'Reading the ledger…';
-  const done = closed.value.filter(s => s.status === 'Done').length;
-  const blocked = queued.value.filter(s => s.status === 'Blocked').length;
-  return [
-    active.value ? '1 active' : 'nothing active',
-    `${queued.value.length} queued${blocked ? ` (${blocked} blocked)` : ''}`,
-    `${done} done`,
-    closed.value.length - done ? `${closed.value.length - done} dropped` : '',
-  ].filter(Boolean).join(' · ');
+  .sort((a, b) => (Date.parse(a.closedAt || a.updatedAt) || 0) - (Date.parse(b.closedAt || b.updatedAt) || 0)));
+const closedShown = computed(() => showAllClosed.value ? closed.value : closed.value.slice(-CLOSED_SHOWN));
+const doneCount = computed(() => closed.value.filter(s => s.status === 'Done').length);
+const pastWords = computed(() => {
+  const dropped = closed.value.length - doneCount.value;
+  return [doneCount.value ? plural(doneCount.value, 'step done', 'steps done') : '', dropped ? `${dropped} dropped` : ''].filter(Boolean).join(', ');
 });
+const summary = computed(() => {
+  if (!loaded.value) return 'Loading the steps…';
+  if (!steps.value.length) return 'No steps yet';
+  const blocked = queued.value.filter(s => s.status === 'Blocked').length;
+  return `${doneCount.value} of ${plural(steps.value.length, 'step', 'steps')} done${blocked ? `, ${blocked} blocked` : ''}`;
+});
+function pastNote(s: any) {
+  const at = shortDate(s.closedAt || s.updatedAt, now.value);
+  return [at, s.attempts ? plural(s.attempts, 'try', 'tries') : '', s.closureReason].filter(Boolean).join(' · ');
+}
 
 async function load() {
   if (loading.value) return;
@@ -132,7 +142,7 @@ async function load() {
   const r = await dmxGet<any>(`/demiurge/steps?stewardID=${encodeURIComponent(props.stewardId)}`);
   loading.value = false;
   loaded.value = true;
-  if (!r.ok) { error.value = `Could not load the step ledger (HTTP ${r.status || 'network error'}).`; return; }
+  if (!r.ok) { error.value = `The steps did not load (${r.status ? `HTTP ${r.status}` : 'network error'}).`; return; }
   steps.value = r.body?.steps ?? [];
   error.value = '';
 }
@@ -168,6 +178,21 @@ function move(index: number, delta: number) {
   if (target < 0 || target >= order.length) return;
   [order[index], order[target]] = [order[target], order[index]];
   return post('/demiurge/steps/reorder', { stepIDs: order });
+}
+
+const { openMenu, copyText } = useDmxMenu();
+/** The same actions as the buttons beside a step. `index` is its place in the queue. */
+function stepMenu(e: MouseEvent, s: any, index = -1) {
+  const items: DmxMenuItem[] = s.status === 'Active' ? [
+    { label: 'Mark done', icon: 'check', tone: 'go', disabled: busy.value, run: () => close(s, 'done') },
+    { label: 'Abandon', icon: 'x', tone: 'stop', disabled: busy.value, run: () => close(s, 'abandoned') },
+  ] : index >= 0 ? [
+    { label: 'Start this one now', icon: 'play', disabled: busy.value, run: () => activate(s) },
+    { label: 'Move up', icon: 'arrow-up', disabled: busy.value || index === 0, run: () => move(index, -1) },
+    { label: 'Move down', icon: 'arrow-down', disabled: busy.value || index === queued.value.length - 1, run: () => move(index, 1) },
+    { label: 'Drop this step', icon: 'x', tone: 'stop', disabled: busy.value, run: () => close(s, 'abandoned') },
+  ] : [];
+  openMenu(e, s.title, [...items, { label: 'Copy text', icon: 'copy', gap: items.length > 0, run: () => copyText([s.title, s.nextConcreteAction, s.closureReason].filter(Boolean).join('\n')) }]);
 }
 
 onMounted(() => { load(); clock = setInterval(() => { now.value = Date.now(); }, 30000); });

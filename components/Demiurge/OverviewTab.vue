@@ -1,172 +1,83 @@
 <template>
-  <div class="dmx-ov">
-    <!-- Decisions first: the same inline cards as the fleet board. -->
-    <section v-if="gates.length" class="dmx-card" aria-label="Approvals waiting for you">
-      <header class="dmx-card__head">
-        <h2 class="dmx-card__title"><DemiurgeIcon name="inbox" />Waiting for your decision</h2>
-        <span class="dmx-card__meta">{{ gates.length }} {{ gates.length === 1 ? 'approval' : 'approvals' }}</span>
-      </header>
+  <div class="dov">
+    <!-- Decisions first: the same cards as the map and the list. -->
+    <section v-if="gates.length" aria-label="Approvals waiting for you">
+      <h2 class="dmx-h2">Waiting for your decision</h2>
       <div class="dmx-needs">
         <DemiurgeNeedCard v-for="n in needs" :key="n.key" :need="n" :now="now" :busy="resolving" :can-resolve="canResolve" @resolve="resolveGate" />
       </div>
     </section>
 
-    <div class="dmx-ov__grid">
-      <div class="dmx-ov__col">
-        <!-- ── now ── -->
-        <section class="dmx-card" aria-label="Now">
-          <header class="dmx-card__head">
-            <h2 class="dmx-card__title"><DemiurgeIcon name="zap" />Now</h2>
-            <span class="dmx-card__meta">{{ nowSubtitle }}</span>
-          </header>
-          <div class="dmx-card__body dmx-ov__now">
-            <p v-if="digest.currentFocus" class="dmx-ov__focus"><span class="dmx-chip" data-tone="info">Focus</span>{{ digest.currentFocus }}</p>
-            <div v-if="activeStep" class="dmx-ov__step">
-              <div class="dmx-ov__step-head">
-                <span class="dmx-chip" data-tone="work">Active step</span>
-                <strong>{{ activeStep.title }}</strong>
-                <span v-if="activeStep.attempts" class="dmx-dim">· {{ activeStep.attempts }} {{ activeStep.attempts === 1 ? 'attempt' : 'attempts' }}</span>
-              </div>
-              <p v-if="activeStep.nextConcreteAction" class="dmx-ov__next">Next: {{ activeStep.nextConcreteAction }}</p>
-            </div>
-            <p v-else-if="!digest.currentFocus" class="dmx-dim" style="font-size: 12.5px">No active step. The Commander sets one when it plans its next move.</p>
+    <div class="dov__top">
+      <section aria-label="Right now" @contextmenu="textMenu($event, 'Right now', doing, 'plan')">
+        <h2 class="dmx-h2">Right now</h2>
+        <p class="dov__doing">{{ doing }}</p>
+        <p v-if="activeStep?.nextConcreteAction" class="dov__next">Next: {{ activeStep.nextConcreteAction }}</p>
+        <div v-if="computers.length" class="dov__screens" :data-one="computers.length === 1 || undefined">
+          <DemiurgeComputerCard v-for="c in computers.slice(0, 2)" :key="c.containerID" :computer="c" :label="computerLabel(c)"
+            show-live compact @control="$emit('navigate', 'computers')" @inspect="$emit('navigate', 'computers')"
+            @resume="$emit('navigate', 'computers')" @repair="$emit('navigate', 'computers')" />
+        </div>
+        <button v-if="computers.length > 2" class="dov__more" @click="$emit('navigate', 'computers')">{{ computers.length - 2 }} more {{ computers.length === 3 ? 'screen' : 'screens' }}</button>
+        <p v-if="!computers.length" class="dstory__note">No screens yet. One appears the first time an agent opens a browser or a program.</p>
+      </section>
 
-            <ul v-if="liveAgents.length" class="dmx-ov__live" aria-label="Agents working right now">
-              <li v-for="a in liveAgents" :key="a.agentID">
-                <span class="dmx-ov__pulse" :data-phase="a.phase" aria-hidden="true"></span>
-                <strong>{{ a.agentID === 'commander' ? 'Commander' : (a.role || a.agentID) }}</strong>
-                <span class="dmx-dim">{{ a.phase === 'writing' ? 'is writing' : a.phase === 'tool' ? 'is running' : 'is thinking' }}</span>
-                <code v-if="a.toolName" class="dmx-mono">{{ a.toolName }}</code>
-                <span class="dmx-ov__elapsed dmx-mono">{{ elapsed(a.startedAt) }}</span>
-              </li>
-            </ul>
-            <ol v-if="nextSteps.length" class="dmx-steps" aria-label="Up next">
-              <li v-for="s in nextSteps" :key="s.key">{{ s.text }}</li>
-            </ol>
-            <!-- Why each agent is or is not working right now, and when it next runs: the timeline shows
-                 what happened, this shows what is about to happen. -->
-            <ul v-if="scheduleRows.length" class="dmx-ov__schedule" aria-label="Agent schedule">
-              <li v-for="row in scheduleRows" :key="row.agentID">
-                <span class="dmx-chip" :data-tone="scheduleTone(row.state)">{{ stateOf(row).label }}</span>
-                <strong>{{ row.label }}</strong>
-                <span class="dmx-dim dmx-truncate" :title="row.detail">{{ row.detail }}</span>
-                <span class="dmx-mono dmx-dim dmx-ov__nextrun">{{ row.nextWakeAt && row.state !== 'working' ? `next ${dmNextRun(row.nextWakeAt, now)}` : '' }}</span>
-              </li>
-            </ul>
-            <p v-if="schedule" class="dmx-faint" style="font-size: 11.5px">
-              LLM: {{ schedule.router.inFlight }}/{{ schedule.router.slots }} slots busy · {{ schedule.router.waiting }} queued
-              · {{ schedule.liveConversations }}/{{ schedule.conversationBudget }} conversations live
-              <template v-if="schedule.deferredWakes"> · {{ schedule.deferredWakes }} {{ schedule.deferredWakes === 1 ? 'wake' : 'wakes' }} waiting fleet-wide</template>
-            </p>
-          </div>
-          <footer v-if="lastEvent" class="dmx-card__foot" style="gap: 6px">
-            <DemiurgeIcon name="clock" />Last event {{ dmAgo(lastEvent.timestamp, now) }} · {{ lastEvent.type }}<template v-if="lastEvent.agentID"> · {{ lastEvent.agentID }}</template>
-          </footer>
-        </section>
-
-        <!-- ── conversation, with a reply box ── -->
-        <section class="dmx-card" aria-label="Recent conversation">
-          <header class="dmx-card__head">
-            <h2 class="dmx-card__title"><DemiurgeIcon name="message" />Recent conversation</h2>
-            <div class="dmx-card__tools"><button class="dmx-btn dmx-btn--ghost dmx-btn--sm" @click="$emit('navigate', 'conversation')">Open chat<DemiurgeIcon name="arrow-right" /></button></div>
-          </header>
-          <div class="dmx-card__body">
-            <ul v-if="messages.length" class="po-messages dmx-ov__messages">
-              <li v-for="m in messages" :key="m.eventID || m.sequence" :data-from="m.author === 'klives' ? 'you' : 'agent'">
-                <div class="dmx-ov__msg-head">
-                  <strong>{{ m.author === 'klives' ? 'You' : m.author === 'commander' ? 'Commander' : (m.agentID || 'Agent') }}</strong>
-                  <span class="dmx-dim">{{ dmAgo(m.timestamp, now) }}</span>
-                </div>
-                <div class="dm-prose dmx-ov__msg" v-html="renderMarkdown(clip(m.text, 480))"></div>
-              </li>
-            </ul>
-            <p v-else class="dmx-dim" style="font-size: 12.5px">No messages yet. Say hello below, or wait for the Commander to report in.</p>
-            <form v-if="canMessage" class="dmx-ov__reply" @submit.prevent="sendMessage">
-              <input v-model="draft" class="dmx-input" :disabled="sending" placeholder="Ask or steer the Commander…" aria-label="Message the Commander" />
-              <button class="dmx-btn dmx-btn--primary dmx-btn--sm" type="submit" :disabled="sending || !draft.trim()"><DemiurgeIcon name="arrow-right" />{{ sending ? 'Sending…' : 'Send' }}</button>
-            </form>
-          </div>
-        </section>
-
-        <!-- ── plan ── -->
-        <section class="dmx-card" aria-label="Plan">
-          <header class="dmx-card__head">
-            <h2 class="dmx-card__title"><DemiurgeIcon name="plan" />Plan</h2>
-            <span class="dmx-card__meta">{{ planSubtitle }}</span>
-            <div class="dmx-card__tools"><button class="dmx-btn dmx-btn--ghost dmx-btn--sm" @click="$emit('navigate', 'plan')">Full plan<DemiurgeIcon name="arrow-right" /></button></div>
-          </header>
-          <div class="dmx-card__body">
-            <template v-if="milestones.length">
-              <div class="dmx-budget__head" style="margin-bottom: 6px"><span>Milestones</span><b class="dmx-num">{{ milestonesDone }} / {{ milestones.length }}</b></div>
-              <div class="dmx-meter" style="margin-bottom: 10px"><span class="dmx-meter__fill" :style="{ width: milestonePct + '%' }"></span></div>
-              <ul class="dmx-ov__ms">
-                <li v-for="m in milestones.slice(0, 6)" :key="m.id || m.title">
-                  <span class="dmx-chip" :data-tone="msTone(m.status)">{{ msLabel(m.status) }}</span>
-                  <span>{{ m.title }}</span>
-                </li>
-              </ul>
-            </template>
-            <p v-else class="dmx-dim" style="font-size: 12.5px">{{ steward.status === 'Planning' ? 'The Commander is drafting a Grand Plan for your approval.' : 'Milestones and steps appear here as the Commander plans.' }}</p>
-          </div>
-        </section>
-      </div>
-
-      <div class="dmx-ov__col">
-        <!-- ── computers ── -->
-        <section class="dmx-card" aria-label="Computers">
-          <header class="dmx-card__head">
-            <h2 class="dmx-card__title"><DemiurgeIcon name="monitor" />Computers</h2>
-            <span class="dmx-card__meta">{{ computers.length ? computersSubtitle : 'none yet' }}</span>
-            <div class="dmx-card__tools"><button class="dmx-btn dmx-btn--ghost dmx-btn--sm" @click="$emit('navigate', 'computers')">All<DemiurgeIcon name="arrow-right" /></button></div>
-          </header>
-          <div class="dmx-card__body dmx-ov__computers">
-            <DemiurgeComputerCard v-for="c in computers.slice(0, 2)" :key="c.containerID" :computer="c" :label="computerLabel(c)"
-              show-live compact @control="$emit('navigate', 'computers')" @inspect="$emit('navigate', 'computers')"
-              @resume="$emit('navigate', 'computers')" @repair="$emit('navigate', 'computers')" />
-            <p v-if="computers.length > 2" class="dmx-dim" style="font-size: 12px">+ {{ computers.length - 2 }} more</p>
-            <p v-if="!computers.length" class="dmx-dim" style="font-size: 12.5px">An agent's computer appears the first time it uses a desktop, browser or terminal tool.</p>
-          </div>
-        </section>
-
-        <!-- ── live values ── -->
-        <section class="dmx-card" aria-label="Observables">
-          <header class="dmx-card__head">
-            <h2 class="dmx-card__title"><DemiurgeIcon name="gauge" />Live values</h2>
-            <div class="dmx-card__tools"><button class="dmx-btn dmx-btn--ghost dmx-btn--sm" @click="$emit('navigate', 'observables')">All<DemiurgeIcon name="arrow-right" /></button></div>
-          </header>
-          <div class="dmx-card__body">
-            <ul v-if="observables.length" class="po-obs dmx-obs">
-              <li v-for="o in topObservables" :key="o.observableID">
-                <span class="dmx-obs__name" :title="o.description || o.name">{{ o.name }}</span>
-                <DemiurgeSpark v-if="observableSeries(o).length > 1" :values="observableSeries(o)" :label="`${o.name} history`" />
-                <span class="dmx-obs__value">{{ o.displayValue }}</span>
-              </li>
-            </ul>
-            <p v-else class="dmx-dim" style="font-size: 12.5px">Agents publish live values here: balances, followers, items shipped.</p>
-          </div>
-        </section>
-
-        <!-- ── team ── -->
-        <section class="dmx-card" aria-label="Agents">
-          <header class="dmx-card__head">
-            <h2 class="dmx-card__title"><DemiurgeIcon name="users" />Team</h2>
-            <span class="dmx-card__meta">{{ agents.length }} on the roster · cap {{ steward.subAgentCap }}</span>
-            <div class="dmx-card__tools"><button class="dmx-btn dmx-btn--ghost dmx-btn--sm" @click="$emit('navigate', 'agents')">Manage<DemiurgeIcon name="arrow-right" /></button></div>
-          </header>
-          <div class="dmx-card__body">
-            <ul v-if="agents.length" class="dmx-ov__team">
-              <li v-for="a in agents.slice(0, 8)" :key="a.agentID">
-                <span class="dmx-chip__dot" :style="{ background: a.awake ? 'var(--dmx-work)' : 'var(--dmx-ink-4)' }" aria-hidden="true"></span>
-                <span class="dmx-ov__role">{{ a.isCommander ? 'Commander' : a.role }}</span>
-                <span class="dmx-dim dmx-truncate" :title="a.objective">{{ a.objective }}</span>
-                <span class="dmx-faint dmx-mono">{{ a.lastReportAt ? dmAgo(a.lastReportAt, now) : '' }}</span>
-              </li>
-            </ul>
-            <p v-else class="dmx-dim" style="font-size: 12.5px">The Commander recruits agents as the plan needs them.</p>
-          </div>
-        </section>
-      </div>
+      <section aria-label="Recent conversation">
+        <h2 class="dmx-h2">Messages <button class="dov__more" @click="$emit('navigate', 'conversation')">Open chat</button></h2>
+        <ul v-if="messages.length" class="po-messages dov__messages">
+          <li v-for="m in messages" :key="m.eventID || m.sequence" :data-from="m.author === 'klives' ? 'you' : 'agent'" @contextmenu="textMenu($event, whoSaid(m), m.text, 'conversation')">
+            <span>{{ whoSaid(m) }} · {{ dmAgo(m.timestamp, now) }}</span>
+            <div class="dm-prose" v-html="renderMarkdown(clip(m.text, 480))"></div>
+          </li>
+        </ul>
+        <p v-else class="dstory__note">Nothing said yet.</p>
+        <DemiurgeComposer v-if="canMessage" v-model="draft" :sending="sending" @send="sendMessage" />
+      </section>
     </div>
+
+    <section v-if="road.length" aria-label="The road">
+      <DemiurgeMilestones :steward-id="stewardId" :stones="road" :selected="-1" :now="now" @select="$emit('navigate', 'plan')" />
+    </section>
+
+    <div class="dov__cols">
+      <section aria-label="Next steps">
+        <h2 class="dmx-h2">Up next</h2>
+        <ol v-if="nextSteps.length" class="dov__path" aria-label="Up next">
+          <li v-for="s in nextSteps" :key="s.key" @contextmenu="textMenu($event, 'Up next', s.text, 'plan')">{{ s.text }}</li>
+        </ol>
+        <p v-else class="dstory__note">{{ steward.status === 'Planning' ? 'It is writing its plan.' : 'The Commander sets the next steps as it goes.' }}</p>
+        <button v-if="steps.length" class="dov__more" @click="$emit('navigate', 'plan')">{{ stepsDone }} of {{ steps.length }} steps done</button>
+      </section>
+
+      <section aria-label="Results">
+        <h2 class="dmx-h2">Results</h2>
+        <ul v-if="observables.length" class="po-obs dov__results">
+          <li v-for="o in topObservables" :key="o.observableID" @contextmenu="resultMenu($event, o)">
+            <span :title="o.description || o.name">{{ o.name }}</span>
+            <b>{{ o.displayValue }}</b>
+            <DemiurgeSpark v-if="observableSeries(o).length > 1" :values="observableSeries(o)" :label="`${o.name} history`" :h="24" />
+          </li>
+        </ul>
+        <p v-else class="dstory__note">Numbers it keeps track of appear here: sales, followers, items finished.</p>
+      </section>
+
+      <section aria-label="Team">
+        <h2 class="dmx-h2">Team</h2>
+        <ul v-if="team.length" class="dov__team" aria-label="Agent schedule">
+          <li v-for="a in team" :key="a.id" :title="a.detail" @contextmenu="agentMenu($event, a)">
+            <DemiurgeFace :name="a.name" :size="34" :state="a.state === 'working' ? 'work' : a.state === 'approval' ? 'need' : 'rest'" :live="a.state === 'working'" />
+            <div><b>{{ a.name }}</b><span>{{ a.words }}</span></div>
+          </li>
+        </ul>
+        <p v-else class="dstory__note">The Commander takes on agents as the work needs them.</p>
+        <p v-if="queue" class="dov__queue">{{ queue }}</p>
+      </section>
+    </div>
+
+    <section v-if="story?.made.length" aria-label="Made so far">
+      <h2 class="dmx-h2">Made so far</h2>
+      <DemiurgeMadeGallery class="dov__made" :steward-id="stewardId" :items="story.made" :now="now" :first="6" />
+    </section>
   </div>
 </template>
 
@@ -174,23 +85,28 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import DemiurgeComputerCard from '~/components/Demiurge/ComputerCard.vue';
 import DemiurgeNeedCard from '~/components/Demiurge/NeedCard.vue';
-import DemiurgeIcon from '~/components/Demiurge/Icon.vue';
+import DemiurgeComposer from '~/components/Demiurge/Composer.vue';
+import DemiurgeFace from '~/components/Demiurge/Face.vue';
+import DemiurgeMilestones from '~/components/Demiurge/Milestones.vue';
+import DemiurgeMadeGallery from '~/components/Demiurge/MadeGallery.vue';
 import DemiurgeSpark from '~/components/Demiurge/Spark.vue';
 import { renderMarkdown } from '~/scripts/agentMarkdown';
 import { useEventStream } from '~/composables/useEventStream';
 import { useAccess } from '~/composables/useAccess';
 import { dmxPost, useDmxPoll, useDmxToasts } from '~/composables/useDemiurgeConsole';
-import { DM_SCHEDULE_STATE, dmAgo, dmGet, dmNextRun, useStewardSchedule, type DemiurgeComputer, type DemiurgeScheduleEntry } from '~/composables/useDemiurgeUi';
-import { observableSeries, type DmNeed, type DmTone } from '~/scripts/demiurgeConsole';
+import { useDmxMenu } from '~/composables/useDemiurgeMenu';
+import { DM_SCHEDULE_STATE, dmAgo, dmGet, dmNextRun, useStewardSchedule, type DemiurgeComputer } from '~/composables/useDemiurgeUi';
+import { messageBody, observableSeries, type DmNeed } from '~/scripts/demiurgeConsole';
+import type { StoryMilestone, StoryStone, StoryView } from '~/scripts/demiurgeMap';
 
 const props = defineProps<{
   stewardId: string;
   steward: any;
   digest: any;
-  ledger: any;
+  story: StoryView | null;
+  stones: StoryStone[];
   agents: any[];
   observables: any[];
-  grandPlan: any;
   events: any[];
 }>();
 const emit = defineEmits<{ navigate: [tab: string]; changed: [] }>();
@@ -199,13 +115,11 @@ const access = useAccess();
 const canResolve = computed(() => access.can('demiurge.gates.resolve'));
 const canMessage = computed(() => access.can('demiurge.agents.message'));
 const { toast } = useDmxToasts();
+const { openMenu, copyText } = useDmxMenu();
 
 const steps = ref<any[]>([]);
 const SCHEDULE_EVENTS = new Set(['commander-wake', 'agent-wake', 'wake-completed', 'wake-waiting', 'wake-deferred', 'wake-failed', 'wake-cancelled']);
 const { schedule, reload: loadSchedule } = useStewardSchedule(() => props.stewardId, 15000);
-const scheduleRows = computed<DemiurgeScheduleEntry[]>(() => (schedule.value?.agents ?? []).slice(0, 8));
-function stateOf(row: DemiurgeScheduleEntry) { return DM_SCHEDULE_STATE[row.state] ?? { label: row.state, tone: '' }; }
-function scheduleTone(state: string): DmTone { return state === 'working' ? 'work' : state === 'waiting' || state === 'approval' ? 'need' : state === 'held' ? 'fault' : 'rest'; }
 const gates = ref<any[]>([]);
 const computers = ref<DemiurgeComputer[]>([]);
 const activity = ref<Record<string, any>>({});
@@ -224,36 +138,42 @@ const stream = useEventStream({
   },
 });
 
-// Approvals in the fleet board's card shape: oldest first, each with its age.
+// Approvals in the map's card shape: oldest first, each with its age.
 const needs = computed<DmNeed[]>(() => [...gates.value]
   .sort((a, b) => (Date.parse(a.createdAt) || 0) - (Date.parse(b.createdAt) || 0))
   .map(g => ({ key: g.gateID, kind: 'approval', stewardID: props.stewardId, stewardName: props.steward?.name ?? 'This Steward', label: g.title, since: g.createdAt ?? null, gate: g })));
 
 const activeStep = computed(() => steps.value.find(s => s.status === 'Active') ?? null);
-const stepCounts = computed(() => ({
-  total: steps.value.length,
-  done: steps.value.filter(s => s.status === 'Done').length,
-  blocked: steps.value.filter(s => s.status === 'Blocked').length,
-}));
-const lastEvent = computed(() => props.events.length ? props.events[props.events.length - 1] : null);
+const stepsDone = computed(() => steps.value.filter(s => s.status === 'Done').length);
+const doing = computed(() => activeStep.value?.title || props.story?.now.text || props.digest.currentFocus || (props.steward.status === 'Active' ? 'Resting between pieces of work.' : 'Not working at the moment.'));
 const nextSteps = computed(() => {
-  // The ledger's waiting steps are 'Queued' (StewardStepStatus); this read 'Pending' before and never matched.
-  const pending = steps.value.filter(s => s.status === 'Queued')
-    .sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).slice(0, 4).map(s => ({ key: s.stepID, text: s.title }));
-  if (pending.length) return pending;
-  return (props.digest.nextSteps ?? []).slice(0, 4).map((t: string, i: number) => ({ key: 'd' + i, text: t }));
+  const queued = steps.value.filter(s => s.status === 'Queued').sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).slice(0, 5).map(s => ({ key: s.stepID, text: s.title as string }));
+  return queued.length ? queued : (props.digest.nextSteps ?? []).slice(0, 5).map((text: string, i: number) => ({ key: `d${i}`, text }));
 });
-const liveAgents = computed(() => Object.values(activity.value)
-  .filter((a: any) => now.value - new Date(a.updatedAt).getTime() < 10 * 60 * 1000));
-const nowSubtitle = computed(() => {
-  if (props.steward.status === 'Active' && schedule.value?.agents.find(a => a.agentID === 'commander')?.state === 'approval') return 'Commander is waiting for your answer';
-  if (liveAgents.value.length) return `${liveAgents.value.length} ${liveAgents.value.length === 1 ? 'agent' : 'agents'} working right now`;
-  const commander = schedule.value?.agents.find(a => a.agentID === 'commander');
-  if (commander && commander.state !== 'working' && props.steward.status === 'Active')
-    return commander.state === 'waiting' ? 'Commander is waiting for an LLM slot'
-      : commander.state === 'held' ? 'Commander is held by a provider backoff'
-      : commander.nextWakeAt ? `Commander asleep · next check-in ${dmNextRun(commander.nextWakeAt, now.value)}` : 'Commander asleep';
-  return props.steward.status === 'Active' ? 'Idle until the next stimulus or keepalive' : `Steward is ${String(props.steward.status).toLowerCase()}`;
+/** The dated milestones, or the plan's own list when the server has no story for this Steward. */
+const road = computed<StoryMilestone[]>(() => props.story?.milestones.length ? props.story.milestones : props.stones.map((s, i) => ({
+  milestoneID: `m${i}`, title: s.title, detail: '', status: s.status, owner: null, after: [], obstacle: null,
+  reachedAt: null, expectedAt: null, expectedBasis: null, target: null, overdue: false, artifactID: null,
+})));
+
+// ── the team: what each one is doing, and when a resting one is back ──
+interface TeamRow { id: string; name: string; state: string; words: string; detail: string }
+const team = computed<TeamRow[]>(() => {
+  const rows = schedule.value?.agents ?? props.agents.map(a => ({ agentID: a.agentID, label: a.isCommander ? 'Commander' : a.role, state: a.awake ? 'working' : 'sleeping', detail: a.objective ?? '', nextWakeAt: null }));
+  return rows.slice(0, 8).map(row => {
+    const live = activity.value[row.agentID], busy = live && now.value - new Date(live.updatedAt).getTime() < 10 * 60_000 && row.state !== 'approval';
+    const next = row.nextWakeAt ? `, back ${dmNextRun(row.nextWakeAt, now.value)}` : '';
+    return {
+      id: row.agentID, name: row.label, state: busy ? 'working' : row.state,
+      words: busy ? `${live.phase === 'writing' ? 'Writing' : live.phase === 'tool' ? 'Using its tools' : 'Thinking'}, ${elapsed(live.startedAt)}` : `${DM_SCHEDULE_STATE[row.state]?.label ?? row.state}${next}`,
+      detail: row.detail || props.agents.find(a => a.agentID === row.agentID)?.objective || '',
+    };
+  });
+});
+/** Only worth a line when agents are standing in it. */
+const queue = computed(() => {
+  const r = schedule.value?.router;
+  return r && r.waiting > 0 ? `The models are busy: ${r.inFlight} of ${r.slots} in use, ${r.waiting} waiting.` : '';
 });
 
 const messages = computed(() => {
@@ -263,37 +183,41 @@ const messages = computed(() => {
     .sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime())
     .slice(-4);
 });
-
-const content = computed(() => props.grandPlan?.current?.content ?? null);
-const milestones = computed<any[]>(() => content.value?.milestones ?? []);
-const milestonesDone = computed(() => milestones.value.filter(m => m.status === 'Done').length);
-const milestonePct = computed(() => milestones.value.length ? Math.round(100 * milestonesDone.value / milestones.value.length) : 0);
-const planSubtitle = computed(() => {
-  const blocked = stepCounts.value.blocked ? ` · ${stepCounts.value.blocked} blocked` : '';
-  if (props.grandPlan?.current) return `Grand Plan v${props.grandPlan.current.version} · ${stepCounts.value.done}/${stepCounts.value.total} steps done${blocked}`;
-  return props.steward.status === 'Planning' ? 'Preparing a plan for your approval' : `${stepCounts.value.total} steps in the ledger${blocked}`;
-});
-function msTone(status: string): DmTone { return status === 'Done' ? 'work' : status === 'InProgress' ? 'info' : status === 'Blocked' ? 'fault' : 'rest'; }
-function msLabel(status: string) { return status === 'InProgress' ? 'In progress' : status || 'Pending'; }
+function whoSaid(m: any) { return m.author === 'klives' ? 'You' : m.author === 'commander' ? 'Commander' : props.agents.find(a => a.agentID === m.agentID)?.role ?? 'Agent'; }
 
 const topObservables = computed(() => [...props.observables]
-  .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()).slice(0, 6));
-
-const computersSubtitle = computed(() => {
-  const running = computers.value.filter(c => c.state === 'running' || c.state === 'degraded').length;
-  return `${running} running · ${computers.value.length - running} resting`;
-});
+  .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()).slice(0, 5));
 function computerLabel(c: DemiurgeComputer) {
   if (!c.agentID || c.agentID === 'shared') return 'Shared desktop';
   if (c.agentID === 'commander') return 'Commander';
-  return props.agents.find(a => a.agentID === c.agentID)?.role ?? c.agentID;
+  return props.agents.find(a => a.agentID === c.agentID)?.role ?? 'Agent';
 }
-
 function elapsed(startedAt: string) {
   const secs = Math.max(0, Math.round((now.value - new Date(startedAt).getTime()) / 1000));
-  return secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)}m ${secs % 60}s`;
+  return secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)}m`;
 }
 function clip(text: string, max: number) { return (text || '').length > max ? text.slice(0, max) + '…' : text || ''; }
+
+// ── right-click menus ──
+function textMenu(e: MouseEvent, title: string, text: string, tab: 'plan' | 'conversation') {
+  openMenu(e, title, [
+    { label: tab === 'plan' ? 'Open the plan' : 'Open the chat', icon: tab === 'plan' ? 'plan' : 'message', run: () => emit('navigate', tab) },
+    { label: 'Copy text', icon: 'copy', run: () => copyText(text) },
+  ]);
+}
+function resultMenu(e: MouseEvent, o: any) {
+  openMenu(e, o.name, [
+    { label: 'Open its results', icon: 'gauge', run: () => emit('navigate', 'observables') },
+    { label: 'Copy the number', icon: 'copy', run: () => copyText(String(o.displayValue ?? '')) },
+  ]);
+}
+function agentMenu(e: MouseEvent, a: TeamRow) {
+  openMenu(e, a.name, [
+    { label: 'Open the team', icon: 'users', run: () => emit('navigate', 'agents') },
+    { label: 'Watch its screen', icon: 'monitor', run: () => emit('navigate', 'computers') },
+    ...(a.detail ? [{ label: 'Copy what it is doing', icon: 'copy', gap: true, run: () => copyText(a.detail) }] : []),
+  ]);
+}
 
 async function loadSteps() { const r = await dmGet<any>(`/demiurge/steps?stewardID=${props.stewardId}`); if (r?.steps) steps.value = r.steps; }
 async function loadGates() { const r = await dmGet<any[]>(`/demiurge/gates?stewardID=${props.stewardId}`); if (Array.isArray(r)) gates.value = r; }
@@ -315,20 +239,16 @@ async function resolveGate(_stewardID: string, gateID: string, decision: string,
   emit('changed');
 }
 
-// One line to the Commander without leaving the overview; the Chat tab has the full conversation.
 const draft = ref('');
 const sending = ref(false);
-async function sendMessage() {
-  const text = draft.value.trim();
-  if (!text || sending.value) return;
+async function sendMessage(text: string) {
   sending.value = true;
-  // A one-off steer, like the Chat tab's "Chat" kind: it ages out instead of sitting on the Commander's books.
-  const r = await dmxPost('/demiurge/message', { stewardID: props.stewardId, text, kind: 'steering' });
+  const r = await dmxPost<any>('/demiurge/message', messageBody(props.stewardId, text));
   sending.value = false;
   if (!r.ok) { toast(r.error, 'fault', 6000); return; }
   draft.value = '';
   recent.value = [...recent.value, { eventID: `local-${Date.now()}`, type: 'klives-message', author: 'klives', text, timestamp: new Date().toISOString() }].slice(-12);
-  toast(r.pending ? 'Message queued: the Commander reads it when the Steward wakes.' : 'Sent to the Commander.', r.pending ? 'need' : 'work');
+  toast(r.pending ? 'The Commander reads it when it wakes.' : r.body?.receipt?.promotedToRule ? 'Sent, and kept as a standing rule.' : 'Sent to the Commander.', 'work');
 }
 
 useDmxPoll(() => { loadSteps(); loadGates(); loadComputers(); }, 15000, { immediate: false });

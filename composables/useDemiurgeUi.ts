@@ -67,11 +67,11 @@ export interface DemiurgeSchedule {
 
 export const DM_SCHEDULE_STATE: Record<string, { label: string; tone: string }> = {
   working: { label: 'Working', tone: 'ok' },
-  waiting: { label: 'Waiting for LLM', tone: 'warn' },
+  waiting: { label: 'Waiting its turn', tone: '' },
   approval: { label: 'Waiting for you', tone: 'warn' },
-  held: { label: 'Held', tone: 'bad' },
-  sleeping: { label: 'Asleep', tone: '' },
-  done: { label: 'Idle', tone: '' },
+  held: { label: 'Held back', tone: '' },
+  sleeping: { label: 'Resting', tone: '' },
+  done: { label: 'Finished', tone: '' },
 };
 
 /** "in 9m", or "any moment" when the next run is due within half a minute. */

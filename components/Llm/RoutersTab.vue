@@ -152,7 +152,9 @@ async function toggleEnabled(r: any) {
       confirm: 'Switch off', danger: users.length > 0,
     }))) return;
   }
-  await c.saveRouter({ ...r, enabled: !r.enabled });
+  // A built-in's default model is a setting of its own: switching the router must not write this page's copy of it back.
+  const { defaultModel, ...rest } = r;
+  await c.saveRouter({ ...(r.builtIn ? rest : r), enabled: !r.enabled });
 }
 
 async function remove(r: any) {

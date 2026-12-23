@@ -69,7 +69,7 @@ export function fleetVerdict(snapshot: OverviewSnapshot | null, cacheHalt: DmCac
     return {
       tone: 'work', icon: 'zap',
       headline: `${working.length} of ${live.length} ${plural(live.length, 'Steward')} working`,
-      sub: `${agents} ${plural(agents, 'agent')} mid-turn${halted ? ` · ${halted} halted` : ''}${needText}`,
+      sub: `${agents} ${plural(agents, 'agent')} at work${halted ? ` · ${halted} halted` : ''}${needText}`,
     };
   }
   if (halted === live.length) {
@@ -293,4 +293,18 @@ export function rankCommands(query: string, commands: DmCommand[], limit = 40): 
 
 export function countText(n: number, word: string): string {
   return `${fmtInt(n)} ${plural(n, word)}`;
+}
+
+// ───────────────────────────── messages ─────────────────────────────
+
+const QUESTION = /^(is|are|was|were|do|does|did|has|have|had|what|what's|whats|why|when|where|who|who's|whose|which|how|how's)\b/i;
+const REQUEST = /^(how|what) about\b|^(why|do) (don't|not)\b|^what if\b/i;
+/**
+ * What a message to the Commander is sent as. He never has to choose: the server keeps anything he asks for
+ * until it is done, and turns a standing instruction into a rule by itself. Only a plain question is marked
+ * here, so it is answered and then let go.
+ */
+export function messageBody(stewardID: string, text: string): { stewardID: string; text: string; kind?: 'steering' } {
+  const asked = text.trim().endsWith('?') && QUESTION.test(text.trim()) && !REQUEST.test(text.trim());
+  return asked ? { stewardID, text, kind: 'steering' } : { stewardID, text };
 }

@@ -103,6 +103,12 @@ async function openAgentsTab(page: Page) {
   await expect(page.locator('.ap-list')).toBeVisible();
 }
 
+/** An agent's own actions are beside the picture of the team, once it is chosen. */
+async function chooseAgent(page: Page, name: string) {
+  await page.locator('.ap-item').filter({ hasText: name }).getByRole('button').click();
+  await expect(page.locator('.ap-detail').getByRole('heading', { name })).toBeVisible();
+}
+
 /** Budgets live in the workspace rail, which the Agents tab shows (cap changes are roster changes). */
 async function openBudgetEditor(page: Page) {
   await openAgentsTab(page);
@@ -118,25 +124,46 @@ test('the roster shows slot arithmetic and offers Retire on workers but never th
   await expect(page.locator('.ap-slots')).toContainText('2 free');
 
   // The Commander is the agent work is handed BACK to, so retiring it is not offered at all.
-  await expect(page.locator('.ap-item.is-commander .ap-retire')).toHaveCount(0);
-  await expect(page.locator('.ap-item:not(.is-commander) .ap-retire')).toHaveCount(1);
+  await chooseAgent(page, 'Commander');
+  await expect(page.locator('.ap-retire')).toHaveCount(0);
+  await chooseAgent(page, 'Scraper');
+  await expect(page.locator('.ap-detail .ap-retire')).toHaveCount(1);
+});
+
+test('the right-click menu of an agent offers Retire with the same confirm, and never on the Commander', async ({ page }) => {
+  const state = await setup(page, { agents: [commander, agent()] });
+  await openAgentsTab(page);
+  const menu = page.getByTestId('menu');
+
+  await page.locator('.ap-item').filter({ hasText: 'Commander' }).getByRole('button').click({ button: 'right' });
+  await expect(menu.getByRole('menuitem', { name: 'Show details' })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: /Retire/ })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  await page.locator('.ap-item').filter({ hasText: 'Scraper' }).getByRole('button').click({ button: 'right' });
+  await menu.getByRole('menuitem', { name: /Retire/ }).click();
+  await expect(page.locator('.ap-modal')).toBeVisible();
+  expect(state.retireCalls).toHaveLength(0);
 });
 
 test('the confirm names what retiring an agent would interrupt', async ({ page }) => {
   await setup(page, {
     agents: [commander, agent({
       awake: true, mission: 'Standing', activeMilestoneIDs: ['m2', 'm3'], helperAgentIDs: ['h9'],
-    })],
+    }), agent({ agentID: 'h9', role: 'price checker', parentAgentID: 'w1', createdAt: '2026-09-12T10:00:00Z' })],
   });
   await openAgentsTab(page);
-  await page.locator('.ap-item:not(.is-commander) .ap-retire').click();
+  await chooseAgent(page, 'Scraper');
+  await page.locator('.ap-retire').click();
 
   const modal = page.locator('.ap-modal');
   await expect(modal).toBeVisible();
-  await expect(modal).toContainText('generating right now');
-  await expect(modal).toContainText('m2, m3');
-  await expect(modal).toContainText('standing beat');
-  await expect(modal).toContainText('h9');
+  await expect(modal).toContainText('working right now');
+  await expect(modal).toContainText('owns 2 milestones');
+  await expect(modal).toContainText('ongoing duty');
+  // The helper goes with it, by name: ids mean nothing to a person.
+  await expect(modal).toContainText('Price checker');
+  await expect(modal).not.toContainText(/m2|h9/);
   // And it says the work survives, because otherwise this reads as destroying the work itself.
   await expect(modal).toContainText('preserved');
 });
@@ -144,7 +171,8 @@ test('the confirm names what retiring an agent would interrupt', async ({ page }
 test('a clean worker is described as a clean removal', async ({ page }) => {
   await setup(page, { agents: [commander, agent({ awake: false, reclaimable: true })] });
   await openAgentsTab(page);
-  await page.locator('.ap-item:not(.is-commander) .ap-retire').click();
+  await chooseAgent(page, 'Scraper');
+  await page.locator('.ap-retire').click();
 
   await expect(page.locator('.ap-modal')).toContainText('Nothing in flight');
 });
@@ -152,7 +180,8 @@ test('a clean worker is described as a clean removal', async ({ page }) => {
 test('confirming retires the agent and it leaves the roster', async ({ page }) => {
   const state = await setup(page, { agents: [commander, agent()] });
   await openAgentsTab(page);
-  await page.locator('.ap-item:not(.is-commander) .ap-retire').click();
+  await chooseAgent(page, 'Scraper');
+  await page.locator('.ap-retire').click();
   await page.locator('.ap-modal-note input').fill('too expensive for what it produced');
   await page.getByRole('button', { name: 'Retire now' }).click();
 
@@ -177,16 +206,16 @@ test('unclaimed work from retired agents is shown above the roster', async ({ pa
 
   const panel = page.locator('.ap-handovers');
   await expect(panel).toBeVisible();
-  await expect(panel).toContainText('researcher');
-  await expect(panel).toContainText('slot reclaimed by a lower cap');
+  await expect(panel).toContainText('Researcher');
+  await expect(panel).toContainText('Its place was removed when the team was made smaller');
   await expect(panel).toContainText('Compare the three supplier APIs');
-  await expect(panel).toContainText('1 milestone unowned');
-  await expect(panel).toContainText('interrupted mid-wake');
+  await expect(panel).toContainText('1 milestone without an owner');
+  await expect(panel).toContainText('Cut off in the middle of its work');
 });
 
 test('lowering the cap below the roster warns first, then reports who was retired', async ({ page }) => {
   const state = await setup(page, {
-    agents: [commander, agent({ agentID: 'w1' }), agent({ agentID: 'w2', activeMilestoneIDs: ['m7'] })],
+    agents: [commander, agent({ agentID: 'w1' }), agent({ agentID: 'w2', role: 'price checker', activeMilestoneIDs: ['m7'] })],
     cap: 4,
   });
 
@@ -204,8 +233,9 @@ test('lowering the cap below the roster warns first, then reports who was retire
 
   const summary = page.locator('.bf-retired');
   await expect(summary).toBeVisible();
-  await expect(summary).toContainText('w1');
-  await expect(summary).toContainText('w2');
+  await expect(summary).toContainText('scraper');
+  await expect(summary).toContainText('price checker');
+  await expect(summary).not.toContainText(/\bw[12]\b/);
   await expect(summary).toContainText('1 milestone now unowned');
   expect(state.budgetCalls[0].subAgentCap).toBe(1);
 });

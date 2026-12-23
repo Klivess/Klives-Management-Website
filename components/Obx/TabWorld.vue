@@ -15,7 +15,7 @@
       <div class="obx-card__body">
         <div v-if="!drawable" class="obx-empty">The builder creates the world once the brief is written.</div>
         <template v-else>
-          <div class="obx-frame"><ObxImg :path="bloxRenderPath(game.GameId, view, game.Build.LastBuildUtc ?? game.Build.Revision, labels)" ratio="1280 / 760" contain eager :alt="`${game.Store.Title || game.WorkingTitle}: ${view} view`" fallback="Nothing to draw yet." /></div>
+          <div class="obx-frame"><ObxImg :path="bloxRenderPath(game.GameId, view, game.Build.LastBuildUtc ?? game.Build.Revision, labels)" ratio="1280 / 760" contain eager hero working="Drawing the world" :alt="`${game.Store.Title || game.WorkingTitle}: ${view} view`" fallback="Nothing to draw yet." /></div>
           <p class="obx-faint" style="font-size: 11.5px; margin-top: 6px">{{ VIEW_HINT[view] ?? 'A close look at one zone of the map plan.' }}</p>
         </template>
       </div>
@@ -28,8 +28,11 @@
           <span class="obx-card__meta">{{ report ? `${Math.round(report.AreaWidth)}×${Math.round(report.AreaDepth)} studs · ${report.Objects} objects · ${report.DistinctModels} models` : 'measured on the current files' }}</span>
         </header>
         <div class="obx-card__body">
-          <div v-if="reportError" class="obx-banner" data-tone="crit"><ObxIcon class="obx-banner__glyph" name="octagon" /><span class="obx-banner__text"><strong>Could not measure the map</strong><span>{{ reportError }}</span></span></div>
-          <div v-else-if="!report" class="obx-skel" style="height: 140px"></div>
+          <div v-if="reportError" class="obx-banner" data-tone="crit"><ObxIcon class="obx-banner__glyph" name="octagon" /><span class="obx-banner__text"><strong>Could not measure the map</strong><span>{{ reportError }}</span></span><span class="obx-banner__actions"><button class="obx-btn obx-btn--sm" @click="loadReport"><ObxIcon name="refresh" />Try again</button></span></div>
+          <template v-else-if="!report">
+            <div class="obx-skel" style="height: 140px"></div>
+            <p v-if="measuring >= 2" class="obx-dim obx-num" role="status" style="font-size: 11.5px; margin-top: 6px">Building and measuring the map: {{ measuring }} s</p>
+          </template>
           <template v-else>
             <div class="obx-account__row" style="gap: 12px; margin-bottom: 10px">
               <span class="obx-kpi__value" :data-tone="scoreTone" style="font-size: 34px">{{ report.Score }}</span>
@@ -63,8 +66,10 @@
           <span class="obx-card__meta">{{ zones.length ? `${zones.length} zone(s), in the order players reach them` : '' }}</span>
         </header>
         <div class="obx-card__body">
-          <div v-if="!report?.Zones.length && !report?.Concept" class="obx-empty">No map plan yet.</div>
-          <template v-else-if="report">
+          <div v-if="!report && reportError" class="obx-empty">The plan comes with the map report, which failed.</div>
+          <div v-else-if="!report" class="obx-skel" style="height: 90px"></div>
+          <div v-else-if="!report.Zones.length && !report.Concept" class="obx-empty">No map plan yet.</div>
+          <template v-else>
             <p v-if="report.Concept" class="obx-ink2" style="margin-bottom: 8px">{{ report.Concept }}</p>
             <ol class="obx-stack" style="gap: 6px">
               <li v-for="z in zones" :key="z.Id">
@@ -125,7 +130,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { BLOX_MAP_BAR, bloxAssetImagePath, bloxBytes, bloxGet, bloxRenderPath, type BloxDossier, type BloxMapReport } from '~/composables/useOmniBlox';
 import { obxAgo, obxCount, type ObxTone } from '~/scripts/omniblox/console';
 
@@ -152,12 +157,32 @@ const drawable = computed(() => props.game.Stage !== 'Research' && !(props.game.
 
 const report = ref<BloxMapReport | null>(null);
 const reportError = ref<string | null>(null);
+/** Seconds the first report has taken so far. */
+const measuring = ref(0);
+let reportWait: AbortController | null = null;
+let reportTimer: ReturnType<typeof setInterval> | null = null;
 async function loadReport() {
+  stopReport();
   if (!drawable.value) return;
-  const result = await bloxGet<BloxMapReport>(`/omniblox/game/map?id=${encodeURIComponent(props.game.GameId)}`);
-  if (result.ok && result.data) { report.value = result.data; reportError.value = null; }
+  const mine = reportWait = new AbortController();
+  const from = performance.now();
+  measuring.value = 0;
+  reportTimer = setInterval(() => { measuring.value = Math.floor((performance.now() - from) / 1000); }, 500);
+  reportError.value = null;
+  const result = await bloxGet<BloxMapReport>(`/omniblox/game/map?id=${encodeURIComponent(props.game.GameId)}`, mine.signal);
+  if (reportWait !== mine) return; // a newer report is on its way, or the tab is gone
+  reportWait = null;
+  stopReport();
+  if (result.ok && result.data) report.value = result.data;
   else reportError.value = result.error;
 }
+function stopReport() {
+  reportWait?.abort();
+  reportWait = null;
+  if (reportTimer) clearInterval(reportTimer);
+  reportTimer = null;
+}
+onBeforeUnmount(stopReport);
 // Measured again after every build (the files only change the picture when they are built).
 watch(() => [props.game.GameId, props.game.Build.LastBuildUtc], loadReport, { immediate: true });
 

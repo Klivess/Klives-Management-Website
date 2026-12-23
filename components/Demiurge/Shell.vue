@@ -34,9 +34,6 @@
           <span class="dmx-search__text">Jump to a Steward…</span>
           <span class="dmx-kbd">Ctrl</span><span class="dmx-kbd">K</span>
         </button>
-        <span v-if="status" class="dmx-live" :data-state="working ? 'live' : 'idle'" :data-tone="liveTone" :title="status">
-          <span class="dmx-live__dot"></span><span class="dmx-truncate" style="max-width: 26ch">{{ status }}</span>
-        </span>
         <slot name="top" />
         <NuxtLink to="/demiurge/new" class="dmx-btn dmx-btn--primary dmx-btn--sm" aria-label="New Steward"><DemiurgeIcon name="plus" /><span class="dmx-wide-text">New Steward</span></NuxtLink>
       </div>
@@ -81,6 +78,7 @@
         <div v-for="t in toasts" :key="t.id" class="dmx-toast" :data-tone="t.tone" role="status"><DemiurgeIcon :name="t.icon" />{{ t.text }}</div>
       </div>
     </Teleport>
+    <DemiurgeMenu />
   </div>
 </template>
 
@@ -88,15 +86,13 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { dmxGet, useDmxPoll, useDmxToasts } from '~/composables/useDemiurgeConsole';
+import DemiurgeMenu from '~/components/Demiurge/Menu.vue';
 import { useAccess } from '~/composables/useAccess';
 import { usePaletteEnter } from '~/composables/usePaletteEnter';
 import { stewardState, rankCommands, type DmCommand } from '~/scripts/demiurgeConsole';
 import DemiurgeIcon from '~/components/Demiurge/Icon.vue';
 
 const props = defineProps<{
-  /** One line on what the fleet (or this Steward) is doing right now. */
-  status?: string;
-  statusTone?: 'ok' | 'warn' | 'bad' | '';
   /** True while agents are actively working, so the mark and status breathe. */
   working?: boolean;
   /** Steward name shown after the section nav inside a workspace. */
@@ -113,7 +109,8 @@ const router = useRouter();
 const { toasts } = useDmxToasts();
 
 const primary = [
-  { id: 'operations', label: 'Operations', to: '/demiurge', icon: 'layers' },
+  { id: 'map', label: 'Map', to: '/demiurge', icon: 'target' },
+  { id: 'board', label: 'List', to: '/demiurge/board', icon: 'layers' },
   { id: 'computers', label: 'Computers', to: '/demiurge/computers', icon: 'monitor' },
   { id: 'playbooks', label: 'Playbooks', to: '/demiurge/playbooks', icon: 'book' },
   { id: 'accounts', label: 'Accounts', to: '/demiurge/accounts', icon: 'key' },
@@ -124,12 +121,11 @@ const insight = [
 ];
 // Whole path segments only: a Steward whose ID happens to start with "computers" is still a workspace.
 const SECTIONS: Record<string, string> = {
-  computers: 'computers', playbooks: 'playbooks', accounts: 'accounts',
+  board: 'board', computers: 'computers', playbooks: 'playbooks', accounts: 'accounts',
   analytics: 'analytics', 'cost-simulator': 'costs', new: 'new',
 };
-// A Steward workspace belongs to Operations (it is where the board leads).
-const section = computed(() => SECTIONS[route.path.split('/').filter(Boolean)[1] ?? ''] ?? 'operations');
-const liveTone = computed(() => props.statusTone === 'bad' ? 'fault' : props.statusTone === 'warn' ? 'need' : props.working ? 'work' : 'rest');
+// A Steward workspace belongs to the map (it is where the map leads).
+const section = computed(() => SECTIONS[route.path.split('/').filter(Boolean)[1] ?? ''] ?? 'map');
 
 // Host health drives the Computers badge; checked every 30 s, never while the tab is hidden, and only for a
 // profile that may read it (an Accounts-only profile would otherwise collect a 403 every 30 s).
@@ -180,12 +176,13 @@ const commands = computed<DmCommand[]>(() => {
       id: `p:${p.stewardID}`, title: p.name || '(untitled)', group: 'Stewards', icon: state.icon,
       hint: p.pendingApprovals ? `${p.pendingApprovals} waiting · ${state.label}` : state.label,
       keywords: `${p.stewardID} ${state.label}`,
-      run: () => router.push(`/demiurge/${p.stewardID}`),
+      run: () => router.push({ path: '/demiurge', query: { steward: p.stewardID } }),
     });
   }
   list.push(
     { id: 'new', title: 'New Steward', group: 'Actions', icon: 'plus', keywords: 'create start', run: () => router.push('/demiurge/new') },
-    go('Operations', '/demiurge', 'layers', 'fleet overview home'),
+    go('Map', '/demiurge', 'target', 'fleet overview home operations'),
+    go('List', '/demiurge/board', 'layers', 'operations board table filter shelved figures'),
     go('Computers', '/demiurge/computers', 'monitor', 'desktops containers docker'),
     go('Playbooks', '/demiurge/playbooks', 'book', 'sites how-to'),
     go('Accounts', '/demiurge/accounts', 'key', 'logins passwords registry'),
@@ -240,6 +237,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onGlobalKey));
 </script>
 
 <style lang="scss" src="~/assets/scss/demiurge-console.scss"></style>
+<style lang="scss" src="~/assets/scss/demiurge-map.scss"></style>
+<style lang="scss" src="~/assets/scss/demiurge-workspace.scss"></style>
+<style lang="scss" src="~/assets/scss/demiurge-team.scss"></style>
+<style lang="scss" src="~/assets/scss/demiurge-setup.scss"></style>
+<style lang="scss" src="~/assets/scss/demiurge-library.scss"></style>
 
 <style>
 /* Layout helpers shared by the Demiurge pages that still render ot-os panels. Drawers teleport to
@@ -266,10 +268,10 @@ html :where(.dm-os, .ot-drawer, .ot-modal-backdrop) button:active { background-c
 :is(.dm-os, .ot-drawer) .dm-mono { font-family: var(--ot-mono); }
 :is(.dm-os, .ot-drawer) .dm-link { color: var(--ot-info); cursor: pointer; text-decoration: none; }
 :is(.dm-os, .ot-drawer) .dm-link:hover { text-decoration: underline; text-underline-offset: 3px; }
-:is(.dm-os, .ot-drawer) .dm-prose { font-size: 13.5px; line-height: 21px; color: var(--ot-text); overflow-wrap: anywhere; }
+:is(.dm-os, .ot-drawer) .dm-prose { font-size: 14px; line-height: 21px; color: var(--ot-text); overflow-wrap: anywhere; }
 :is(.dm-os, .ot-drawer) .dm-prose p { margin: 0 0 8px; font-size: inherit; }
 :is(.dm-os, .ot-drawer) .dm-prose p:last-child { margin-bottom: 0; }
-:is(.dm-os, .ot-drawer) .dm-prose code { font-family: var(--ot-mono); font-size: 12px; background: rgba(255,255,255,0.06); padding: 1px 4px; border-radius: 4px; }
+:is(.dm-os, .ot-drawer) .dm-prose code { font-family: var(--ot-mono); font-size: 13px; background: rgba(255,255,255,0.06); padding: 1px 4px; border-radius: 4px; }
 :is(.dm-os, .ot-drawer) .dm-prose pre { background: rgba(0,0,0,0.35); padding: 8px; border-radius: 6px; overflow-x: auto; }
 :is(.dm-os, .ot-drawer) .dm-prose ul, :is(.dm-os, .ot-drawer) .dm-prose ol { margin: 4px 0 8px; padding-left: 20px; }
 :is(.dm-os, .ot-drawer) .dm-prose a { color: var(--ot-info); }

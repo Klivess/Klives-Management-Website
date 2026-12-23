@@ -1,5 +1,5 @@
 <template>
-  <DemiurgeShell :status="shellStatus" :status-tone="shellTone" :working="liveCount > 0" :crumb="steward?.name" :commands="paletteCommands">
+  <DemiurgeShell :working="liveCount > 0" :crumb="steward?.name" :commands="paletteCommands" @contextmenu="steward && pageMenu($event)">
     <div v-if="loadError" class="dmx-banner" data-tone="fault" role="alert">
       <DemiurgeIcon name="alert" />
       <div class="dmx-banner__body"><b>This Steward could not be loaded</b>{{ loadError }}</div>
@@ -7,64 +7,70 @@
     </div>
 
     <div v-else-if="steward" class="dmx-ws">
-      <!-- ── header: who, what state, what next ── -->
-      <header class="dmx-card dmx-ws-head" :data-tone="state.tone">
-        <div class="dmx-ws-head__titles">
-          <div class="dmx-ws-head__row">
+      <!-- ── who it is, how it is doing ── -->
+      <header ref="headBox" class="dws-head">
+        <DemiurgeFace class="dws-head__face" :name="steward.name" :size="84" :steward-id="stewardId" :artifact-id="cover?.artifactID" :file-path="cover?.filePath" />
+        <div class="dws-head__text">
+          <div class="dws-head__row">
             <template v-if="!renaming">
               <h1>{{ steward.name }}</h1>
-              <button v-if="can.manage" class="dmx-iconbtn dmx-iconbtn--sm" title="Rename Steward" aria-label="Rename Steward" @click="startRename"><DemiurgeIcon name="edit" /></button>
+              <button v-if="can.manage" class="dmx-iconbtn dmx-iconbtn--sm dws-head__edit" title="Rename Steward" aria-label="Rename Steward" @click="startRename"><DemiurgeIcon name="edit" /></button>
             </template>
             <template v-else>
-              <input ref="renameInput" v-model="renameValue" class="dmx-input" style="max-width: 420px; height: 34px; font-size: 16px" aria-label="Steward name" @keyup.enter="commitRename" @keyup.esc="renaming = false" />
+              <input ref="renameInput" v-model="renameValue" class="dmx-input" style="max-width: 420px; height: 36px; font-size: 18px" aria-label="Steward name" @keyup.enter="commitRename" @keyup.esc="renaming = false" />
               <button class="dmx-btn dmx-btn--primary dmx-btn--sm" :disabled="renameSaving" @click="commitRename">{{ renameSaving ? 'Saving…' : 'Save' }}</button>
               <button class="dmx-btn dmx-btn--ghost dmx-btn--sm" @click="renaming = false">Cancel</button>
             </template>
             <span class="dmx-chip" :data-tone="state.tone" :data-live="state.live || undefined" data-testid="steward-status"><span class="dmx-chip__dot"></span>{{ statusLabel }}</span>
-            <span v-if="liveCount" class="dmx-chip" data-tone="work" data-live><span class="dmx-chip__dot"></span>{{ liveCount }} working</span>
-            <button v-if="pendingGates > 0" class="dmx-chip" data-tone="need" style="cursor: pointer" @click="setTab('overview')"><DemiurgeIcon name="inbox" />{{ pendingGates }} {{ pendingGates === 1 ? 'approval' : 'approvals' }} waiting</button>
+            <button v-if="pendingGates > 0" class="dws-head__asks" @click="setTab('overview')">{{ pendingGates }} {{ pendingGates === 1 ? 'decision' : 'decisions' }} waiting for you</button>
           </div>
-          <p class="dmx-ws-head__goal" :data-open="goalOpen || undefined" :title="goalOpen ? '' : 'Show the full goal'" @click="goalOpen = !goalOpen">{{ steward.goal }}</p>
+          <p class="dws-head__goal" :data-open="goalOpen || undefined" :title="goalOpen ? '' : 'Show the full goal'" @click="goalOpen = !goalOpen">{{ steward.goal }}</p>
         </div>
-
-        <div class="dmx-ws-head__actions">
-          <DemiurgeHistoryExport :steward-id="stewardId" />
+        <div class="dws-head__actions">
           <template v-if="can.manage">
-            <button v-if="steward.status === 'Active' || steward.status === 'Planning'" class="dmx-btn dmx-btn--stop" :disabled="actionBusy" title="Pause: stops the in-flight wake too" @click="runAction('pause')"><DemiurgeIcon name="pause" />Pause</button>
+            <button v-if="steward.status === 'Active' || steward.status === 'Planning'" class="dmx-btn dmx-btn--stop" :disabled="actionBusy" title="Pause: stops what it is doing right now too" @click="runAction('pause')"><DemiurgeIcon name="pause" />Pause</button>
             <button v-else-if="steward.status === 'Paused' || steward.status === 'BudgetPaused'" class="dmx-btn dmx-btn--go" :disabled="actionBusy" @click="runAction('resume')"><DemiurgeIcon name="play" />Resume</button>
             <button v-else-if="steward.status === 'Blocked'" class="dmx-btn dmx-btn--go" :disabled="actionBusy" title="Clear the block and resume, once the cause is fixed" @click="runAction('resume')"><DemiurgeIcon name="play" />Unblock</button>
+          </template>
+          <NuxtLink class="dmx-btn" :to="{ path: '/demiurge', query: { steward: stewardId } }"><DemiurgeIcon name="target" />Story</NuxtLink>
+          <DemiurgeHistoryExport :steward-id="stewardId" />
+          <template v-if="can.manage">
             <button v-if="steward.status === 'Archived'" class="dmx-btn" :disabled="actionBusy" @click="runAction('unarchive')"><DemiurgeIcon name="unarchive" />Unshelve</button>
             <button v-else class="dmx-iconbtn" :disabled="actionBusy" title="Shelve this Steward" aria-label="Shelve this Steward" @click="runAction('archive')"><DemiurgeIcon name="archive" /></button>
           </template>
         </div>
 
         <!-- The figures that answer "is it healthy and what is it costing", one click from the detail. -->
-        <section class="dmx-ws-pulse" aria-label="Steward at a glance">
-          <button class="dmx-pulse" @click="openBudget">
-            <span class="dmx-pulse__label">Model budget</span>
-            <span class="dmx-pulse__value dmx-num" :data-tone="tokenTone">{{ dmUsd(ledger.tokenSpendUsd) }}<span class="dmx-dim" style="font-weight: 500">{{ isUnlimited(steward.tokenBudgetUsd) ? ' · no cap' : ` of ${dmUsd(steward.tokenBudgetUsd)}` }}</span></span>
-            <div v-if="tokenPct != null" class="dmx-meter" :data-tone="tokenTone === 'fault' ? 'fault' : tokenTone === 'need' ? 'need' : undefined"><span class="dmx-meter__fill" :style="{ width: `${tokenPct}%` }"></span></div>
-            <span v-else class="dmx-pulse__sub">lifetime spend</span>
+        <section class="dfig dws-figs" aria-label="Steward at a glance">
+          <button class="dfig__one budget-edit-btn" :title="can.manage ? 'Change its budgets' : 'What it has spent on models'" @click="openBudget">
+            <span class="dfig__label">Model budget</span>
+            <span class="dfig__value">{{ dmUsd(ledger.tokenSpendUsd) }}</span>
+            <span class="dfig__trend"><span v-if="tokenPct != null" class="dfig__share"><i :data-low="tokenPct >= 85 || undefined" :style="{ width: `${tokenPct}%` }"></i></span></span>
+            <span class="dfig__sub">{{ isUnlimited(steward.tokenBudgetUsd) ? 'no limit' : `of ${dmUsd(steward.tokenBudgetUsd)}` }}</span>
           </button>
-          <button class="dmx-pulse" @click="openBudget">
-            <span class="dmx-pulse__label">External money</span>
-            <span class="dmx-pulse__value dmx-num">{{ dmUsd(ledger.moneySpendUsd) }}<span class="dmx-dim" style="font-weight: 500"> of {{ dmUsd(steward.moneyBudgetUsd) }}</span></span>
-            <span class="dmx-pulse__sub">autonomous up to {{ dmUsd(steward.moneyAutonomousThresholdUsd) }} an action</span>
+          <button class="dfig__one" :title="`It may spend up to ${dmUsd(steward.moneyAutonomousThresholdUsd)} at a time by itself`" @click="openBudget">
+            <span class="dfig__label">Money spent</span>
+            <span class="dfig__value">{{ dmUsd(ledger.moneySpendUsd) }}</span>
+            <span class="dfig__trend"><span v-if="moneyPct != null" class="dfig__share"><i :data-low="moneyPct >= 85 || undefined" :style="{ width: `${moneyPct}%` }"></i></span></span>
+            <span class="dfig__sub">of {{ dmUsd(steward.moneyBudgetUsd) }}</span>
           </button>
-          <button class="dmx-pulse" @click="setTab('agents')">
-            <span class="dmx-pulse__label">Task force</span>
-            <span class="dmx-pulse__value" :data-tone="liveCount ? 'work' : undefined">{{ liveCount }} working<span class="dmx-dim" style="font-weight: 500"> · {{ agents.length }} on roster</span></span>
-            <span class="dmx-pulse__sub">cap {{ steward.subAgentCap }} agents</span>
+          <button class="dfig__one" @click="setTab('agents')">
+            <span class="dfig__label">Team</span>
+            <span class="dfig__value">{{ liveCount }}<small>working</small></span>
+            <span class="dfig__trend dws-seats" role="img" :aria-label="`${agents.length} of ${steward.subAgentCap} places filled`"><i v-for="(seat, n) in seats" :key="n" :data-seat="seat"></i></span>
+            <span class="dfig__sub">{{ agents.length }} of {{ steward.subAgentCap }} places filled</span>
           </button>
-          <button class="dmx-pulse" @click="setTab('plan')">
-            <span class="dmx-pulse__label">Plan</span>
-            <span class="dmx-pulse__value" :data-tone="grandPlan.current ? undefined : 'plan'">{{ grandPlan.current ? `Grand Plan v${grandPlan.current.version}` : steward.status === 'Planning' ? 'Drafting' : 'No plan yet' }}</span>
-            <span class="dmx-pulse__sub" :title="digest.currentFocus || ''">{{ digest.currentFocus || (digest.nextSteps?.[0] ?? 'no focus recorded') }}</span>
+          <button class="dfig__one" @click="setTab('plan')">
+            <span class="dfig__label">Plan</span>
+            <span class="dfig__value">{{ stones.length ? `${doneCount(stones)} of ${stones.length}` : steward.status === 'Planning' ? 'Being written' : 'None yet' }}</span>
+            <span class="dfig__trend"><DemiurgeRoad v-if="stones.length" :stones="stones" /></span>
+            <span class="dfig__sub">{{ stones.length ? 'milestones done' : 'milestones appear here' }}</span>
           </button>
-          <button class="dmx-pulse" @click="setTab('observables')">
-            <span class="dmx-pulse__label">{{ topObservable?.name || 'Live values' }}</span>
-            <span class="dmx-pulse__value dmx-num">{{ topObservable?.displayValue ?? '—' }}</span>
-            <span class="dmx-pulse__sub">{{ topObservable ? `updated ${ageWords(topObservable.updatedAt, now)} ago` : 'agents publish these as they work' }}</span>
+          <button v-for="o in topObservables.slice(0, 2)" :key="o.observableID" class="dfig__one" @click="setTab('observables')">
+            <span class="dfig__label" :title="o.name">{{ o.name }}</span>
+            <span class="dfig__value">{{ o.displayValue }}</span>
+            <span class="dfig__trend"><DemiurgeSpark v-if="observableSeries(o).length > 1" :values="observableSeries(o)" :label="`${o.name} over time`" :h="26" /></span>
+            <span class="dfig__sub">{{ ageWords(o.updatedAt, now) }} ago</span>
           </button>
         </section>
       </header>
@@ -73,9 +79,9 @@
         <DemiurgeIcon name="alert" /><div class="dmx-banner__body">{{ actionError }}</div>
         <div class="dmx-banner__actions"><button class="dmx-btn dmx-btn--ghost dmx-btn--sm" @click="actionError = ''">Dismiss</button></div>
       </div>
-      <div v-if="steward.status === 'Blocked'" class="dmx-banner" data-tone="fault" role="alert">
+      <div v-if="steward.status === 'Blocked'" class="dmx-banner" data-tone="need" role="alert">
         <DemiurgeIcon name="octagon-x" />
-        <div class="dmx-banner__body"><b>Blocked: action required</b>{{ steward.blockedReason || 'The Commander stopped and is waiting for you.' }} Fix the cause, then Unblock to set the fleet back to work.</div>
+        <div class="dmx-banner__body"><b>It has stopped and needs you</b>{{ steward.blockedReason || 'The Commander is waiting for you.' }} Fix the cause, then Unblock.</div>
         <div v-if="can.manage" class="dmx-banner__actions"><button class="dmx-btn dmx-btn--go dmx-btn--sm" :disabled="actionBusy" @click="runAction('resume')">Unblock</button></div>
       </div>
       <div v-if="detailsLoading" class="dmx-banner" role="status"><DemiurgeIcon name="refresh" class="dmx-spin" /><div class="dmx-banner__body">{{ detailsLoading }}</div></div>
@@ -83,128 +89,82 @@
       <!-- ── sections ── -->
       <nav class="dmx-tabs" role="tablist" aria-label="Steward sections">
         <button v-for="(t, i) in tabs" :key="t.id" class="dmx-tab" type="button" role="tab" :aria-selected="tab === t.id" :title="`${t.label} (${(i + 1) % 10})`" @click="setTab(t.id)">
-          <DemiurgeIcon :name="t.icon" />{{ t.label }}
-          <span v-if="t.id === 'overview' && pendingGates > 0" class="dmx-tab__count" data-tone="need">{{ pendingGates }}</span>
-          <span v-else-if="t.id === 'agents' && agents.length" class="dmx-tab__count">{{ agents.length }}</span>
-          <span v-else-if="t.id === 'observables' && observables.length" class="dmx-tab__count">{{ observables.length }}</span>
+          {{ t.label }}<span v-if="t.id === 'overview' && pendingGates > 0" class="dmx-tab__count" data-tone="need">{{ pendingGates }}</span>
         </button>
-        <span class="dmx-tabs__keys"><span class="dmx-kbd">1</span>–<span class="dmx-kbd">0</span> switch</span>
       </nav>
 
-      <div class="dmx-ws-body" :data-rail="showRail || undefined">
-        <section class="dmx-ws-main" :aria-label="currentTabLabel">
-          <DemiurgeOverviewTab v-if="tab === 'overview'" :steward-id="stewardId" :steward="steward" :digest="digest" :ledger="ledger"
-            :agents="agents" :observables="observables" :grand-plan="grandPlan" :events="events"
-            @navigate="setTab" @changed="refresh" />
-          <div v-show="tab === 'conversation'" class="dmx-card pw-chat">
-            <DemiurgeConversationPanel :steward-id="stewardId" @events="onEvents" @select="selectEvent" />
-          </div>
-          <DemiurgeCard v-if="tab === 'timeline'" title="Timeline" icon="timeline" meta="Every event, by agent lane. Click a marker for its details." flush>
-            <DemiurgeTimeline :events="events" :agent-labels="agentLabels" @select="selectEvent" />
-          </DemiurgeCard>
-          <div v-if="tab === 'plan'" class="dmx-stack">
-            <DemiurgeCard title="Step ledger" icon="plan" meta="The linear path the Commander is walking right now"><DemiurgeStepsPanel :steward-id="stewardId" /></DemiurgeCard>
-            <DemiurgeCard title="Grand Plan" icon="target" meta="The approved north star: mission, milestones, risks and success criteria">
-              <DemiurgeGrandPlanPanel :steward-id="stewardId" :grand-plan="grandPlan" />
-            </DemiurgeCard>
-            <DemiurgeCard title="Councils" icon="users" meta="Adversarial reviews the Commander convened before big decisions" :empty="!councils.length"
-              empty-title="No councils yet" empty-text="The Commander convenes one before a plan, a pivot or an irreversible spend.">
-              <DemiurgeCouncilsPanel :steward-id="stewardId" :councils="councils" />
-            </DemiurgeCard>
-          </div>
-          <DemiurgeCard v-if="tab === 'agents'" title="Task force" icon="bot" :meta="`${agents.length} on the roster · cap ${steward.subAgentCap}`">
-            <DemiurgeAgentsPanel :steward-id="stewardId" :cap="steward.subAgentCap" @watch="() => setTab('computers')" @roster-changed="loadAgents" />
-          </DemiurgeCard>
-          <DemiurgeComputersPanel v-if="tab === 'computers'" :steward-id="stewardId" />
-          <DemiurgeCard v-if="tab === 'files'" title="Files" icon="folder" meta="/project: shared by you and every agent"><DemiurgeFilesPanel :steward-id="stewardId" :status="steward.status" /></DemiurgeCard>
-          <DemiurgeCard v-if="tab === 'observables'" title="Observables" icon="gauge" meta="Live values the agents keep measured for you">
-            <DemiurgeObservablesPanel :steward-id="stewardId" :observables="observables" @changed="loadObservables" />
-          </DemiurgeCard>
-          <DemiurgeAnalyticsDashboard v-if="tab === 'analytics'" :steward-id="stewardId" compact-header />
-          <div v-if="tab === 'settings'" class="dmx-stack">
-            <DemiurgeCard title="Settings" icon="settings" meta="This Steward's own configuration, independent of every other Steward">
-              <DemiurgeSettingsPanel :steward-id="stewardId" />
-            </DemiurgeCard>
-            <DemiurgeCard title="Wake triggers" icon="broadcast" meta="Timers, webhooks, email and screen watches that wake the agents">
-              <DemiurgeHooksPanel :steward-id="stewardId" />
-            </DemiurgeCard>
-          </div>
-        </section>
-
-        <aside v-if="showRail" class="dmx-rail" aria-label="Budget, plan and live values">
-          <div class="dmx-card">
-            <section id="dmx-budget" class="dmx-rail__section" aria-label="Budget">
-              <div class="dmx-rail__label">Budget
-                <button v-if="can.manage" class="dmx-btn dmx-btn--ghost dmx-btn--xs budget-edit-btn" @click="toggleBudgetEdit">{{ editingBudget ? 'Cancel' : 'Edit' }}</button>
-              </div>
-              <div class="dmx-budget">
-                <div class="dmx-budget__row">
-                  <div class="dmx-budget__head"><span>Model</span><b>{{ dmUsd(ledger.tokenSpendUsd) }} {{ isUnlimited(steward.tokenBudgetUsd) ? '· no cap' : `/ ${dmUsd(steward.tokenBudgetUsd)}` }}</b></div>
-                  <div v-if="tokenPct != null" class="dmx-meter" :data-tone="tokenTone === 'fault' ? 'fault' : tokenTone === 'need' ? 'need' : undefined"><span class="dmx-meter__fill" :style="{ width: `${tokenPct}%` }"></span></div>
-                </div>
-                <div class="dmx-budget__row">
-                  <div class="dmx-budget__head"><span>External</span><b>{{ dmUsd(ledger.moneySpendUsd) }} / {{ dmUsd(steward.moneyBudgetUsd) }}</b></div>
-                  <div class="dmx-meter"><span class="dmx-meter__fill" :style="{ width: `${moneyPct ?? 0}%` }"></span></div>
-                  <span class="dmx-budget__foot">Autonomous up to {{ dmUsd(steward.moneyAutonomousThresholdUsd) }} an action · cap {{ steward.subAgentCap }} agents</span>
-                </div>
-              </div>
-              <template v-if="editingBudget">
-                <div class="dmx-budget-form">
-                  <div class="dmx-field"><label for="bf-token">Model budget ($)</label><input id="bf-token" v-model.number="budgetDraft.tokenBudgetUsd" type="number" min="0.01" step="1" class="dmx-input dmx-num" /></div>
-                  <div class="dmx-field"><label for="bf-money">External budget ($)</label><input id="bf-money" v-model.number="budgetDraft.moneyBudgetUsd" type="number" min="0" step="1" class="dmx-input dmx-num" /></div>
-                  <div class="dmx-field"><label for="bf-auto">Autonomous ≤ ($)</label><input id="bf-auto" v-model.number="budgetDraft.moneyAutonomousThresholdUsd" type="number" min="0" step="0.5" class="dmx-input dmx-num" /></div>
-                  <div class="dmx-field"><label for="bf-cap">Agent cap</label><input id="bf-cap" v-model.number="budgetDraft.subAgentCap" type="number" min="1" step="1" class="dmx-input dmx-num" /></div>
-                </div>
-                <!-- Lowering the cap under the live roster retires agents the moment you save, so the cost is stated before the click. -->
-                <p v-if="capReduction > 0" class="dmx-note bf-warn" data-tone="need" style="margin-top: 8px">
-                  {{ capReduction }} {{ capReduction === 1 ? 'agent' : 'agents' }} will be retired immediately and {{ capReduction === 1 ? 'its desktop' : 'their desktops' }} destroyed. The Commander picks the least disruptive ones and is handed everything they were working on, so no work is lost.
-                </p>
-                <p v-if="budgetError" class="dmx-note" data-tone="fault" style="margin-top: 8px">{{ budgetError }}</p>
-                <div style="display: flex; justify-content: flex-end; margin-top: 8px">
-                  <button class="dmx-btn dmx-btn--sm" :class="capReduction > 0 ? 'dmx-btn--danger' : 'dmx-btn--primary'" :disabled="budgetSaving" @click="saveBudgets">{{ budgetSaving ? 'Saving…' : capReduction > 0 ? `Save and retire ${capReduction}` : 'Save budgets' }}</button>
-                </div>
-                <p v-if="retiredSummary" class="dmx-note bf-retired" data-tone="work" style="margin-top: 8px">{{ retiredSummary }}</p>
-                <p v-if="steward.status === 'BudgetPaused'" class="dmx-note" data-tone="need" style="margin-top: 8px">Raising the model budget above current spend resumes the Steward.</p>
-              </template>
+      <section class="dmx-ws-main" :aria-label="currentTabLabel">
+        <DemiurgeOverviewTab v-if="tab === 'overview'" :steward-id="stewardId" :steward="steward" :digest="digest" :story="story"
+          :agents="agents" :observables="observables" :stones="stones" :events="events"
+          @navigate="setTab" @changed="refresh" />
+        <div v-show="tab === 'conversation'" ref="chatBox" class="pw-chat dws-chat" :style="{ height: `${chatHeight}px` }">
+          <DemiurgeConversationPanel :steward-id="stewardId" :agent-labels="agentLabels" @events="onEvents" @select="selectEvent" />
+          <aside v-if="wide && tab === 'conversation'" class="dws-beside" aria-label="Beside the chat">
+            <section v-if="story?.now.text">
+              <h2 class="dmx-h2">Right now</h2>
+              <p class="dov__doing">{{ story.now.text }}</p>
             </section>
-
-            <section class="dmx-rail__section" aria-label="Plan">
-              <div class="dmx-rail__label">{{ grandPlan.current ? `Plan · Grand Plan v${grandPlan.current.version}` : steward.status === 'Planning' ? 'Plan · drafting' : 'Plan' }}
-                <button class="dmx-btn dmx-btn--ghost dmx-btn--xs" @click="setTab('plan')">Open</button>
-              </div>
-              <template v-if="digest.currentFocus || digest.nextSteps?.length">
-                <p v-if="digest.currentFocus" class="dmx-focus">{{ digest.currentFocus }}</p>
-                <ol v-if="digest.nextSteps?.length" class="dmx-steps" style="margin-top: 8px">
-                  <li v-for="(s, i) in digest.nextSteps" :key="i">{{ s }}</li>
-                </ol>
-              </template>
-              <p v-else class="dmx-prose">{{ digest.currentPlan || 'No plan yet.' }}</p>
-              <template v-if="digest.openThreads">
-                <div class="dmx-rail__label" style="margin-top: 12px">Open threads</div>
-                <p class="dmx-prose">{{ digest.openThreads }}</p>
-              </template>
+            <section v-if="story?.now.next.length">
+              <h2 class="dmx-h2">Up next</h2>
+              <ol class="dov__path"><li v-for="(text, i) in story.now.next.slice(0, 4)" :key="i">{{ text }}</li></ol>
             </section>
-
-            <section v-if="observables.length" class="dmx-rail__section" aria-label="Live values">
-              <div class="dmx-rail__label">Live values <button class="dmx-btn dmx-btn--ghost dmx-btn--xs" @click="setTab('observables')">All {{ observables.length }}</button></div>
-              <ul class="dmx-obs">
-                <li v-for="o in topObservables" :key="o.observableID">
-                  <span class="dmx-obs__name" :title="o.name">{{ o.name }}</span>
-                  <DemiurgeSpark v-if="observableSeries(o).length > 1" :values="observableSeries(o)" :label="`${o.name} history`" />
-                  <span class="dmx-obs__value">{{ o.displayValue }}</span>
-                </li>
+            <section v-if="roster.length">
+              <h2 class="dmx-h2">Team</h2>
+              <ul class="dov__team">
+                <li v-for="a in roster" :key="a.id"><DemiurgeFace :name="a.name" :size="34" :state="a.live ? 'work' : 'rest'" :live="a.live" /><div><b>{{ a.name }}</b><span>{{ a.live ? 'Working now' : 'Resting' }}</span></div></li>
               </ul>
             </section>
-          </div>
-        </aside>
-      </div>
+            <section v-if="story?.made.length">
+              <h2 class="dmx-h2">Made so far</h2>
+              <DemiurgeMadeGallery :steward-id="stewardId" :items="story.made" :now="now" :first="6" />
+            </section>
+          </aside>
+        </div>
+        <DemiurgeTimeline v-if="tab === 'timeline'" :events="events" :agent-labels="agentLabels" @select="selectEvent" />
+        <div v-if="tab === 'plan'" class="dws-stack dws-plan">
+          <DemiurgeCard title="The plan"><DemiurgeGrandPlanPanel :steward-id="stewardId" :grand-plan="grandPlan" /></DemiurgeCard>
+          <DemiurgeCard title="Steps right now"><DemiurgeStepsPanel :steward-id="stewardId" /></DemiurgeCard>
+          <DemiurgeCard v-if="digest.openThreads" title="Loose ends"><p class="dmx-prose" @contextmenu="openMenu($event, 'Loose ends', [{ label: 'Copy text', icon: 'copy', run: () => copyText(digest.openThreads) }])">{{ digest.openThreads }}</p></DemiurgeCard>
+          <DemiurgeCard title="Second opinions" icon="users" :empty="!councils.length"
+            empty-title="None yet" empty-text="Before a big or irreversible decision, the Commander asks a few models to argue against it.">
+            <DemiurgeCouncilsPanel :steward-id="stewardId" :councils="councils" />
+          </DemiurgeCard>
+        </div>
+        <DemiurgeAgentsPanel v-if="tab === 'agents'" :steward-id="stewardId" :cap="steward.subAgentCap" @watch="() => setTab('computers')" @roster-changed="loadAgents" />
+        <DemiurgeComputersPanel v-if="tab === 'computers'" :steward-id="stewardId" />
+        <DemiurgeFilesPanel v-if="tab === 'files'" :steward-id="stewardId" :status="steward.status" />
+        <DemiurgeObservablesPanel v-if="tab === 'observables'" :steward-id="stewardId" :observables="observables" @changed="loadObservables" />
+        <DemiurgeAnalyticsDashboard v-if="tab === 'analytics'" :steward-id="stewardId" compact-header />
+        <div v-if="tab === 'settings'" class="dws-stack">
+          <DemiurgeSettingsPanel :steward-id="stewardId" />
+          <DemiurgeCard title="What wakes it"><DemiurgeHooksPanel :steward-id="stewardId" /></DemiurgeCard>
+        </div>
+      </section>
 
-      <DemiurgeEventDetail :steward-id="stewardId" :event="selectedEvent" @close="selectedEvent = null" />
+      <DemiurgeEventDetail :steward-id="stewardId" :event="selectedEvent" :agent-labels="agentLabels" @close="selectedEvent = null" />
+
+      <DemiurgeDialog :open="editingBudget" title="Budgets" :subtitle="`What ${steward.name} may spend, and how large its team may grow.`" @close="editingBudget = false">
+        <div class="dmx-budget-form">
+          <div class="dmx-field"><label for="bf-token">Model budget ($)</label><input id="bf-token" v-model.number="budgetDraft.tokenBudgetUsd" type="number" min="0.01" step="1" class="dmx-input dmx-num" /></div>
+          <div class="dmx-field"><label for="bf-money">Money it may spend ($)</label><input id="bf-money" v-model.number="budgetDraft.moneyBudgetUsd" type="number" min="0" step="1" class="dmx-input dmx-num" /></div>
+          <div class="dmx-field"><label for="bf-auto">At a time, by itself ($)</label><input id="bf-auto" v-model.number="budgetDraft.moneyAutonomousThresholdUsd" type="number" min="0" step="0.5" class="dmx-input dmx-num" /></div>
+          <div class="dmx-field"><label for="bf-cap">Agent cap</label><input id="bf-cap" v-model.number="budgetDraft.subAgentCap" type="number" min="1" step="1" class="dmx-input dmx-num" /></div>
+        </div>
+        <!-- Lowering the cap under the live roster retires agents the moment you save, so the cost is stated before the click. -->
+        <p v-if="capReduction > 0" class="dmx-note bf-warn" data-tone="need">
+          {{ capReduction }} {{ capReduction === 1 ? 'agent' : 'agents' }} will be retired immediately and {{ capReduction === 1 ? 'its desktop' : 'their desktops' }} destroyed. The Commander picks the least disruptive ones and is handed everything they were working on, so no work is lost.
+        </p>
+        <p v-if="budgetError" class="dmx-note" data-tone="fault">{{ budgetError }}</p>
+        <p v-if="retiredSummary" class="dmx-note bf-retired" data-tone="work">{{ retiredSummary }}</p>
+        <p v-if="steward.status === 'BudgetPaused'" class="dmx-note">Raising the model budget above what it has spent starts it again.</p>
+        <template #foot>
+          <button class="dmx-btn dmx-btn--ghost" @click="editingBudget = false">{{ retiredSummary ? 'Close' : 'Cancel' }}</button>
+          <button class="dmx-btn" :class="capReduction > 0 ? 'dmx-btn--danger' : 'dmx-btn--primary'" :disabled="budgetSaving" @click="saveBudgets">{{ budgetSaving ? 'Saving…' : capReduction > 0 ? `Save and retire ${capReduction}` : 'Save budgets' }}</button>
+        </template>
+      </DemiurgeDialog>
     </div>
 
-    <div v-else class="dmx-card" role="status" style="padding: 40px 16px">
-      <div class="dmx-empty"><DemiurgeIcon name="refresh" class="dmx-spin" /><b>{{ loadingStage }}</b><span>The workspace opens as soon as this step finishes.</span></div>
-    </div>
+    <div v-else class="dmx-empty" role="status" style="padding: 80px 16px"><DemiurgeIcon name="refresh" class="dmx-spin" /><b>{{ loadingStage }}</b></div>
   </DemiurgeShell>
 </template>
 
@@ -214,10 +174,17 @@ import { useRoute, useRouter } from 'vue-router';
 import { RequestGETFromKliveAPI, RequestPOSTFromKliveAPI } from '~/scripts/APIInterface';
 import { useEventStream } from '~/composables/useEventStream';
 import { useAccess } from '~/composables/useAccess';
-import { dmxPost, useDmxToasts } from '~/composables/useDemiurgeConsole';
+import { dmxPost, dmxZoom, useDmxToasts } from '~/composables/useDemiurgeConsole';
+import { useDmxMenu, type DmxMenuItem } from '~/composables/useDemiurgeMenu';
+import { useDemiurgeStory } from '~/composables/useDemiurgeStory';
 import { ageWords, budgetPct, isUnlimited, observableSeries, dmUsd, stewardState, type DmCommand } from '~/scripts/demiurgeConsole';
+import { doneCount, galleryOrder, hasPicture, type StoryStone } from '~/scripts/demiurgeMap';
 import DemiurgeShell from '~/components/Demiurge/Shell.vue';
 import DemiurgeIcon from '~/components/Demiurge/Icon.vue';
+import DemiurgeFace from '~/components/Demiurge/Face.vue';
+import DemiurgeMadeGallery from '~/components/Demiurge/MadeGallery.vue';
+import DemiurgeRoad from '~/components/Demiurge/Road.vue';
+import DemiurgeDialog from '~/components/Demiurge/Dialog.vue';
 import DemiurgeSpark from '~/components/Demiurge/Spark.vue';
 import DemiurgeCard from '~/components/Demiurge/Card.vue';
 import DemiurgeOverviewTab from '~/components/Demiurge/OverviewTab.vue';
@@ -243,7 +210,7 @@ const router = useRouter();
 const stewardId = String(route.params.stewardId);
 const access = useAccess();
 const { toast } = useDmxToasts();
-const can = computed(() => ({ manage: access.can('demiurge.lifecycle.manage') }));
+const can = computed(() => ({ manage: access.can('demiurge.lifecycle.manage'), message: access.can('demiurge.agents.message') }));
 
 const tabs = [
   { id: 'overview', label: 'Overview', icon: 'layers' },
@@ -253,12 +220,12 @@ const tabs = [
   { id: 'agents', label: 'Agents', icon: 'users' },
   { id: 'computers', label: 'Computers', icon: 'monitor' },
   { id: 'files', label: 'Files', icon: 'folder' },
-  { id: 'observables', label: 'Observables', icon: 'gauge' },
+  { id: 'observables', label: 'Results', icon: 'gauge' },
   { id: 'analytics', label: 'Analytics', icon: 'chart' },
   { id: 'settings', label: 'Settings', icon: 'settings' },
 ];
 // Older links name tabs that were folded into others.
-const TAB_ALIASES: Record<string, string> = { desktops: 'computers', councils: 'plan', hooks: 'settings', chat: 'conversation' };
+const TAB_ALIASES: Record<string, string> = { desktops: 'computers', results: 'observables', councils: 'plan', hooks: 'settings', chat: 'conversation' };
 function normalTab(value: unknown) {
   const raw = String(value ?? '');
   const id = TAB_ALIASES[raw] ?? raw;
@@ -271,7 +238,6 @@ function setTab(id: string) {
 }
 watch(() => route.query.tab, value => { tab.value = normalTab(value); });
 const currentTabLabel = computed(() => tabs.find(t => t.id === tab.value)?.label ?? '');
-const showRail = computed(() => ['conversation', 'timeline', 'plan', 'agents', 'files', 'observables'].includes(tab.value));
 
 const steward = ref<any>(null);
 const digest = ref<any>({});
@@ -295,7 +261,10 @@ let stewardRetry: ReturnType<typeof setTimeout> | null = null;
 const pendingGates = computed(() =>
   Math.max(0, events.value.filter(e => e.type === 'approval-requested').length -
   events.value.filter(e => e.type === 'approval-resolved').length));
-const liveCount = computed(() => Object.keys(activity.value).length);
+/** Awake by the roster or seen working in the live feed: either one alone lags the other. */
+const awake = computed(() => new Set<string>([...agents.value.filter(a => a.awake).map(a => a.agentID), ...Object.keys(activity.value)]));
+const liveCount = computed(() => awake.value.size);
+const roster = computed(() => agents.value.map(a => ({ id: a.agentID as string, name: agentLabels.value[a.agentID] || 'Agent', live: awake.value.has(a.agentID) })).sort((a, b) => Number(b.live) - Number(a.live)).slice(0, 6));
 const state = computed(() => stewardState({ status: steward.value?.status ?? 'Paused', halted: !!steward.value?.haltedFromStatus, workingAgents: liveCount.value, executionDisposition: '' }));
 const statusLabel = computed(() => {
   const s = steward.value?.status;
@@ -304,18 +273,18 @@ const statusLabel = computed(() => {
 });
 const tokenPct = computed(() => steward.value ? budgetPct(ledger.value.tokenSpendUsd || 0, steward.value.tokenBudgetUsd) : null);
 const moneyPct = computed(() => steward.value?.moneyBudgetUsd > 0 ? Math.min(100, 100 * (ledger.value.moneySpendUsd || 0) / steward.value.moneyBudgetUsd) : null);
-const tokenTone = computed(() => tokenPct.value == null ? undefined : tokenPct.value >= 100 ? 'fault' : tokenPct.value >= 80 ? 'need' : undefined);
-
-const shellStatus = computed(() => {
-  if (!steward.value) return '';
-  if (steward.value.status === 'Blocked') return `Blocked${steward.value.blockedReason ? ': ' + steward.value.blockedReason : ''}`;
-  if (pendingGates.value) return `${pendingGates.value} approval${pendingGates.value === 1 ? '' : 's'} waiting for you`;
-  if (liveCount.value) return `${liveCount.value} agent${liveCount.value === 1 ? '' : 's'} working`;
-  return statusLabel.value;
-});
 useHead({ title: computed(() => steward.value?.name ? `${steward.value.name} · Demiurge` : 'Steward · Demiurge') });
-const shellTone = computed(() => !steward.value ? '' : steward.value.status === 'Blocked' ? 'bad'
-  : pendingGates.value || ['Paused', 'BudgetPaused'].includes(steward.value.status) ? 'warn' : 'ok');
+
+// ── its story: the cover picture and the dated milestones, when the server has one ──
+const { story } = useDemiurgeStory(ref(stewardId), events);
+const cover = computed(() => galleryOrder(story.value?.made ?? []).find(hasPicture) ?? null);
+const stones = computed<StoryStone[]>(() => story.value?.milestones.length ? story.value.milestones
+  : (grandPlan.value?.current?.content?.milestones ?? []).map((m: any) => ({ title: m.title, status: m.status || 'Pending' })));
+/** One mark per place on the team: working, resting or free. */
+const seats = computed(() => {
+  const cap = Math.max(agents.value.length, Math.min(40, Number(steward.value?.subAgentCap) || 0));
+  return Array.from({ length: cap }, (_, i) => i < liveCount.value ? 'working' : i < agents.value.length ? 'resting' : 'free');
+});
 
 const agentLabels = computed(() => {
   const m: Record<string, string> = {};
@@ -395,7 +364,6 @@ async function loadActivity() {
 
 const topObservables = computed(() =>
   [...observables.value].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()).slice(0, 6));
-const topObservable = computed(() => topObservables.value[0] ?? null);
 
 // ── lifecycle actions ──
 const actionBusy = ref(false);
@@ -438,11 +406,9 @@ function toggleBudgetEdit() {
   }
   editingBudget.value = !editingBudget.value;
 }
-async function openBudget() {
-  if (!showRail.value) setTab('plan');
-  await nextTick();
-  if (!editingBudget.value && can.value.manage) toggleBudgetEdit();
-  document.getElementById('dmx-budget')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+function openBudget() {
+  if (!can.value.manage) setTab('analytics');
+  else if (!editingBudget.value) toggleBudgetEdit();
 }
 async function saveBudgets() {
   const d = budgetDraft.value;
@@ -459,7 +425,7 @@ async function saveBudgets() {
     const retired: any[] = Array.isArray(saved.retiredAgents) ? saved.retiredAgents : [];
     if (retired.length) {
       const unowned = retired.reduce((n, h) => n + (h.activeMilestoneIDs?.length || 0), 0);
-      retiredSummary.value = `Retired ${retired.map(h => `${h.role} (${h.agentID})`).join(', ')}. `
+      retiredSummary.value = `Retired ${retired.map(h => h.role).join(', ')}. `
         + (unowned ? `${unowned} milestone${unowned === 1 ? '' : 's'} now unowned; ` : '')
         + 'their work is preserved and the Commander has been told.';
       await loadAgents();
@@ -494,6 +460,24 @@ async function commitRename() {
   if (!r.ok) { actionError.value = r.error; return; }
   if (r.body) steward.value = r.body;
   renaming.value = false;
+}
+
+// ── right-click: everything he can do to this Steward from anywhere on its page ──
+const { openMenu, openPageMenu, copyText } = useDmxMenu();
+function pageMenu(e: MouseEvent) {
+  const p = steward.value, busy = actionBusy.value, items: DmxMenuItem[] = [
+    { label: 'Open its story', icon: 'target', to: `/demiurge?steward=${stewardId}` },
+    { label: 'Open in a new tab', icon: 'external', run: () => window.open(route.fullPath, '_blank', 'noopener') },
+  ];
+  if (can.value.message && p.status !== 'Archived') items.push({ label: 'Message', icon: 'message', run: () => setTab('conversation') });
+  if (can.value.manage) {
+    items.push({ label: 'Change its budgets', icon: 'coins', gap: true, run: openBudget }, { label: 'Rename', icon: 'edit', run: startRename });
+    if (p.status === 'Active' || p.status === 'Planning') items.push({ label: 'Pause', icon: 'pause', gap: true, disabled: busy, run: () => runAction('pause') });
+    else if (['Paused', 'BudgetPaused', 'Blocked'].includes(p.status)) items.push({ label: p.status === 'Blocked' ? 'Unblock' : 'Resume', icon: 'play', tone: 'go', gap: true, disabled: busy, run: () => runAction('resume') });
+    items.push(p.status === 'Archived' ? { label: 'Take off the shelf', icon: 'unarchive', gap: true, disabled: busy, run: () => runAction('unarchive') } : { label: 'Shelve', icon: 'archive', disabled: busy, run: () => runAction('archive') });
+  }
+  items.push({ label: 'Refresh now', icon: 'refresh', gap: true, run: refresh });
+  openPageMenu(e, p.name || 'Untitled', items);
 }
 
 async function refresh() {
@@ -532,7 +516,31 @@ function onKey(e: KeyboardEvent) {
   }
 }
 
+// The chat ends at the bottom of the window, so its message box is always on screen.
+// A wide window has room for more than the messages.
+const wide = ref(false);
+const wideWatch = import.meta.client ? window.matchMedia('(min-width: 1800px)') : null;
+const setWide = () => { wide.value = !!wideWatch?.matches; };
+onMounted(() => { setWide(); wideWatch?.addEventListener('change', setWide); });
+onBeforeUnmount(() => wideWatch?.removeEventListener('change', setWide));
+
+const headBox = ref<HTMLElement>(), chatBox = ref<HTMLElement>(), chatHeight = ref(600);
+let headWatch: ResizeObserver | null = null;
+function fitChat() {
+  if (tab.value !== 'conversation' || !chatBox.value) return;
+  chatHeight.value = Math.max(440, (window.innerHeight - (chatBox.value.getBoundingClientRect().top + window.scrollY)) / dmxZoom() - 24);
+}
+watch(tab, () => nextTick(fitChat));
+watch(headBox, el => {
+  headWatch?.disconnect();
+  if (!el) return;
+  headWatch = new ResizeObserver(fitChat);
+  headWatch.observe(el);
+  nextTick(fitChat);
+});
+
 onMounted(() => {
+  window.addEventListener('resize', fitChat);
   refresh();
   activityStream.connect();
   // Safety net only; never while the tab is hidden.
@@ -547,9 +555,11 @@ onBeforeUnmount(() => {
   if (stewardRetry) clearTimeout(stewardRetry);
   activityStream.disconnect();
   window.removeEventListener('keydown', onKey);
+  window.removeEventListener('resize', fitChat);
+  headWatch?.disconnect();
 });
 </script>
 
 <style scoped>
-.pw-chat { height: clamp(460px, calc(100vh - 330px), 900px); overflow: hidden; }
+.pw-chat { overflow: hidden; }
 </style>

@@ -46,7 +46,7 @@ async function setup(page: Page, permissions?: string[]) {
 test('the owner reveals one secret at a time, copies it and manages records', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1500, height: 900 });
   const state = await setup(page);
-  const row = page.locator('tr[data-account-id="acc-1"]');
+  const row = page.locator('[data-account-id="acc-1"]');
   await expect(row).toContainText('Studio page');
   await expect(row.getByLabel('password for example-social.test', { exact: true })).toHaveText('••••••••');
   await row.getByRole('button', { name: 'Reveal the password for example-social.test' }).click();
@@ -57,15 +57,15 @@ test('the owner reveals one secret at a time, copies it and manages records', as
   await row.getByRole('button', { name: 'Hide the password for example-social.test' }).click();
   await expect(row.getByLabel('password for example-social.test', { exact: true })).toHaveText('••••••••');
 
-  await page.locator('tr[data-account-id="acc-2"]').getByRole('button', { name: 'Delete example-shop.test seller@klive.dev' }).click();
+  await page.locator('[data-account-id="acc-2"]').getByRole('button', { name: 'Delete example-shop.test seller@klive.dev' }).click();
   await page.getByRole('dialog', { name: 'Delete this account record?' }).getByRole('button', { name: 'Delete' }).click();
   await expect.poll(() => state.mutations.at(-1)).toEqual({ path: '/accounts/delete', body: { accountID: 'acc-2' } });
-  await expect(page.locator('tr[data-account-id="acc-2"]')).toHaveCount(0);
+  await expect(page.locator('[data-account-id="acc-2"]')).toHaveCount(0);
 });
 
 test('a profile that may only view the registry gets no way to reveal or edit', async ({ page }) => {
   const state = await setup(page, ['accounts.registry.read', 'demiurge.overview.view']);
-  const row = page.locator('tr[data-account-id="acc-1"]');
+  const row = page.locator('[data-account-id="acc-1"]');
   await expect(row).toContainText('studio_one');
   await expect(row.getByRole('button', { name: /Reveal the password/ })).toHaveCount(0);
   await expect(row.getByRole('button', { name: /Copy the password for/ })).toHaveCount(0);
@@ -74,4 +74,57 @@ test('a profile that may only view the registry gets no way to reveal or edit', 
   // The placeholder (what agents type) is not a secret and stays copyable.
   await expect(row.getByRole('button', { name: 'Copy the password placeholder for example-social.test' })).toBeVisible();
   expect(state.requested.some(p => p.startsWith('/accounts/secret') || p.includes('revealSensitive'))).toBe(false);
+  const text = await page.getByTestId('accounts-table').innerText();
+  expect(text).not.toMatch(/steward:|p-1|acc-1/);
+});
+
+test('right-click on an account offers what its buttons do, and never shows a secret', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.setViewportSize({ width: 1500, height: 1000 });
+  const state = await setup(page);
+  const row = page.locator('[data-account-id="acc-1"]');
+  const menu = page.getByTestId('menu'), item = (name: string) => menu.getByRole('menuitem', { name, exact: true });
+  const secret = row.getByLabel('password for example-social.test', { exact: true });
+
+  await row.click({ button: 'right' });
+  await expect(menu).toContainText('Example Social · studio_one');
+  await expect(item('Open Studio page')).toHaveAttribute('href', '/demiurge/p-1');
+  await expect(item('Open its mailbox')).toHaveAttribute('href', /klivemail\?mailbox=studio/);
+  await item('Reveal the password').click();
+  await expect(secret).toHaveText('fixture-pass-1');
+  expect(state.requested.filter(p => p.startsWith('/accounts/secret'))).toEqual(['/accounts/secret?accountID=acc-1&name=password']);
+
+  // While it is on screen the menu still only names it.
+  await row.click({ button: 'right' });
+  await expect(item('Hide the password')).toBeVisible();
+  expect(await menu.evaluate(el => el.outerHTML)).not.toContain('fixture-pass-1');
+  await item('Hide the password').click();
+  await expect(secret).toHaveText('••••••••');
+
+  // Copying fetches it without showing it.
+  await row.click({ button: 'right' });
+  await item('Copy the password').click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('fixture-pass-1');
+  await expect(secret).toHaveText('••••••••');
+  await row.click({ button: 'right' });
+  await item('Copy the password placeholder').click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('{account:example-social.test/studio_one/password}');
+
+  await row.click({ button: 'right' });
+  await expect(item('Mark as active')).toHaveCount(0);
+  await item('Mark as dead').click();
+  await expect.poll(() => state.mutations.at(-1)).toEqual({ path: '/accounts/update', body: { accountID: 'acc-1', status: 'Dead' } });
+  await row.click({ button: 'right' });
+  await item('Delete…').click();
+  await expect(page.getByRole('dialog', { name: 'Delete this account record?' })).toBeVisible();
+  expect(state.mutations.some(m => m.path === '/accounts/delete')).toBe(false);
+});
+
+test('right-click gives a view-only profile nothing its page does not', async ({ page }) => {
+  const state = await setup(page, ['accounts.registry.read', 'demiurge.overview.view']);
+  await page.locator('[data-account-id="acc-1"]').click({ button: 'right' });
+  const menu = page.getByTestId('menu');
+  await expect(menu.getByRole('menuitem', { name: 'Copy the password placeholder', exact: true })).toBeVisible();
+  for (const name of [/^Reveal/, /^Hide/, /^Copy the password$/, /^Mark as/, /^Delete/, /^Notes/]) await expect(menu.getByRole('menuitem', { name })).toHaveCount(0);
+  expect(state.requested.some(p => p.startsWith('/accounts/secret'))).toBe(false);
 });

@@ -48,7 +48,7 @@
       <div v-if="containerTakeover" class="ls-takeover-bar">
         <div class="ls-takeover-text">
           <strong>🖐 KliveAgent needs you:</strong> {{ approval.message }}
-          <span class="ls-takeover-hint">Click “Controlling” above if needed, do it on the desktop, then hand it back.</span>
+          <span class="ls-takeover-hint">Click “Take control” above if needed, do it on the desktop, then hand it back.</span>
         </div>
         <div class="ls-takeover-actions">
           <button class="approval-approve" type="button" @click="$emit('resolve-takeover', { approvalId: approval.approvalId, outcome: 'done' })">✓ Done — continue</button>

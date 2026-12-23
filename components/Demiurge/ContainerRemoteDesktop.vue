@@ -1,41 +1,20 @@
 <template>
   <div ref="root" class="crd" :class="{ 'crd-fullscreen': isFullscreen }">
-    <!-- Toolbar -->
     <div class="crd-toolbar">
-      <span class="crd-status">
-        <span class="crd-dot" :class="{ 'crd-dot-live': streamConnected }"></span>
-        {{ streamConnected ? 'Live' : 'Connecting…' }}
-        <span class="crd-sep">·</span>
-        <span :class="inputConnected ? 'crd-in-ok' : 'crd-in-no'">{{ inputConnected ? 'input ready' : 'input offline' }}</span>
-        <span v-if="label" class="crd-sep">·</span>
-        <span v-if="label" class="crd-label">{{ label }}</span>
-      </span>
+      <button type="button" class="crd-btn crd-take" :aria-pressed="control" :title="control ? 'Stop sending what you type and click' : 'Send what you type and click to this computer'" @click="control = !control">
+        <DemiurgeIcon :name="control ? 'pause' : 'play'" />{{ control ? 'Stop controlling' : 'Take control' }}
+      </button>
+      <span class="crd-status" role="status"><i :data-on="(streamConnected && (inputConnected || !control)) || undefined"></i>{{ !streamConnected ? 'Connecting…' : !control ? 'Watching live' : inputConnected ? 'You are in control' : 'Reconnecting your keyboard and mouse…' }}<span v-if="label" class="crd-label">{{ label }}</span></span>
 
       <div class="crd-tools">
-        <button
-          type="button"
-          class="crd-btn"
-          :class="{ 'crd-btn-on': control }"
-          :title="control ? 'Click to stop sending input (view only)' : 'Click to take control of this agent desktop'"
-          @click="control = !control"
-        >{{ control ? '🖲 Controlling' : '👁 View only' }}</button>
-
-        <div class="crd-keys" v-if="control">
-          <button type="button" class="crd-key" title="Escape" @click="pressKeys(['escape'])">Esc</button>
-          <button type="button" class="crd-key" title="Tab" @click="pressKeys(['tab'])">Tab</button>
-          <button type="button" class="crd-key" title="Enter" @click="pressKeys(['enter'])">⏎</button>
-          <button type="button" class="crd-key" title="Select all (Ctrl+A)" @click="pressKeys(['ctrl','a'])">⌘A</button>
-          <button type="button" class="crd-key" title="Paste (Ctrl+V)" @click="pressKeys(['ctrl','v'])">Paste</button>
-          <button type="button" class="crd-key" title="Refresh page (F5)" @click="pressKeys(['f5'])">F5</button>
+        <div v-if="control" class="crd-keys" role="group" aria-label="Keys to send">
+          <button v-for="k in KEYS" :key="k.label" type="button" class="crd-btn" :title="k.title" @click="pressKeys(k.keys)">{{ k.label }}</button>
         </div>
-
-        <button type="button" class="crd-btn" :title="isFullscreen ? 'Exit fullscreen' : 'Fullscreen'" @click="toggleFullscreen">
-          {{ isFullscreen ? '⤢ Exit' : '⤢ Full' }}
-        </button>
+        <button type="button" class="crd-btn" @click="toggleFullscreen">{{ isFullscreen ? 'Exit full screen' : 'Full screen' }}</button>
       </div>
     </div>
 
-    <!-- Stage: the live frame + the input-capture surface -->
+    <!-- The live picture, and what catches the mouse and keyboard over it -->
     <div
       ref="stage"
       class="crd-stage"
@@ -46,28 +25,21 @@
       @pointerup="onPointerUp"
       @pointercancel="onPointerUp"
       @wheel.prevent="onWheel"
-      @contextmenu.prevent
+      @contextmenu.prevent.stop
       @keydown="onKeyDown"
     >
-      <img v-if="frameSrc" ref="img" :src="frameSrc" class="crd-frame" alt="Live agent desktop" draggable="false" />
-      <div v-else class="crd-empty">
-        <div class="crd-empty-glyph">🖥</div>
-        <p>{{ streamConnected ? 'Waiting for first frame…' : 'Connecting to the agent desktop…' }}</p>
-      </div>
-
-      <div v-if="control && !inputConnected" class="crd-note">Reconnecting input…</div>
-      <div v-else-if="!control" class="crd-note crd-note-soft">View only. Press “Controlling” to drive — e.g. to solve a captcha for the agent</div>
+      <img v-if="frameSrc" ref="img" :src="frameSrc" class="crd-frame" :alt="label ? `${label}'s screen` : 'An agent\'s screen'" draggable="false" />
+      <div v-else class="crd-empty"><DemiurgeIcon name="monitor" /><p>{{ streamConnected ? 'Waiting for the picture…' : 'Connecting…' }}</p></div>
     </div>
 
-    <div class="crd-hint">
-      When you stop controlling (or close this view) after sending input, the agent is automatically nudged to re-check its screen and continue.
-    </div>
+    <p class="crd-hint">{{ control ? 'When you stop or close this, the agent looks at its screen again and carries on.' : 'You are only watching. Take control to sign in or solve a CAPTCHA for the agent.' }}</p>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, onMounted, onBeforeUnmount, watch } from 'vue';
 import { KliveAPIUrl, GetAuthToken } from '~/scripts/APIInterface';
+import DemiurgeIcon from '~/components/Demiurge/Icon.vue';
 
 const props = withDefaults(defineProps<{
   containerId: string;
@@ -232,6 +204,14 @@ function onKeyDown(e: KeyboardEvent) {
   send({ t: 'key', keys: [...mods, name] });
   e.preventDefault();
 }
+const KEYS = [
+  { label: 'Esc', title: 'Escape', keys: ['escape'] },
+  { label: 'Tab', title: 'Tab', keys: ['tab'] },
+  { label: 'Enter', title: 'Enter', keys: ['enter'] },
+  { label: 'Select all', title: 'Ctrl + A', keys: ['ctrl', 'a'] },
+  { label: 'Paste', title: 'Ctrl + V', keys: ['ctrl', 'v'] },
+  { label: 'Reload', title: 'F5', keys: ['f5'] },
+];
 function pressKeys(keys: string[]) {
   send({ t: 'key', keys });
   try { stage.value && stage.value.focus(); } catch { /* ignore */ }
@@ -280,39 +260,25 @@ defineExpose({ controlling: control });
 </script>
 
 <style scoped>
-.crd { display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; background: var(--ot-surface); border: 1px solid var(--ot-line); border-radius: 12px; overflow: hidden; }
-.crd-fullscreen { border-radius: 0; }
-
-.crd-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 8px 12px; background: var(--ot-surface); border-bottom: 1px solid var(--ot-line); flex: 0 0 auto; }
-.crd-status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ot-muted); font-weight: 600; }
-.crd-sep { opacity: 0.4; }
-.crd-label { color: var(--ot-text-2); text-transform: capitalize; }
-.crd-in-ok { color: var(--ot-positive); }
-.crd-in-no { color: var(--ot-warning); }
-.crd-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ot-surface-3); }
-.crd-dot-live { background: var(--ot-negative); box-shadow: 0 0 0 0 rgba(255, 123, 123, 0.6); animation: crd-pulse 1.6s infinite; }
-@keyframes crd-pulse {
-  0% { box-shadow: 0 0 0 0 rgba(255, 123, 123, 0.55); }
-  70% { box-shadow: 0 0 0 7px rgba(255, 123, 123, 0); }
-  100% { box-shadow: 0 0 0 0 rgba(255, 123, 123, 0); }
-}
-
-.crd-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.crd-keys { display: flex; gap: 4px; }
-.crd-btn, .crd-key { font-size: 12px; font-weight: 700; color: var(--ot-text-2); background: rgba(255,255,255,0.06); border: 1px solid var(--ot-line); border-radius: 7px; padding: 6px 10px; cursor: pointer; }
-.crd-key { padding: 6px 8px; min-width: 34px; }
-.crd-btn:hover, .crd-key:hover { background: rgba(255,255,255,0.12); color: var(--ot-text); }
-.crd-btn-on { background: rgba(143, 128, 255, 0.22); border-color: rgba(143, 128, 255, 0.5); color: var(--ot-positive); }
-
-.crd-stage { position: relative; flex: 1 1 0; min-height: 0; display: flex; align-items: center; justify-content: center; background: repeating-linear-gradient(45deg, var(--ot-surface), var(--ot-surface) 10px, var(--ot-surface) 10px, var(--ot-surface) 20px); outline: none; overflow: hidden; touch-action: none; }
+/* Also shown in KliveAgent, so every --dmx-* token has an ot-os fallback. */
+.crd { display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; overflow: hidden; color: var(--dmx-ink, var(--ot-text)); background: var(--dmx-bg, var(--ot-surface)); }
+.crd-toolbar { flex: none; display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap; padding: 10px 16px; }
+.crd-status { display: inline-flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--dmx-ink-2, var(--ot-text-2)); }
+.crd-status > i { width: 6px; height: 6px; border-radius: 50%; background: var(--dmx-ink-3, var(--ot-muted)); }
+.crd-status > i[data-on] { background: var(--dmx-work, var(--ot-positive)); }
+.crd-label { color: var(--dmx-ink-3, var(--ot-muted)); }
+.crd-tools { margin-left: auto; display: flex; align-items: center; gap: 4px 14px; flex-wrap: wrap; }
+.crd-keys { display: flex; flex-wrap: wrap; gap: 2px; }
+.crd .crd-btn { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 9px; border-radius: 8px; font-size: 13px; color: var(--dmx-ink-2, var(--ot-text-2)); cursor: pointer; white-space: nowrap; }
+.crd .crd-btn:hover { color: var(--dmx-ink, var(--ot-text)); background: rgba(168, 176, 214, 0.08); }
+.crd .crd-btn:focus-visible { outline: 1.5px solid var(--dmx-focus, var(--ot-accent)); outline-offset: 1px; }
+.crd .crd-take { padding: 0 12px; border: 1px solid rgba(199, 192, 255, 0.5); color: var(--dmx-ink, var(--ot-text)); }
+.crd .crd-btn :deep(.dmx-icon) { width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width: 1.8; }
+.crd-stage { position: relative; flex: 1 1 0; min-height: 0; display: flex; align-items: center; justify-content: center; outline: none; overflow: hidden; touch-action: none; background: #07080b; }
+.crd-stage:focus-visible { box-shadow: inset 0 0 0 1.5px rgba(169, 157, 255, 0.6); }
 .crd-stage-control { cursor: crosshair; }
 .crd-frame { max-width: 100%; max-height: 100%; object-fit: contain; display: block; user-select: none; -webkit-user-drag: none; }
-
-.crd-empty { text-align: center; color: var(--ot-muted); }
-.crd-empty-glyph { font-size: 40px; opacity: 0.5; }
-
-.crd-note { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); font-size: 11px; color: var(--ot-text); background: rgba(0,0,0,0.65); padding: 4px 12px; border-radius: 999px; pointer-events: none; white-space: nowrap; }
-.crd-note-soft { background: rgba(0,0,0,0.45); color: var(--ot-text-2); }
-
-.crd-hint { font-size: 11px; color: var(--ot-muted); padding: 8px 14px; background: var(--ot-surface); border-top: 1px solid var(--ot-line); flex: 0 0 auto; }
+.crd-empty { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; font-size: 13.5px; color: var(--dmx-ink-3, var(--ot-muted)); }
+.crd-empty :deep(.dmx-icon) { width: 28px; height: 28px; fill: none; stroke: currentColor; stroke-width: 1.3; }
+.crd .crd-hint { flex: none; margin: 0; padding: 9px 16px 11px; font-size: 12.5px; color: var(--dmx-ink-3, var(--ot-muted)); }
 </style>

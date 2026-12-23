@@ -9,7 +9,7 @@
     <template v-else>
       <div class="obx-stack" style="gap: 6px">
         <label class="obx-sub" style="margin: 0" for="obx-play-build">Build</label>
-        <select id="obx-play-build" v-model="build" class="obx-select" :disabled="busy !== null" style="width: 100%">
+        <select id="obx-play-build" v-model="build" class="obx-select" :disabled="locked" style="width: 100%">
           <option value="latest">{{ newestLabel }}</option>
           <option v-for="r in revisions" :key="r" :value="`r${r}`">r{{ r }}{{ r === newestRevision ? ' · newest clean build' : '' }}</option>
         </select>
@@ -17,13 +17,21 @@
       </div>
 
       <div class="obx-account__row">
-        <button v-if="canAct" class="obx-btn obx-btn--brand" :disabled="!view.Roblox.Available || busy !== null" data-testid="obx-play-roblox" @click="playInRoblox">
-          <ObxIcon :name="busy === 'roblox' ? 'refresh' : 'play'" :class="{ 'obx-spin': busy === 'roblox' }" />{{ busy === 'roblox' ? 'Sending to Roblox…' : 'Play in Roblox' }}
+        <button v-if="canAct" class="obx-btn obx-btn--brand" :disabled="!view.Roblox.Available || locked" data-testid="obx-play-roblox" @click="playInRoblox">
+          <ObxIcon :name="sending ? 'refresh' : 'play'" :class="{ 'obx-spin': sending }" />{{ sending ? 'Sending to Roblox…' : 'Play in Roblox' }}
         </button>
-        <button class="obx-btn" :disabled="busy !== null" data-testid="obx-play-studio" @click="openInStudio">
+        <button class="obx-btn" :disabled="locked" data-testid="obx-play-studio" @click="openInStudio">
           <ObxIcon :name="busy === 'studio' ? 'refresh' : 'download'" :class="{ 'obx-spin': busy === 'studio' }" />{{ busy === 'studio' ? 'Building…' : 'Open in Roblox Studio' }}
         </button>
-        <label v-if="canAct && view.Roblox.Available" class="obx-check"><input v-model="fresh" type="checkbox" :disabled="busy !== null" /> Fresh saves</label>
+        <label v-if="canAct && view.Roblox.Available" class="obx-check"><input v-model="fresh" type="checkbox" :disabled="locked" /> Fresh saves</label>
+      </div>
+
+      <div v-if="sending" class="obx-stack" style="gap: 10px; padding: 14px; border: 1px solid var(--obx-line); border-radius: 12px; background: var(--obx-inset)">
+        <ObxPlayProgress :phase="play.phase.value" :job="play.job.value" :elapsed-ms="play.elapsedMs.value" :stage-ms="play.stageMs.value" :idle-ms="play.idleMs.value" :reachable="play.reachable.value" />
+        <div class="obx-account__row">
+          <span class="obx-dim" style="flex: 1 1 200px; font-size: 12px">{{ play.note.value ?? (blocked ? 'Your browser blocked the new tab, so it is sent from here.' : 'Roblox opens in the new tab when it is ready.') }}</span>
+          <button v-if="canAct && play.job.value?.canCancel" class="obx-btn obx-btn--sm" data-testid="obx-play-cancel" @click="play.cancel"><ObxIcon name="x" />Cancel</button>
+        </div>
       </div>
 
       <p class="obx-banner" :data-tone="view.Roblox.Available ? 'info' : 'warn'" style="margin: 0">
@@ -42,7 +50,7 @@
           <a v-if="view.JoinUrl" class="obx-link" :href="view.JoinUrl" target="_blank" rel="noopener">Join ↗</a>
         </p>
         <label v-if="canAct" class="obx-check" style="align-items: flex-start">
-          <input type="checkbox" :checked="game.Playtest.Follow" :disabled="busy !== null || !view.Roblox.Available" style="margin-top: 3px" @change="setFollow(($event.target as HTMLInputElement).checked)" />
+          <input type="checkbox" :checked="game.Playtest.Follow" :disabled="locked || !view.Roblox.Available" style="margin-top: 3px" @change="setFollow(($event.target as HTMLInputElement).checked)" />
           <span><b>Follow the build.</b> While you're in the playtest, each new clean build is published to it and your server moves onto it.</span>
         </label>
       </div>
@@ -71,11 +79,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useAccess } from '~/composables/useAccess';
+import { bloxCancelled, useBloxPlaytest } from '~/composables/useBloxPlaytest';
 import {
-  BLOX_RATING_LABEL, BLOX_REASON_LABEL, bloxDownloadPlace, bloxPost, bloxSeconds,
-  type BloxDossier, type BloxPlaytestResult, type BloxPlaytestSession, type BloxPlaytestView,
+  BLOX_RATING_LABEL, BLOX_REASON_LABEL, bloxDownloadPlace, bloxPost, bloxSeconds, bloxSendPath,
+  type BloxDossier, type BloxPlaytestSession, type BloxPlaytestView,
 } from '~/composables/useOmniBlox';
 import { obxAgo, obxCount } from '~/scripts/omniblox/console';
 
@@ -88,7 +97,7 @@ const canAct = computed(() => can('omniblox.studio.act'));
 
 const build = ref('latest');
 const fresh = ref(false);
-const busy = ref<'roblox' | 'studio' | 'follow' | null>(null);
+const busy = ref<'studio' | 'follow' | null>(null);
 const message = ref<{ text: string; tone: 'ok' | 'warn' | 'crit' } | null>(null);
 
 const revisions = computed(() => props.revisions.slice().sort((a, b) => b - a));
@@ -134,38 +143,39 @@ function facts(s: BloxPlaytestSession): string {
   return parts.join(' · ');
 }
 
-/** Publishes the build to the game's private experience and opens Roblox on it. */
-async function playInRoblox() {
-  if (busy.value) return;
+// ── playing in Roblox: the tab does the sending, this panel watches the same job ──
+const play = useBloxPlaytest(() => props.game.GameId);
+const sending = play.active;
+const locked = computed(() => busy.value !== null || sending.value);
+const blocked = ref(false);
+
+/** Opens the tab that sends the build, shows how far it is and then goes to Roblox. */
+function playInRoblox() {
+  if (locked.value) return;
   message.value = null;
-  // Browsers block a tab opened after an await, so it opens in the click and is pointed at the game later.
-  const tab = window.open('', '_blank');
+  // Browsers block a tab opened after an await, so it opens in the click, on a page that does the waiting.
+  const tab = window.open(bloxSendPath(props.game.GameId, build.value, fresh.value), '_blank');
+  blocked.value = !tab;
   if (tab) {
-    try {
-      tab.opener = null;
-      tab.document.title = 'Starting your playtest…';
-      tab.document.body.style.cssText = 'margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#0b0d14;color:#eceffa;font:15px system-ui,sans-serif';
-      tab.document.body.textContent = `Sending ${build.value === 'latest' ? 'the newest build' : build.value} of ${props.title} to Roblox…`;
-    } catch { /* the tab still works without the message */ }
-  }
-  busy.value = 'roblox';
-  try {
-    const result = await bloxPost<BloxPlaytestResult>('/omniblox/games/playtest', { gameId: props.game.GameId, build: build.value, fresh: fresh.value });
-    if (!result.ok || !result.data) {
-      tab?.close();
-      message.value = { text: result.error ?? 'The playtest could not start.', tone: 'crit' };
-      return;
-    }
-    const r = result.data;
-    if (tab && !tab.closed) tab.location.href = r.joinUrl;
-    fresh.value = false;
-    const head = r.reused ? `${r.build} is already in Roblox: joining it.` : `${r.build} is in Roblox (version ${r.version}).`;
-    message.value = { text: [head, ...r.warnings].join(' ') + (tab ? '' : ' Your browser blocked the new tab: use Join.'), tone: r.warnings.length || !tab ? 'warn' : 'ok' };
-    emit('changed');
-  } finally {
-    busy.value = null;
-  }
+    try { tab.opener = null; } catch { /* it lets go of this page itself before leaving for Roblox */ }
+    void play.watch(30_000);
+  } else void play.start(build.value, fresh.value);
+  fresh.value = false;
 }
+
+// One already on its way (from another tab, or before a reload) shows as soon as the panel opens.
+watch(() => [props.open, props.game.GameId], ([open]) => { if (open) void play.watch(); else play.stop(); }, { immediate: true });
+
+watch(() => play.phase.value, phase => {
+  if (phase === 'failed') message.value = { text: play.error.value ?? 'The playtest could not start.', tone: 'crit' };
+  else if (phase === 'cancelled') message.value = { text: bloxCancelled(play.job.value), tone: 'warn' };
+  else if (phase === 'done' && play.result.value) {
+    const r = play.result.value;
+    const head = r.reused ? `${r.build} is already in Roblox: joining it.` : `${r.build} is in Roblox (version ${r.version}).`;
+    message.value = { text: [head, ...r.warnings].join(' ') + (blocked.value ? ' Your browser blocked the new tab: use Join.' : ''), tone: r.warnings.length || blocked.value ? 'warn' : 'ok' };
+    emit('changed');
+  }
+});
 
 async function openInStudio() {
   if (busy.value) return;

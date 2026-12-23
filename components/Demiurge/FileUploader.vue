@@ -1,55 +1,47 @@
 <template>
-  <div class="fu-wrap">
-    <div class="fu-picker" :class="{ disabled }">
-      <div>
-        <strong>{{ title }}</strong>
-        <p>{{ hint }}</p>
-      </div>
-      <div class="fu-buttons">
-        <label class="fu-button">
-          Add files
-          <input type="file" multiple :disabled="disabled || busy" @change="pickFiles" />
-        </label>
-        <label class="fu-button">
-          Add folder
-          <input type="file" multiple webkitdirectory :disabled="disabled || busy" @change="pickFiles" />
-        </label>
-      </div>
+  <div class="dmx-up">
+    <div class="dmx-up__pick" :data-off="disabled || undefined">
+      <div><b>{{ title }}</b><p v-if="hint">{{ hint }}</p></div>
+      <label class="dmx-btn dmx-btn--sm" :data-off="disabled || busy || undefined">
+        <DemiurgeIcon name="plus" />Add files
+        <input class="dmx-sr" type="file" multiple :disabled="disabled || busy" @change="pickFiles" />
+      </label>
+      <label class="dmx-btn dmx-btn--sm" :data-off="disabled || busy || undefined">
+        <DemiurgeIcon name="folder" />Add folder
+        <input class="dmx-sr" type="file" multiple webkitdirectory :disabled="disabled || busy" @change="pickFiles" />
+      </label>
     </div>
 
-    <div v-if="items.length" class="fu-list">
-      <div v-for="item in items" :key="item.path" class="fu-item">
-        <div class="fu-file">
-          <span class="fu-path" :title="item.path">{{ item.path }}</span>
-          <span class="fu-size">{{ formatBytes(item.file.size) }}</span>
-        </div>
-        <div class="fu-progress"><span :style="{ width: `${item.progress}%` }"></span></div>
-        <span class="fu-status" :class="item.status">{{ statusLabel(item) }}</span>
-      </div>
-    </div>
+    <ul v-if="items.length" class="dmx-up__list">
+      <li v-for="item in items" :key="item.path">
+        <span class="dmx-truncate" :title="item.path">{{ item.path }}</span>
+        <span class="dmx-dim dmx-num">{{ formatBytes(item.file.size) }}</span>
+        <span class="dmx-meter"><span class="dmx-meter__fill" :style="{ width: `${item.progress}%` }"></span></span>
+        <span class="dmx-up__state" :data-status="item.status" :title="item.error">{{ statusLabel(item) }}</span>
+      </li>
+    </ul>
 
-    <div v-if="error" class="fu-error">{{ error }}</div>
-    <div v-if="items.length" class="fu-footer">
-      <span>{{ completedCount }}/{{ items.length }} uploaded · {{ formatBytes(totalBytes) }}</span>
-      <div class="fu-actions">
-        <button v-if="failedCount" class="fu-secondary" :disabled="busy" @click="retryFailed">Retry failed</button>
-        <button v-if="purpose === 'existingSteward' && ready && !committed" class="fu-primary" :disabled="committing || disabled" @click="commit">
-          {{ committing ? 'Adding…' : 'Add to shared files' }}
-        </button>
-        <select v-if="purpose === 'existingSteward' && ready && !committed" v-model="policy" class="fu-select" title="What to do when a path already exists">
-          <option value="Fail">Stop on conflicts</option>
+    <p v-if="error" class="dmx-note" data-tone="fault" role="alert">{{ error }}</p>
+    <div v-if="items.length" class="dmx-up__foot">
+      <span class="dmx-dim">{{ completedCount }} of {{ items.length }} ready · {{ formatBytes(totalBytes) }}</span>
+      <button v-if="failedCount" type="button" class="dmx-btn dmx-btn--sm" :disabled="busy" @click="retryFailed">Try again</button>
+      <template v-if="purpose === 'existingSteward' && ready && !committed">
+        <select v-model="policy" class="dmx-select" aria-label="If a file is already there">
+          <option value="Fail">Stop if a file is already there</option>
           <option value="KeepBoth">Keep both</option>
-          <option value="Replace">Replace existing</option>
-          <option value="Skip">Skip existing</option>
+          <option value="Replace">Replace it</option>
+          <option value="Skip">Skip it</option>
         </select>
-        <button class="fu-danger" :disabled="cancelling" @click="clear">{{ cancelling ? 'Cancelling…' : 'Clear' }}</button>
-      </div>
+        <button type="button" class="dmx-btn dmx-btn--primary dmx-btn--sm" :disabled="committing || disabled" @click="commit">{{ committing ? 'Adding…' : 'Add to its files' }}</button>
+      </template>
+      <button type="button" class="dmx-btn dmx-btn--ghost dmx-btn--sm" :disabled="cancelling" @click="clear">{{ cancelling ? 'Clearing…' : 'Clear' }}</button>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import DemiurgeIcon from '~/components/Demiurge/Icon.vue';
 import type { ConflictPolicy } from '~/composables/useStewardFiles';
 import { useStewardFiles } from '~/composables/useStewardFiles';
 
@@ -65,8 +57,8 @@ const props = withDefaults(defineProps<{
   disabled?: boolean;
 }>(), {
   destinationPrefix: '',
-  title: 'Shared Steward files',
-  hint: 'Files are available to the Commander and every Steward worker, with uploader and timestamp recorded.',
+  title: 'Upload files',
+  hint: '',
   disabled: false,
 });
 
@@ -132,7 +124,7 @@ async function ensureSession() {
 async function uploadOne(item: UploadItem, runGeneration: number) {
   if (item.file.size > maxFileBytes.value) {
     item.status = 'failed';
-    item.error = `File exceeds ${formatBytes(maxFileBytes.value)} limit`;
+    item.error = `Larger than the ${formatBytes(maxFileBytes.value)} limit`;
     return;
   }
   item.status = 'uploading';
@@ -208,7 +200,7 @@ async function commit() {
     items.value = [];
     committed.value = false;
   } catch (e: any) {
-    error.value = e?.message || 'Could not add files. Choose a conflict action and try again.';
+    error.value = e?.message || 'Could not add the files. Say what to do with files already there, and try again.';
   } finally {
     committing.value = false;
     notify();
@@ -245,35 +237,3 @@ function formatBytes(value: number) {
 defineExpose({ clear });
 notify();
 </script>
-
-<style scoped>
-.fu-wrap { display: flex; flex-direction: column; gap: 12px; }
-.fu-picker { display: flex; justify-content: space-between; gap: 16px; align-items: center; border: 1px dashed var(--ot-line-strong); border-radius: 8px; padding: 14px; background: var(--ot-surface); }
-.fu-picker.disabled { opacity: .55; }
-.fu-picker strong { color: var(--ot-text); font-size: 13px; }
-.fu-picker p { color: var(--ot-muted); font-size: 11px; margin: 4px 0 0; line-height: 1.4; max-width: 560px; }
-.fu-buttons, .fu-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
-.fu-button { border: 1px solid var(--ot-line-strong); background: var(--ot-surface-2); color: var(--ot-text-2); padding: 7px 10px; border-radius: 6px; cursor: pointer; font-size: 12px; }
-.fu-button:hover { border-color: var(--ot-accent); color: var(--ot-text); }
-.fu-button input { display: none; }
-.fu-list { border: 1px solid var(--ot-line); border-radius: 7px; overflow: hidden; max-height: 230px; overflow-y: auto; }
-.fu-item { display: grid; grid-template-columns: minmax(180px, 1fr) 100px minmax(72px, auto); gap: 10px; align-items: center; padding: 8px 10px; border-bottom: 1px solid var(--ot-line); font-size: 11px; }
-.fu-item:last-child { border-bottom: none; }
-.fu-file { min-width: 0; display: flex; gap: 8px; }
-.fu-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ot-text-2); }
-.fu-size { color: var(--ot-muted); flex-shrink: 0; }
-.fu-progress { height: 4px; border-radius: 4px; background: var(--ot-surface-3); overflow: hidden; }
-.fu-progress span { display: block; height: 100%; background: var(--ot-accent); transition: width .15s; }
-.fu-status { color: var(--ot-muted); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 200px; }
-.fu-status.done { color: var(--ot-positive); }
-.fu-status.failed { color: var(--ot-negative); }
-.fu-error { color: var(--ot-negative); font-size: 11px; background: var(--ot-negative-soft); padding: 8px 10px; border-radius: 6px; overflow-wrap: anywhere; }
-.fu-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--ot-muted); font-size: 11px; }
-.fu-primary, .fu-secondary, .fu-danger, .fu-select { border-radius: 6px; padding: 7px 10px; font-size: 11px; }
-.fu-primary { border: 0; background: var(--ot-accent); color: var(--ot-on-accent); cursor: pointer; }
-.fu-secondary, .fu-danger { border: 1px solid var(--ot-line-strong); background: var(--ot-surface-2); color: var(--ot-text-2); cursor: pointer; }
-.fu-danger { color: var(--ot-negative); }
-.fu-select { background: var(--ot-surface-2); border: 1px solid var(--ot-line-strong); color: var(--ot-text-2); }
-button:disabled { opacity: .45; cursor: default; }
-@media (max-width: 700px) { .fu-picker, .fu-footer { align-items: stretch; flex-direction: column; } .fu-buttons, .fu-actions { flex-wrap: wrap; } .fu-item { grid-template-columns: 1fr 70px; } .fu-status { grid-column: 1 / -1; text-align: left; } }
-</style>

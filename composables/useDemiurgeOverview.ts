@@ -1,6 +1,7 @@
 import { ref, watch, onMounted, onBeforeUnmount } from 'vue';
 import { RequestGETFromKliveAPI } from '~/scripts/APIInterface';
 import { useEventStream } from '~/composables/useEventStream';
+import type { StoryMadeItem, StoryProgress, StoryStone } from '~/scripts/demiurgeMap';
 
 export interface OverviewPoint {
   date: string; spendUsd: number; moneySpendUsd: number; completedSteps: number;
@@ -21,6 +22,10 @@ export interface OverviewSteward {
   tokenSpendUsd: number; moneySpendUsd: number; tokenBudgetUsd: number; moneyBudgetUsd: number;
   rangeSpendUsd: number; rangeMoneySpendUsd: number; completedSteps: number; historicalReady?: boolean; historicalAt: string | null;
   result: OverviewResult; resultOptions: { observableID: string; name: string }[]; series: OverviewPoint[];
+  // The map's fields. Optional: a server from before the story feed leaves them out.
+  summary?: string; summarySource?: string; progress?: StoryProgress | null; milestones?: StoryStone[];
+  expectedFinishAt?: string | null; agents?: { agentID: string; name: string; state: string; nextWakeAt: string | null }[];
+  latestMade?: StoryMadeItem | null; madeTotal?: number; budgetDaysRemaining?: number | null;
 }
 export interface OverviewSnapshot {
   liveAt: string; historicalAt: string | null; range: { key: string; fromUtc: string; toUtc: string; label: string; bucket: string };

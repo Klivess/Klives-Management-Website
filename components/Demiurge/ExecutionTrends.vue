@@ -1,46 +1,132 @@
 <template>
-  <section class="execution-trends" aria-label="Wake execution performance">
-    <div class="heading">
-      <div>
-        <h3>Wake execution</h3>
-        <p>Target: 99% Active execution. A wake is Active when it receives a model response or dispatches a tool.</p>
-        <p>Productive wakes record novel successful actions. Terminal outcomes stay visible, including interruptions after progress.</p>
-      </div>
-      <span class="coverage">{{ execution?.observedWakes ?? 0 }} / {{ execution?.outcomes ?? 0 }} wakes measured</span>
-    </div>
-    <div class="metrics">
-      <article><span>Active execution</span><strong :class="{ good: execution?.meetsActiveTarget }">{{ percent(execution?.activeRate) }}</strong><small>99% target · {{ execution?.activeWakes ?? 0 }} active wakes</small></article>
-      <article><span>Productive wakes</span><strong>{{ percent(execution?.productiveRate) }}</strong><small>{{ execution?.productiveWakes ?? 0 }} wakes with verified progress</small></article>
-      <article><span>Deferred or cancelled</span><strong class="warning">{{ percent(execution?.interruptionRate) }}</strong><small>{{ execution?.interruptedWakes ?? 0 }} of all recorded outcomes</small></article>
-      <article><span>In-wake retries</span><strong>{{ execution?.providerRetries ?? 0 }}</strong><small>{{ Math.round((execution?.providerWaitMs ?? 0) / 1000) }}s provider wait · {{ execution?.loopTrips ?? 0 }} loop trips</small></article>
-    </div>
-    <div v-if="!execution" class="empty">Execution diagnostics are unavailable from this server. Recorded outcomes are shown below.</div>
-    <div v-else-if="!execution.outcomes" class="empty">No recorded wake outcomes in this range.</div>
-    <div v-else class="charts">
-      <article>
-        <div class="heading"><h4>Wake outcomes over time</h4>
-          <label>Show <select v-model="outcomeMode" aria-label="Wake outcome chart units"><option value="count">Count</option><option value="share">Share (%)</option></select></label>
+  <section class="dch-turns" aria-label="Agent turns">
+    <p v-if="!execution" class="dch-note">This server does not say how turns went. How they ended is still shown.</p>
+    <p v-else-if="!execution.outcomes && !total" class="dch-note">No agent finished a turn in this time.</p>
+    <template v-if="total">
+      <div class="dch-sec">
+        <div>
+          <header class="dch-head">
+            <h3 title="A turn (a wake) is one stretch of work by one agent. Each bar counts the turns that ended in that time, UTC.">Agent turns</h3>
+            <span>{{ total.toLocaleString('en-GB') }}</span>
+            <div class="dmap-range" role="group" aria-label="Show agent turns as">
+              <button type="button" :aria-pressed="mode === 'count'" @click="mode = 'count'">Number</button>
+              <button type="button" :aria-pressed="mode === 'share'" @click="mode = 'share'">Share</button>
+            </div>
+          </header>
+          <div class="dch-frame"><canvas ref="endedCanvas" role="img" aria-label="How agent turns ended over time"></canvas></div>
         </div>
-        <p>Terminal outcomes by finish time · UTC</p>
-        <div class="chart"><canvas ref="outcomesCanvas" role="img" aria-label="Wake outcomes over time"></canvas></div>
-      </article>
-      <article>
-        <h4>Active execution and progress</h4>
-        <p>Measured wakes in each interval · UTC · gaps mean no measurements</p>
-        <div class="chart"><canvas ref="ratesCanvas" role="img" aria-label="Active execution and productive wake rates over time"></canvas></div>
-      </article>
-    </div>
-    <div v-if="reasons.length" class="reasons" aria-label="Deferral and cancellation reasons">
-      <h4>Interruption reasons</h4>
-      <span v-for="[reason, count] in reasons" :key="reason">{{ humanize(reason) }} <b>{{ count }}</b></span>
-    </div>
-    <p v-if="execution && execution.coveragePct < 100" class="coverage-note">Execution coverage: {{ execution.coveragePct }}%. Older wakes without execution diagnostics are excluded from Active and productive rates.</p>
+        <ul class="dch-rows" aria-label="How agent turns ended">
+          <li v-for="r in ended" :key="r.label" :title="r.title">
+            <span class="dch-row__top"><i :style="{ background: r.color }"></i><span>{{ r.label }}</span><b>{{ r.count.toLocaleString('en-GB') }}</b><small>{{ Math.round(100 * r.count / total) }}%</small></span>
+            <span class="dch-hair"><i :style="{ width: `${100 * r.count / total}%`, background: r.color }"></i></span>
+          </li>
+        </ul>
+      </div>
+      <div v-if="execution" class="dch-sec">
+        <div>
+          <header class="dch-head"><h4 title="Share of measured turns in each interval, UTC. A gap means nothing was measured.">Turns that moved work on</h4></header>
+          <div class="dch-frame dch-frame--low"><canvas ref="ratesCanvas" role="img" aria-label="Turns that got going and turns that moved work on over time"></canvas></div>
+        </div>
+        <ul class="dch-rows" aria-label="How well turns went">
+          <li v-for="r in quality" :key="r.label" :title="r.title">
+            <span class="dch-row__top"><i v-if="r.color" :style="{ background: r.color }"></i><span>{{ r.label }}</span><b>{{ r.value }}</b></span>
+          </li>
+          <li v-for="[reason, count] in reasons" :key="reason" title="Why a turn was put off or cancelled">
+            <span class="dch-row__top"><span>{{ humanize(reason) }}</span><small style="margin-left: auto">{{ count.toLocaleString('en-GB') }}</small></span>
+          </li>
+        </ul>
+      </div>
+    </template>
   </section>
 </template>
 
+<script lang="ts">
+import Chart from 'chart.js/auto';
+import { dmxZoom } from '~/composables/useDemiurgeConsole';
+
+/** The chart colours of Analytics and Costs. Checked for colour blindness against the page background. */
+export const DCH = { main: '#8f80ff', good: '#2f9e73', bad: '#d9596c', quiet: '#6b7189', faint: '#444a60', page: '#0b0c11' };
+export interface DchLabels { full: string[]; short: string[] }
+export interface DchSet { label: string; values: (number | null)[]; color: string; dashed?: boolean; fill?: boolean }
+
+const SMALL = ['minute', '5minute', '15minute', 'hour'];
+/** The words under a chart, and the longer ones its tooltip shows. The server cuts time in UTC. */
+export function dchLabels(dates: string[], bucket = 'hour'): DchLabels {
+  const at = dates.map(d => new Date(d)), last = at[at.length - 1];
+  const small = SMALL.includes(bucket), sameDay = !!last && +last - +at[0] <= 36 * 3_600_000, long = !!last && +last - +at[0] > 300 * 86_400_000;
+  const say = (d: Date, o: Intl.DateTimeFormatOptions) => (Number.isNaN(+d) ? '' : d.toLocaleString('en-GB', { timeZone: 'UTC', ...o }));
+  return {
+    full: at.map(d => small ? `${say(d, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} UTC`
+      : bucket === 'month' ? say(d, { month: 'long', year: 'numeric' }) : `${bucket === 'week' ? 'Week of ' : ''}${say(d, { day: 'numeric', month: 'short', year: 'numeric' })}`),
+    short: at.map(d => small && sameDay ? say(d, { hour: '2-digit', minute: '2-digit' })
+      : bucket === 'month' || long ? say(d, { month: 'short', year: '2-digit' }) : say(d, { day: 'numeric', month: 'short' })),
+  };
+}
+
+const crosshair = {
+  id: 'dchCrosshair',
+  beforeDatasetsDraw(chart: any) {
+    const hit = chart.tooltip?.getActiveElements?.()[0];
+    if (!hit) return;
+    const { ctx, chartArea } = chart;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(168, 176, 214, 0.28)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(hit.element.x, chartArea.top);
+    ctx.lineTo(hit.element.x, chartArea.bottom);
+    ctx.stroke();
+    ctx.restore();
+  },
+};
+
+/** One chart: thin marks, one axis, a faint grid, and a line that follows the pointer. */
+export function dchDraw(canvas: HTMLCanvasElement, o: {
+  type: 'bar' | 'line'; labels: DchLabels; sets: DchSet[]; format: (v: number) => string; max?: number; whole?: boolean; note?: (i: number) => string[];
+}): Chart {
+  const stacked = o.type === 'bar' && o.sets.length > 1, family = getComputedStyle(canvas).fontFamily || 'sans-serif', k = dmxZoom();
+  return new Chart(canvas, {
+    type: o.type,
+    data: {
+      labels: o.labels.full,
+      datasets: o.sets.map(s => o.type === 'bar'
+        ? { label: s.label, data: s.values, backgroundColor: s.color, hoverBackgroundColor: s.color, maxBarThickness: 7 * k, borderRadius: 2 * k, borderSkipped: 'bottom', borderColor: DCH.page, borderWidth: stacked ? { top: 1.5, bottom: 0, left: 0, right: 0 } : 0 }
+        : { label: s.label, data: s.values, borderColor: s.color, backgroundColor: `${s.color}14`, fill: s.fill ? 'origin' : false, borderWidth: (s.dashed ? 1 : 2) * k, borderDash: s.dashed ? [4, 5] : [], tension: 0.25, cubicInterpolationMode: 'monotone', spanGaps: false,
+            pointRadius: !s.dashed && s.values.filter(v => v != null).length < 3 ? 3 : 0, pointHoverRadius: s.dashed ? 0 : 4, pointBackgroundColor: s.color, pointBorderColor: DCH.page, pointHoverBorderColor: DCH.page, pointHoverBackgroundColor: s.color, pointHoverBorderWidth: 2 }),
+    },
+    plugins: [crosshair],
+    options: {
+      responsive: true, maintainAspectRatio: false, animation: false, font: { family, size: 12 * k },
+      interaction: { mode: 'index', intersect: false },
+      layout: { padding: { top: 6 } },
+      scales: {
+        x: { stacked, border: { color: 'rgba(168, 176, 214, 0.17)' }, grid: { display: false },
+          ticks: { color: '#7e8399', maxTicksLimit: 8, maxRotation: 0, autoSkipPadding: 18, callback: (v: any) => o.labels.short[Number(v)] ?? '' } },
+        y: { stacked, beginAtZero: true, max: o.max, border: { display: false }, grid: { color: 'rgba(168, 176, 214, 0.07)', drawTicks: false },
+          ticks: { color: '#7e8399', padding: 10, maxTicksLimit: 5, precision: o.whole ? 0 : undefined, callback: (v: any) => o.format(Number(v)) } },
+      },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          backgroundColor: '#14161f', borderColor: 'rgba(168, 176, 214, 0.17)', borderWidth: 1, cornerRadius: 7 * k, padding: 11 * k, caretSize: 0, caretPadding: 12,
+          titleColor: '#aeb3c6', titleFont: { family, size: 12 * k, weight: 'normal' }, bodyFont: { family, size: 12 * k }, bodyColor: '#eceef6', footerColor: '#7e8399', footerFont: { family, size: 12 * k, weight: 'normal' }, bodySpacing: 5 * k,
+          usePointStyle: true, boxWidth: 7 * k, boxHeight: 7 * k, boxPadding: 5 * k,
+          filter: (item: any) => item.raw != null,
+          callbacks: {
+            label: (item: any) => `${item.dataset.label}  ${o.format(Number(item.raw))}`,
+            labelColor: (item: any) => ({ borderColor: o.sets[item.datasetIndex].color, backgroundColor: o.sets[item.datasetIndex].color }),
+            labelPointStyle: () => ({ pointStyle: 'circle', rotation: 0 }),
+            footer: (items: any[]) => (items.length && o.note ? o.note(items[0].dataIndex) : []),
+          },
+        },
+      },
+    },
+  } as any);
+}
+</script>
+
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import Chart from 'chart.js/auto';
 
 interface ExecutionMetrics {
   outcomes: number; observedWakes: number; activeWakes: number; productiveWakes: number;
@@ -53,86 +139,64 @@ interface Point {
   date: string; successfulWakes: number; failedWakes: number; deferredWakes?: number; cancelledWakes?: number;
   execution?: ExecutionMetrics;
 }
-const props = defineProps<{ execution?: ExecutionMetrics | null; series: Point[] }>();
-const outcomesCanvas = ref<HTMLCanvasElement | null>(null);
+const props = defineProps<{
+  execution?: ExecutionMetrics | null; series: Point[];
+  /** How the turns of the whole range ended, as the report counts them. */
+  outcomes?: { key: string; count: number }[];
+  bucket?: string;
+}>();
+const endedCanvas = ref<HTMLCanvasElement | null>(null);
 const ratesCanvas = ref<HTMLCanvasElement | null>(null);
-const outcomeMode = ref('count');
-const reasons = computed(() => Object.entries(props.execution?.interruptionReasons ?? {}).sort((a, b) => b[1] - a[1]));
+const mode = ref<'count' | 'share'>('count');
 let charts: Chart[] = [];
 let mounted = false;
+
+const KINDS = [
+  { field: 'successfulWakes', key: 'wake-completed', label: 'Finished', color: DCH.good, title: 'The agent ended its turn itself.' },
+  { field: 'deferredWakes', key: 'wake-deferred', label: 'Put off', color: DCH.main, title: 'Deferred: the turn stopped and was set to run again later, most often because a model was busy.' },
+  { field: 'cancelledWakes', key: 'wake-cancelled', label: 'Cancelled', color: DCH.quiet, title: 'The turn was stopped, for example by a pause or a restart.' },
+  { field: 'failedWakes', key: 'wake-failed', label: 'Failed', color: DCH.bad, title: 'The turn ended with an error.' },
+] as const;
+const ended = computed(() => KINDS.map(k => ({ ...k,
+  count: Number(props.outcomes?.find(o => o.key === k.key)?.count ?? props.series.reduce((sum, p) => sum + (p[k.field] ?? 0), 0)) || 0 })));
+const total = computed(() => ended.value.reduce((sum, r) => sum + r.count, 0));
 const percent = (value: number | null | undefined) => value == null ? '—' : `${value.toFixed(1)}%`;
-const humanize = (value: string) => value.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, c => c.toUpperCase());
-const colors = { completed: '#3ddc97', failed: '#ff6479', deferred: '#f3b54a', cancelled: '#b994ff' };
+const quality = computed(() => {
+  const e = props.execution;
+  if (!e) return [];
+  const measured = `${e.observedWakes} of ${e.outcomes} turns measured`;
+  return [
+    { label: 'Got going', value: percent(e.activeRate), color: DCH.main, title: `Active execution: the agent got an answer from a model or used a tool. ${e.activeWakes} turns; the goal is 99%. ${measured}.` },
+    { label: 'Moved work on', value: percent(e.productiveRate), color: DCH.good, title: `Productive wakes: the turn did something new that worked. ${e.productiveWakes} turns. ${measured}.` },
+    { label: 'Put off or cancelled', value: percent(e.interruptionRate), title: `${e.interruptedWakes} of all the turns that ended.` },
+    ...(e.coveragePct < 100 ? [{ label: 'Turns measured', value: `${e.coveragePct}%`, title: 'Older turns were not measured, so they are left out of the first two figures.' }] : []),
+    { label: 'Tried again', value: String(e.providerRetries), title: `In-wake retries: calls sent to a model again within the same turn. ${Math.round(e.providerWaitMs / 1000)} s spent waiting on models, ${e.loopTrips} loop ${e.loopTrips === 1 ? 'trip' : 'trips'}.` },
+  ] as { label: string; value: string; color?: string; title: string }[];
+});
+const reasons = computed(() => Object.entries(props.execution?.interruptionReasons ?? {}).sort((a, b) => b[1] - a[1]));
+const humanize = (value: string) => value.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().replace(/^./, c => c.toUpperCase());
+
 function destroy() { charts.forEach(chart => chart.destroy()); charts = []; }
 function render() {
   if (!mounted) return;
   destroy();
-  const labels = props.series.map(point => new Date(point.date).toLocaleString(undefined, {
-    month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'UTC',
-  }));
-  const options: any = {
-    responsive: true, maintainAspectRatio: false, animation: false,
-    interaction: { mode: 'index', intersect: false },
-    plugins: { legend: { labels: { color: '#aeb3c6', usePointStyle: true, boxWidth: 9 } } },
-    scales: { x: { ticks: { color: '#7e8399', maxTicksLimit: 7, maxRotation: 0 }, grid: { display: false } },
-      y: { beginAtZero: true, ticks: { color: '#7e8399' }, grid: { color: 'rgba(168, 176, 214, 0.10)' } } },
-  };
-  if (outcomesCanvas.value) {
-    const fields = ['successfulWakes', 'failedWakes', 'deferredWakes', 'cancelledWakes'] as const;
-    const names = ['Completed', 'Failed', 'Deferred', 'Cancelled'];
-    const outcomeOptions = structuredClone(options);
-    outcomeOptions.scales.x.stacked = true;
-    outcomeOptions.scales.y.stacked = true;
-    if (outcomeMode.value === 'share') outcomeOptions.scales.y.max = 100;
-    else outcomeOptions.scales.y.ticks.precision = 0;
-    charts.push(new Chart(outcomesCanvas.value, { type: 'bar', options: outcomeOptions,
-      data: { labels, datasets: fields.map((field, index) => ({
-        label: names[index], backgroundColor: Object.values(colors)[index],
-        data: props.series.map(point => {
-          const total = fields.reduce((sum, key) => sum + (point[key] ?? 0), 0);
-          return outcomeMode.value === 'share' ? (total ? 100 * (point[field] ?? 0) / total : null) : point[field] ?? 0;
-        }),
-      })) },
-    }));
+  const labels = dchLabels(props.series.map(p => p.date), props.bucket), share = mode.value === 'share';
+  if (endedCanvas.value) {
+    const sums = props.series.map(p => KINDS.reduce((sum, k) => sum + (p[k.field] ?? 0), 0));
+    charts.push(dchDraw(endedCanvas.value, { type: 'bar', labels, max: share ? 100 : undefined, whole: !share,
+      format: v => share ? `${Math.round(v)}%` : v.toLocaleString('en-GB'),
+      sets: KINDS.map(k => ({ label: k.label, color: k.color, values: props.series.map((p, i) => share ? (sums[i] ? 100 * (p[k.field] ?? 0) / sums[i] : null) : p[k.field] ?? 0) })) }));
   }
   if (ratesCanvas.value) {
-    const rateOptions = structuredClone(options);
-    rateOptions.scales.y.max = 100;
-    charts.push(new Chart(ratesCanvas.value, { type: 'line', options: rateOptions,
-      data: { labels, datasets: [
-        { label: 'Active execution %', data: props.series.map(p => p.execution?.activeRate ?? null), borderColor: colors.completed, pointRadius: 2, spanGaps: false },
-        { label: 'Productive wakes %', data: props.series.map(p => p.execution?.productiveRate ?? null), borderColor: '#5fb6ff', pointRadius: 2, spanGaps: false },
-        { label: '99% target', data: props.series.map(() => 99), borderColor: '#7e8399', borderDash: [5, 5], pointRadius: 0, borderWidth: 1 },
-      ] },
-    }));
+    charts.push(dchDraw(ratesCanvas.value, { type: 'line', labels, max: 100, format: v => `${Math.round(v)}%`, sets: [
+      { label: 'Got going', color: DCH.main, values: props.series.map(p => p.execution?.activeRate ?? null) },
+      { label: 'Moved work on', color: DCH.good, values: props.series.map(p => p.execution?.productiveRate ?? null) },
+    ] }));
   }
 }
 onMounted(() => { mounted = true; render(); });
-watch([() => props.series, () => props.execution, outcomeMode], async () => { await nextTick(); render(); });
+watch([() => props.series, () => props.execution, () => props.outcomes, mode], async () => { await nextTick(); render(); });
 onBeforeUnmount(() => { mounted = false; destroy(); });
 </script>
 
-<style scoped>
-.execution-trends { padding: 22px; margin: 22px 0; background: var(--ot-surface-2); border: 1px solid var(--ot-line-strong); border-radius: 14px; }
-.heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
-h3, h4 { color: var(--ot-text); margin: 0 0 8px; }
-p, small, .coverage, label, .empty { color: var(--ot-text-2); font-size: 12px; line-height: 1.6; }
-p { margin: 4px 0; }
-.metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 20px 0; }
-.metrics article { display: flex; flex-direction: column; gap: 8px; padding: 16px; background: var(--ot-surface-2); border-radius: 10px; }
-.metrics span { color: var(--ot-text-2); font-size: 12px; }
-strong { font-size: 27px; color: var(--ot-text); }
-.good { color: var(--ot-positive); } .warning { color: var(--ot-warning); }
-.charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
-.charts > article, .metrics > article { min-width: 0; }
-.chart { position: relative; height: 270px; margin-top: 15px; min-width: 0; max-width: 100%; }
-.chart canvas { max-width: 100%; }
-select { color: var(--ot-text); background: var(--ot-info-soft); border: 1px solid var(--ot-line-strong); border-radius: 6px; padding: 5px 8px; }
-.reasons { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 22px; font-size: 12px; }
-.reasons h4 { margin: 0 10px 0 0; }
-.reasons span { background: var(--ot-surface-3); color: var(--ot-text-2); padding: 7px 10px; border-radius: 7px; }
-.reasons b { color: var(--ot-warning); margin-left: 7px; }
-.coverage-note { margin-top: 16px; }
-@media(max-width: 1100px) { .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } .charts { grid-template-columns: 1fr; } }
-@media(max-width: 540px) { .execution-trends { padding: 14px; } .metrics { grid-template-columns: 1fr; } }
-</style>
+<style lang="scss" src="~/assets/scss/demiurge-charts.scss"></style>

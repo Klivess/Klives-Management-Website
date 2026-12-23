@@ -467,7 +467,45 @@ export interface BloxPlaytestView {
     Playing: boolean;
 }
 
-/** POST /omniblox/games/playtest. */
+export type BloxPlaytestStage = 'build' | 'experience' | 'upload' | 'process' | 'restart';
+
+/** A playtest on its way into Roblox (PlaytestJob.cs). Times are lengths, so the browser's clock does not matter. */
+export interface BloxPlaytestJob {
+    id: string;
+    gameId: string;
+    /** The game's title. */
+    title: string;
+    /** The build asked for: "latest" or a revision. */
+    asked: string;
+    fresh: boolean;
+    state: 'running' | 'done' | 'failed' | 'cancelled';
+    stage: BloxPlaytestStage;
+    /** What it waits for, when it is not simply working. */
+    detail: string | null;
+    percent: number;
+    /** The build's label once it is compiled. */
+    build: string | null;
+    objects: { done: number; total: number } | null;
+    upload: { sent: number; total: number; attempt: number; maxAttempts: number; bytesPerSecond: number | null; problem: string | null } | null;
+    canCancel: boolean;
+    elapsedMs: number;
+    stageMs: number;
+    /** Since anything last moved. */
+    idleMs: number;
+    /** Every stage entered so far, in order (an upload tried again is in here twice). */
+    stages: { stage: BloxPlaytestStage; ms: number }[];
+    error: string | null;
+    result: BloxPlaytestResult | null;
+}
+
+/** POST /omniblox/games/playtest with track: started, or `joined` when one was already on its way. */
+export interface BloxPlaytestStarted {
+    ok: boolean;
+    joined: boolean;
+    job: BloxPlaytestJob;
+}
+
+/** A playtest that is in Roblox. */
 export interface BloxPlaytestResult {
     ok: boolean;
     build: string;
@@ -771,7 +809,7 @@ export interface BloxLesson {
 
 // ─────────────────────────────── API ───────────────────────────────
 
-export const bloxGet = <T>(path: string): Promise<ApiResult<T>> => tumblrGet<T>(path);
+export const bloxGet = <T>(path: string, signal?: AbortSignal): Promise<ApiResult<T>> => tumblrGet<T>(path, signal);
 export const bloxPost = <T = { ok: boolean }>(path: string, body: unknown = {}): Promise<ApiResult<T>> => tumblrPost<T>(path, body);
 
 /** `v` only changes the cache key, so a re-made icon or a new build is fetched again. */
@@ -798,6 +836,9 @@ export async function bloxDownload(path: string, fileName: string): Promise<bool
 
 /** A game's page with its Play panel open. */
 export const bloxPlayPath = (gameId: string) => `/schemery/omniblox/game/${gameId}?play=1`;
+/** The page that sends a build to Roblox, shows how far it is and then goes there. */
+export const bloxSendPath = (gameId: string, build: string, fresh: boolean) =>
+    `/schemery/omniblox/play/${encodeURIComponent(gameId)}${q({ build: build === 'latest' ? undefined : build, fresh: fresh ? 1 : undefined })}`;
 
 export type BloxPlaceDownload =
     | { ok: true; build: string; note: string | null; fileName: string }

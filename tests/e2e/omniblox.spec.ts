@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { catalogPayload, mePayload } from './fixtures/permissions';
@@ -32,7 +32,53 @@ interface MockOptions {
     patchOverview?: (overview: any) => void;
     /** The overview (and with it every game's name) is only answered once this resolves. */
     holdOverview?: Promise<void>;
+    /** What each look at a running playtest finds, one after the other (the last one stays). Default: done at once. */
+    playtest?: any[];
+    /** Answers the playtest routes as a server from before jobs would. */
+    oldPlaytestServer?: boolean;
+    /** Runs before a picture of the world, or a map report, is answered; what it returns is sent instead. */
+    world?: (path: string, view: string | null) => Promise<{ status: number; error: string } | void>;
 }
+
+/** What a playtest that reached Roblox answers. */
+const playtestResult = (build: string, more: any = {}) => ({
+    ok: true, build: build === 'latest' ? 'r2' : build, version: 5, reused: false,
+    joinUrl: `https://www.roblox.com/games/start?placeId=${meta.PlaytestPlaceId}`, gameUrl: `https://www.roblox.com/games/${meta.PlaytestPlaceId}`,
+    universeId: 3003, placeId: meta.PlaytestPlaceId, ownExperience: false, serversRestarted: true, warnings: [], ...more,
+});
+
+/** A playtest job as OmniBloxRoutes.JobView writes it: running, in its first moments, unless told otherwise. */
+const playtestJob = (more: any = {}) => ({
+    id: 'job-1', gameId: meta.Building, title: 'Candy Factory Tycoon', asked: 'latest', fresh: false, state: 'running', stage: 'build', detail: null, percent: 0,
+    build: null, objects: null, upload: null, canCancel: true, elapsedMs: 200, stageMs: 200, idleMs: 0, stages: [{ stage: 'build', ms: 200 }], error: null, result: null, ...more,
+});
+const MB = 1024 * 1024;
+/** The same job at each point of a slow trip. */
+const TRIP = {
+    building: playtestJob({ percent: 14, objects: { done: 1204, total: 3310 }, elapsedMs: 6200, stageMs: 6200, stages: [{ stage: 'build', ms: 6200 }] }),
+    sending: playtestJob({
+        stage: 'upload', percent: 61, build: 'r2', objects: { done: 3310, total: 3310 },
+        upload: { sent: 8.7 * MB, total: 20.7 * MB, attempt: 1, maxAttempts: 4, bytesPerSecond: 1.2 * MB, problem: null },
+        elapsedMs: 24_300, stageMs: 7300, stages: [{ stage: 'build', ms: 16_800 }, { stage: 'experience', ms: 200 }, { stage: 'upload', ms: 7300 }],
+    }),
+    stuck: playtestJob({
+        stage: 'upload', percent: 44, build: 'r2', objects: { done: 3310, total: 3310 },
+        upload: { sent: 1.9 * MB, total: 20.7 * MB, attempt: 2, maxAttempts: 4, bytesPerSecond: 90_000, problem: 'Roblox answered 503 ServiceUnavailable' },
+        elapsedMs: 96_000, stageMs: 48_000, idleMs: 41_000, stages: [{ stage: 'build', ms: 16_800 }, { stage: 'experience', ms: 200 }, { stage: 'upload', ms: 31_000 }, { stage: 'process', ms: 1000 }, { stage: 'upload', ms: 47_000 }],
+    }),
+    failed: playtestJob({
+        state: 'failed', stage: 'upload', percent: 40, build: 'r2', objects: { done: 3310, total: 3310 }, canCancel: false,
+        upload: { sent: 0, total: 20.7 * MB, attempt: 1, maxAttempts: 4, bytesPerSecond: null, problem: null },
+        elapsedMs: 17_900, stageMs: 900, stages: [{ stage: 'build', ms: 16_800 }, { stage: 'experience', ms: 200 }, { stage: 'upload', ms: 900 }],
+        error: 'Roblox did not take the build: /universes/v1/3003/places/4004/versions → 401 Unauthorized: User unauthorized to update place.',
+    }),
+    done: playtestJob({
+        state: 'done', stage: 'restart', percent: 100, build: 'r2', objects: { done: 3310, total: 3310 }, canCancel: false,
+        upload: { sent: 20.7 * MB, total: 20.7 * MB, attempt: 1, maxAttempts: 4, bytesPerSecond: null, problem: null },
+        elapsedMs: 38_000, stages: [{ stage: 'build', ms: 16_800 }, { stage: 'experience', ms: 200 }, { stage: 'upload', ms: 17_000 }, { stage: 'process', ms: 3000 }, { stage: 'restart', ms: 1000 }],
+        result: playtestResult('r2'),
+    }),
+};
 
 async function mockApi(page: Page, options: MockOptions = {}) {
     const rank = options.rank ?? 5;
@@ -43,14 +89,19 @@ async function mockApi(page: Page, options: MockOptions = {}) {
         roblox: { Connected: false, Account: null, CreatorUserId: 42, CreatorGroupId: null, Pending: null, LastError: null, Waiting: [] } as any,
         /** The owner action the game page shows once one was started (GameActions: it finishes at once here). */
         ownerAction: null as any,
+        /** The playtest job the server holds; tests replace it to move it along. */
+        playtest: null as any,
+        playtests: 0,
     };
     const robloxAccount = (method: string) => ({ UserId: 42, Name: 'StudioOwner', Method: method, ConnectedUtc: meta.NowUtc, VerifiedUtc: meta.NowUtc });
     state.overview.OwnerTasks.unshift(...(options.extraTasks ?? []));
     options.patchOverview?.(state.overview);
 
-    await page.clock.setFixedTime(NOW);
-    await page.routeWebSocket('wss://klive.dev/**', () => {});
-    await page.route(`${apiOrigin}/**`, async route => {
+    // On the context, so that a tab a page opens (Play) talks to the same server.
+    const context = page.context();
+    await context.clock.setFixedTime(NOW);
+    await context.routeWebSocket('wss://klive.dev/**', () => {});
+    await context.route(`${apiOrigin}/**`, async route => {
         const request = route.request();
         const url = new URL(request.url());
         const path = url.pathname;
@@ -87,7 +138,13 @@ async function mockApi(page: Page, options: MockOptions = {}) {
                 return json(detail);
             }
             case '/omniblox/game/media': return file(`media/${p.get('id')}/${p.get('file')}`, 'image/png');
-            case '/omniblox/game/render': return file(`render/${p.get('id')}-${(p.get('view') ?? '').replace(':', '-')}.png`, 'image/png');
+            case '/omniblox/game/render':
+            case '/omniblox/game/map': {
+                const instead = await options.world?.(path, p.get('view'));
+                if (instead) return json({ error: instead.error }, instead.status);
+                if (path === '/omniblox/game/map') return fixture(`map-${p.get('id')}`);
+                return file(`render/${p.get('id')}-${(p.get('view') ?? '').replace(':', '-')}.png`, 'image/png');
+            }
             case '/omniblox/game/live': {
                 const name = `live-${p.get('id')}`;
                 if (!existsSync(`${FIXTURES}${name}.json`)) return json({ Live: null });
@@ -98,7 +155,6 @@ async function mockApi(page: Page, options: MockOptions = {}) {
             }
             case '/omniblox/game/cycle': return fixture(`cycle-${p.get('id')}-${p.get('cycle')}`);
             case '/omniblox/game/cycle/image': return file(`cycle/${p.get('id')}/${p.get('cycle')}/${p.get('file')}`, 'image/png');
-            case '/omniblox/game/map': return fixture(`map-${p.get('id')}`);
             case '/omniblox/game/files': return fixture(`files-${p.get('id')}`);
             case '/omniblox/game/file': {
                 const contents = existsSync(`${FIXTURES}filecontents-${p.get('id')}.json`) ? load(`filecontents-${p.get('id')}`) : {};
@@ -181,12 +237,22 @@ async function mockApi(page: Page, options: MockOptions = {}) {
             }
             case '/omniblox/games/reject': return json({ ok: true, gate: body?.gate });
             case '/omniblox/games/playtest': {
-                const place = meta.PlaytestPlaceId;
-                return json({
-                    ok: true, build: body?.build === 'latest' ? 'r2' : body?.build, version: 5, reused: false,
-                    joinUrl: `https://www.roblox.com/games/start?placeId=${place}`, gameUrl: `https://www.roblox.com/games/${place}`,
-                    universeId: 3003, placeId: place, ownExperience: false, serversRestarted: true, warnings: [],
-                });
+                if (options.oldPlaytestServer) return json(playtestResult(body?.build));
+                if (state.playtest?.state === 'running') return json({ ok: true, joined: true, job: state.playtest });
+                const steps = options.playtest ?? [playtestJob(), { ...TRIP.done, result: playtestResult(body?.build) }];
+                const id = `job-${++state.playtests}`;
+                state.playtest = { ...steps[0], id, gameId: body?.gameId, asked: body?.build, fresh: body?.fresh, next: steps.slice(1) };
+                return json({ ok: true, joined: false, job: state.playtest });
+            }
+            case '/omniblox/games/playtest/progress': {
+                if (options.oldPlaytestServer) return json({ error: 'Not found' }, 404);
+                const job = state.playtest;
+                if (job?.next?.length && job.state === 'running') state.playtest = { ...job, ...job.next[0], id: job.id, asked: job.asked, fresh: job.fresh, next: job.next.slice(1) };
+                return json({ job: state.playtest });
+            }
+            case '/omniblox/games/playtest/cancel': {
+                if (state.playtest?.state === 'running') state.playtest = { ...state.playtest, state: 'cancelled', canCancel: false, next: [] };
+                return json({ ok: true, cancelled: true, job: state.playtest });
             }
             case '/omniblox/games/playtest/follow': return json({ ok: true, follow: body?.follow });
             case '/omniblox/games/steer': return json({ ok: true, directiveId: 'd3', resumed: false });
@@ -878,9 +944,125 @@ test('the brain keeps every step of recent cycles', async ({ page }) => {
     await shot(page, 'game-brain-log');
 });
 
+/** Roblox's own pages, which Play ends on. */
+const roblox = (context: BrowserContext) =>
+    context.route('https://www.roblox.com/**', route => route.fulfill({ status: 200, contentType: 'text/html', body: '<title>Roblox</title><p>Launching Roblox…</p>' }));
+
+test('the tab Play opens shows every step on the way, says when it stops moving, and ends in Roblox', async ({ page, context }) => {
+    const state = await mockApi(page, { playtest: [TRIP.building] });
+    await roblox(context);
+    await page.setViewportSize({ width: 1200, height: 860 });
+    await page.goto(`/schemery/omniblox/play/${meta.Building}?fresh=1`);
+    const at = (moment: any) => { state.playtest = { ...state.playtest, ...moment, id: 'job-1', next: [] }; };
+
+    await expect(page.getByRole('heading', { name: 'Candy Factory Tycoon' })).toBeVisible(BOOT);
+    await expect(page.getByTestId('obx-send-percent')).toHaveText('14%');
+    await expect(page.getByTestId('obx-send-build')).toContainText('1,204 of 3,310 objects placed');
+    await expect(page).toHaveTitle('14% · Candy Factory Tycoon');
+    expect(state.mutations.filter(m => m.path === '/omniblox/games/playtest').map(m => m.body)).toEqual([{ gameId: meta.Building, build: 'latest', fresh: true, track: true }]);
+    await expect(page).not.toHaveURL(/fresh/); // reloading must not start the saves over again
+    await shot(page, 'send-building', false);
+
+    at(TRIP.sending);
+    await expect(page.getByTestId('obx-send-upload')).toContainText('8.7 MB of 20.7 MB · 1.2 MB/s');
+    await expect(page.getByTestId('obx-send')).toContainText('about 10 s of sending left');
+    await expect(page.getByTestId('obx-send-build')).toContainText('3,310 objects placed');
+    await expect(page.getByTestId('obx-send-build')).toContainText('16 s');
+    await expect(page.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '61');
+    await expect(page.getByTestId('obx-send-stalled')).toHaveCount(0);
+    await shot(page, 'send-sending', false);
+
+    at(TRIP.stuck);
+    await expect(page.getByTestId('obx-send-stalled')).toContainText('Nothing has moved for 4');
+    await expect(page.getByTestId('obx-send-upload')).toContainText('Try 2 of 4 (Roblox answered 503 ServiceUnavailable)');
+    await expect(page.getByTestId('obx-send')).not.toContainText('of sending left');
+    await shot(page, 'send-stuck', false);
+
+    at(TRIP.done);
+    await expect(page).toHaveURL(new RegExp(`roblox\\.com/games/start\\?placeId=${meta.PlaytestPlaceId}`));
+    expect(state.playtests).toBe(1);
+});
+
+test('a playtest that fails says why and can be tried again; one on its way can be cancelled', async ({ page, context }) => {
+    const state = await mockApi(page, { playtest: [TRIP.building, TRIP.failed] });
+    await roblox(context);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/schemery/omniblox/play/${meta.Building}?build=r1`);
+    await expect(page.getByTestId('obx-send-error')).toContainText('User unauthorized to update place', BOOT);
+    await expect(page.getByTestId('obx-send-upload')).toHaveAttribute('data-state', 'failed');
+    expect(await pageOverflow(page)).toEqual([]);
+    await shot(page, 'send-failed-phone', false);
+
+    await page.getByTestId('obx-send-again').click();
+    await expect(page.getByTestId('obx-send-error')).toHaveCount(0);
+    await expect.poll(() => state.playtests).toBe(2);
+    await expect(page.getByTestId('obx-send-error')).toBeVisible();
+
+    state.playtest = null;
+    await page.getByTestId('obx-send-again').click();
+    await page.getByTestId('obx-send-cancel').click();
+    await expect(page.getByTestId('obx-sendpage')).toContainText('Cancelled before the build reached Roblox');
+    await expect(page.getByTestId('obx-send-error')).toHaveCount(0);
+});
+
+test('Play still works against a server from before playtest jobs', async ({ page, context }) => {
+    await mockApi(page, { oldPlaytestServer: true });
+    await roblox(context);
+    await page.goto(`/schemery/omniblox/play/${meta.Building}`);
+    await expect(page).toHaveURL(/roblox\.com\/games\/start/, BOOT);
+});
+
+test('with the new tab blocked, the Play panel sends the build itself and shows how far it is', async ({ page }) => {
+    const state = await mockApi(page, { playtest: [TRIP.sending] });
+    await page.addInitScript(() => { window.open = () => null; });
+    await page.setViewportSize({ width: 1400, height: 1000 });
+    await page.goto(`/schemery/omniblox/game/${meta.Building}?play=1`);
+    const sheet = page.getByTestId('obx-play');
+    await sheet.getByTestId('obx-play-roblox').click(BOOT);
+    await expect(sheet.getByTestId('obx-send-upload')).toContainText('8.7 MB of 20.7 MB');
+    await expect(sheet).toContainText('Your browser blocked the new tab');
+    await expect(sheet.getByTestId('obx-play-studio')).toBeDisabled();
+    await page.waitForTimeout(300);
+    await shot(page, 'play-sheet-sending', false);
+    state.playtest = { ...state.playtest, ...TRIP.done, id: 'job-1' };
+    await expect(sheet.getByTestId('obx-play-message')).toContainText('r2 is in Roblox (version 5). Your browser blocked the new tab: use Join.');
+    await expect(sheet.getByTestId('obx-send')).toHaveCount(0);
+});
+
+test('a world that cannot be drawn says why, and is asked for again on request', async ({ page }) => {
+    let answer: (() => void) | null = null;
+    let fail = true;
+    await mockApi(page, {
+        world: async path => {
+            if (fail) return { status: 503, error: path.endsWith('/map') ? 'The server was busy with other maps and pictures for too long; try again in a moment.' : 'The server is busy with other maps and pictures; try again in a moment.' };
+            if (path.endsWith('/render')) await new Promise<void>(resolve => { answer = resolve; });
+        },
+    });
+    await page.setViewportSize({ width: 1400, height: 1000 });
+    await page.goto(`/schemery/omniblox/game/${meta.Building}?tab=world`);
+    const world = page.getByRole('region', { name: 'World' });
+    await expect(world).toContainText('The server is busy with other maps and pictures; try again in a moment.', BOOT);
+    await expect(world).not.toContainText('Nothing to draw yet');
+    const report = page.getByTestId('obx-map-report');
+    await expect(report).toContainText('for too long; try again in a moment.');
+    await expect(page.getByRole('region', { name: 'Map plan' })).not.toContainText('No map plan yet');
+    await shot(page, 'world-failed', false);
+
+    fail = false;
+    await report.getByRole('button', { name: 'Try again' }).click();
+    await expect(report).toContainText('is the bar');
+    await world.getByRole('button', { name: 'Try again' }).click();
+    await expect(world).toContainText(/Drawing the world\s*[1-9] s/);
+    await shot(page, 'world-drawing', false);
+    await expect.poll(() => answer !== null).toBe(true);
+    answer!();
+    await expect(world.locator('.obx-frame img')).toBeVisible();
+    await expect(world).not.toContainText('Drawing the world');
+});
+
 test('playing a game mid-build: Roblox in one click, Studio, Follow and what playtests reported', async ({ page, context }) => {
     const state = await mockApi(page);
-    await context.route('https://www.roblox.com/**', route => route.fulfill({ status: 200, contentType: 'text/html', body: '<title>Roblox</title><p>Launching Roblox…</p>' }));
+    await roblox(context);
     await page.setViewportSize({ width: 1500, height: 1000 });
     await page.goto('/schemery/omniblox');
 
@@ -908,16 +1090,19 @@ test('playing a game mid-build: Roblox in one click, Studio, Follow and what pla
 
     const [tab] = await Promise.all([context.waitForEvent('page'), sheet.getByTestId('obx-play-roblox').click()]);
     await expect(tab).toHaveURL(new RegExp(`roblox\\.com/games/start\\?placeId=${meta.PlaytestPlaceId}`));
-    expect(state.mutations.find(m => m.path === '/omniblox/games/playtest')?.body).toEqual({ gameId: meta.Building, build: 'latest', fresh: false });
+    expect(state.mutations.find(m => m.path === '/omniblox/games/playtest')?.body).toEqual({ gameId: meta.Building, build: 'latest', fresh: false, track: true });
     await expect(sheet.getByTestId('obx-play-message')).toContainText('r2 is in Roblox (version 5).');
     await tab.close();
 
     await sheet.getByLabel('Build', { exact: true }).selectOption('r1');
     await sheet.getByLabel('Fresh saves').check();
     const [tab2] = await Promise.all([context.waitForEvent('page'), sheet.getByTestId('obx-play-roblox').click()]);
-    await expect.poll(() => state.mutations.filter(m => m.path === '/omniblox/games/playtest').at(-1)?.body).toEqual({ gameId: meta.Building, build: 'r1', fresh: true });
+    await expect(sheet.getByTestId('obx-send')).toBeVisible(); // from the click on, before the server has a job to tell about
+    await expect.poll(() => state.mutations.filter(m => m.path === '/omniblox/games/playtest').at(-1)?.body).toEqual({ gameId: meta.Building, build: 'r1', fresh: true, track: true });
     await expect(tab2).toHaveURL(/roblox\.com\/games\/start/); // closing it while it is being sent there can hang the browser
     await tab2.close();
+    await expect(sheet.getByTestId('obx-play-message')).toContainText('r1 is in Roblox');
+    expect(state.playtests).toBe(2); // the tab sent each once; the panel only watched
 
     await sheet.getByLabel('Build', { exact: true }).selectOption('latest');
     const [download] = await Promise.all([page.waitForEvent('download'), sheet.getByTestId('obx-play-studio').click()]);

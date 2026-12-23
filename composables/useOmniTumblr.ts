@@ -534,7 +534,10 @@ export function q(params: Record<string, string | number | null | undefined>): s
 
 // ─────────────────────────────── Media (authenticated blobs) ───────────────────────────────
 
-const mediaCache = new Map<string, Promise<string | null>>();
+/** A picture's object URL, or why there is none. */
+export interface MediaResult { url: string | null; error: string | null; status: number }
+
+const mediaCache = new Map<string, Promise<MediaResult>>();
 const MEDIA_CACHE_LIMIT = 240;
 
 /**
@@ -542,25 +545,35 @@ const MEDIA_CACHE_LIMIT = 240;
  * fetched as blobs and shown through object URLs (cached, oldest revoked past the limit).
  */
 export function loadMediaUrl(path: string): Promise<string | null> {
+    return loadMedia(path).then(media => media.url);
+}
+
+/** {@link loadMediaUrl}, saying what went wrong; `signal` gives up on a slow picture nobody is waiting for any more. */
+export function loadMedia(path: string, signal?: AbortSignal): Promise<MediaResult> {
     const cached = mediaCache.get(path);
     if (cached) return cached;
-    const promise = (async () => {
+    const promise = (async (): Promise<MediaResult> => {
         try {
-            const response = await RequestGETFromKliveAPI(path, false, false);
-            if (!response.ok) return null;
+            const response = await RequestGETFromKliveAPI(path, false, false, {}, signal);
+            if (!response.ok) {
+                const failed = await readResult(response);
+                return { url: null, error: failed.error, status: failed.status };
+            }
             const blob = await response.blob();
-            return URL.createObjectURL(blob);
+            return { url: URL.createObjectURL(blob), error: null, status: response.status };
         } catch {
-            return null;
+            return { url: null, error: 'The picture did not arrive whole.', status: 0 };
         }
     })();
     mediaCache.set(path, promise);
-    promise.then(url => { if (!url) mediaCache.delete(path); });
+    const drop = () => { if (mediaCache.get(path) === promise) mediaCache.delete(path); };
+    promise.then(media => { if (!media.url) drop(); });
+    signal?.addEventListener('abort', drop, { once: true });
     if (mediaCache.size > MEDIA_CACHE_LIMIT) {
         const oldest = mediaCache.keys().next().value as string;
         const stale = mediaCache.get(oldest);
         mediaCache.delete(oldest);
-        stale?.then(url => { if (url) URL.revokeObjectURL(url); });
+        stale?.then(({ url }) => { if (url) URL.revokeObjectURL(url); });
     }
     return promise;
 }
@@ -570,7 +583,7 @@ export function forgetMedia(prefix: string) {
         if (key.includes(prefix)) {
             const stale = mediaCache.get(key);
             mediaCache.delete(key);
-            stale?.then(url => { if (url) URL.revokeObjectURL(url); });
+            stale?.then(({ url }) => { if (url) URL.revokeObjectURL(url); });
         }
     }
 }

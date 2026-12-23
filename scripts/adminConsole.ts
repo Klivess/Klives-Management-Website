@@ -1036,6 +1036,13 @@ function wordScore(word: string, text: string): number {
   return Math.max(5, 40 - gaps);
 }
 
+/** Whether every typed word is in the command as typed, not only as letters in order ("case" is not in "From listing to purchase"). */
+export function hasTypedWords(query: string, command: Pick<AdminCommand, 'title' | 'keywords'>): boolean {
+  const title = command.title.toLowerCase();
+  const keywords = (command.keywords ?? '').toLowerCase();
+  return query.toLowerCase().split(/\s+/).filter(Boolean).every((word) => title.includes(word) || keywords.includes(word));
+}
+
 /**
  * Scores a command against what was typed. Every word must be found, in the title or failing that
  * in the keywords (worth less). Destinations and page actions edge out the per-service entries, and

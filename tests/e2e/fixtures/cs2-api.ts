@@ -8,10 +8,11 @@ import { dashboardTestOrigin, installDashboardApiMock, type DashboardRole } from
  * press a button and watch the page agree with what the server now says.
  *
  * Scenarios: 'normal' (the live situation: buying off, Steam login dead, one stuck relist), 'legacy' (a server from
- * before this page: no new routes or fields), 'starting' (the bot is still loading; gated routes answer 503).
+ * before this page: no new routes or fields), 'starting' (the bot is still loading; gated routes answer 503),
+ * 'failed' (the bot could not start; gated routes answer the same 503 for good).
  */
 
-export type Cs2Scenario = 'normal' | 'legacy' | 'starting';
+export type Cs2Scenario = 'normal' | 'legacy' | 'starting' | 'failed';
 
 export interface Cs2ApiMock {
   requestedPaths: string[];
@@ -35,7 +36,8 @@ async function fulfil(route: Route, payload: unknown, status = 200) {
 
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
-export async function installCs2ApiMock(page: Page, options: { scenario?: Cs2Scenario; role?: DashboardRole; holdPositions?: Promise<void> } = {}): Promise<Cs2ApiMock> {
+/** `holdPositions` keeps the analytics back until it settles; 'unreadable' then answers them with a 500. */
+export async function installCs2ApiMock(page: Page, options: { scenario?: Cs2Scenario; role?: DashboardRole; holdPositions?: Promise<void | 'unreadable'> } = {}): Promise<Cs2ApiMock> {
   const scenario = options.scenario ?? 'normal';
   const legacy = scenario === 'legacy';
   const now = Date.now();
@@ -98,10 +100,10 @@ export async function installCs2ApiMock(page: Page, options: { scenario?: Cs2Sce
   });
 
   const status = () => ({
-    startupState: scenario === 'starting' ? 'loading positions and scan history' : 'running',
+    startupState: scenario === 'starting' ? 'loading positions and scan history' : scenario === 'failed' ? 'failed to start: the CSFloat key was refused' : 'running',
     automationEnabled: true,
     startupMs: 49_000_000,
-    settings: scenario === 'starting' ? null : {
+    settings: scenario === 'starting' || scenario === 'failed' ? null : {
       ScanningEnabled: true, PurchasingEnabled: false, AutoManageRelists: true,
       Evaluation: {
         MinimumSteamRoiPercent: 888, MinimumRelistRoiPercent: 9, MinimumProfitPence: 10,
@@ -225,6 +227,7 @@ export async function installCs2ApiMock(page: Page, options: { scenario?: Cs2Sce
     const url = new URL(`https://klive.dev${path}`);
     const gated = url.pathname !== '/cs2arbitragebot/status';
     if (scenario === 'starting' && gated && url.pathname.startsWith('/cs2arbitragebot/')) return { status: 503, body: { error: 'CS2ArbitrageBot is still starting (loading positions and scan history).', pending: true } };
+    if (scenario === 'failed' && gated && url.pathname.startsWith('/cs2arbitragebot/')) return { status: 503, body: { error: 'CS2ArbitrageBot failed to start: the CSFloat key was refused', pending: true } };
     switch (url.pathname) {
       case '/cs2arbitragebot/status': return { status: 200, body: status() };
       case '/cs2arbitragebot/opportunities': return { status: 200, body: deals };
@@ -250,9 +253,9 @@ export async function installCs2ApiMock(page: Page, options: { scenario?: Cs2Sce
       if (!paths.some((p) => p.startsWith('/cs2arbitragebot/'))) { await route.fallback(); return; }
       mock.batchCalls.push(paths);
       mock.requestedPaths.push(...paths);
-      if (options.holdPositions && paths.some((p) => p.startsWith('/cs2arbitragebot/getscanalytics'))) await options.holdPositions;
+      const unreadable = options.holdPositions && paths.some((p) => p.startsWith('/cs2arbitragebot/getscanalytics')) && (await options.holdPositions) === 'unreadable';
       await fulfil(route, paths.map((path) => {
-        const answer = get(path);
+        const answer = unreadable && path.startsWith('/cs2arbitragebot/getscanalytics') ? { status: 500, body: { error: 'The purchase history could not be read.' } } : get(path);
         const statusCode = answer.status < 0 ? 404 : answer.status;
         return { path, status: statusCode, ok: statusCode < 300, contentType: 'application/json', body: answer.body ?? { error: 'Route not found' } };
       }));
@@ -315,7 +318,7 @@ export async function installCs2ApiMock(page: Page, options: { scenario?: Cs2Sce
   return mock;
 }
 
-export async function openCs2(page: Page, options: { scenario?: Cs2Scenario; role?: DashboardRole; path?: string; holdPositions?: Promise<void> } = {}): Promise<Cs2ApiMock> {
+export async function openCs2(page: Page, options: { scenario?: Cs2Scenario; role?: DashboardRole; path?: string; holdPositions?: Promise<void | 'unreadable'> } = {}): Promise<Cs2ApiMock> {
   const api = await installCs2ApiMock(page, options);
   const role = options.role ?? 'Klives';
   await page.context().addCookies([{ name: 'password', value: `e2e-${role.toLowerCase()}`, url: dashboardTestOrigin }]);

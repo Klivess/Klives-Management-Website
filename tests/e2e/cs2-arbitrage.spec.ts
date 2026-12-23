@@ -155,16 +155,93 @@ test.describe('CS2 Arbitrage console', () => {
     await page.keyboard.press('Control+K');
     const palette = page.getByTestId('cs2x-palette');
     await palette.getByTestId('palette-input').fill('vitality');
-    await expect(palette.getByTestId('palette-empty')).toHaveText('Reading positions…');
+    await expect(palette.getByTestId('palette-status')).toHaveText('Reading positions…');
     await page.keyboard.press('Enter');
-    await expect(palette.getByTestId('palette-empty')).toContainText('the first match opens when they are in');
+    await expect(palette.getByTestId('palette-status')).toContainText('the first match opens when they are in');
     // Typing something else takes the first Enter back.
     await palette.getByTestId('palette-input').fill('censored');
-    await expect(palette.getByTestId('palette-empty')).toHaveText('Reading positions…');
+    await expect(palette.getByTestId('palette-status')).toHaveText('Reading positions…');
     await page.keyboard.press('Enter');
     release();
     await expect(palette).toHaveCount(0);
     await expect(page.getByTestId('cs2x-sheet')).toContainText('Sticker | Censored (Foil)');
+  });
+
+  test('while the positions are read, Enter on a loose match waits and Enter on a command runs it', async ({ page }) => {
+    let release = () => {};
+    const holdPositions = new Promise<void>((resolve) => { release = resolve; });
+    const api = await openCs2(page, { holdPositions });
+    const palette = page.getByTestId('cs2x-palette');
+    const status = palette.getByTestId('palette-status');
+    const scans = () => api.posts.filter((p) => p.path === '/cs2arbitragebot/scanNow').length;
+
+    // A command that has the typed word in it runs at once.
+    await page.keyboard.press('Control+K');
+    await palette.getByTestId('palette-input').fill('scan');
+    await expect(status).toHaveText('Reading positions…');
+    await page.keyboard.press('Enter');
+    await expect(palette).toHaveCount(0);
+    await expect.poll(scans).toBe(1);
+
+    // "scar" is in "Scan the market now" only as letters in order.
+    await page.keyboard.press('Control+K');
+    await palette.getByTestId('palette-input').fill('scar');
+    await expect(palette.getByTestId('cmd-scan')).toBeVisible();
+    await expect(status).toHaveText('Reading positions…');
+    await page.keyboard.press('Enter');
+    await expect(status).toContainText('the first match opens when they are in');
+
+    // As is "case" in "From listing to purchase"; the position wins once it is there.
+    await palette.getByTestId('palette-input').fill('case');
+    await expect(palette.getByTestId('cmd-go-funnel')).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(status).toContainText('the first match opens when they are in');
+    release();
+    await expect(palette).toHaveCount(0);
+    await expect(page.getByTestId('cs2x-sheet')).toContainText('Gamma 2 Case');
+    expect(scans()).toBe(1);
+  });
+
+  test('an arrow key on the empty palette list does not lose the kept Enter', async ({ page }) => {
+    let release = () => {};
+    const holdPositions = new Promise<void>((resolve) => { release = resolve; });
+    await openCs2(page, { holdPositions });
+    await page.keyboard.press('Control+K');
+    const palette = page.getByTestId('cs2x-palette');
+    await palette.getByTestId('palette-input').fill('vitality');
+    await expect(palette.getByTestId('palette-status')).toHaveText('Reading positions…');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await expect(palette.getByTestId('palette-status')).toContainText('the first match opens when they are in');
+    release();
+    await expect(palette).toHaveCount(0);
+    await expect(page.getByTestId('cs2x-sheet')).toContainText('Sticker | Vitality (Holo)');
+  });
+
+  test('a kept Enter runs nothing when the positions cannot be read', async ({ page }) => {
+    let fail = () => {};
+    const holdPositions = new Promise<'unreadable'>((resolve) => { fail = () => resolve('unreadable'); });
+    const api = await openCs2(page, { holdPositions });
+    await page.keyboard.press('Control+K');
+    const palette = page.getByTestId('cs2x-palette');
+    await palette.getByTestId('palette-input').fill('scar');
+    await page.keyboard.press('Enter');
+    await expect(palette.getByTestId('palette-status')).toContainText('the first match opens when they are in');
+    fail();
+    await expect(palette.getByTestId('palette-status')).toHaveCount(0);
+    await expect(palette.getByTestId('cmd-scan')).toBeVisible();
+    expect(api.posts.filter((p) => p.path === '/cs2arbitragebot/scanNow')).toEqual([]);
+  });
+
+  test('when the bot failed to start the palette does not wait for positions', async ({ page }) => {
+    await openCs2(page, { scenario: 'failed' });
+    await expect(page.getByTestId('cs2x-verdict')).toContainText('The bot failed to start.');
+    await page.keyboard.press('Control+K');
+    const palette = page.getByTestId('cs2x-palette');
+    await palette.getByTestId('palette-input').fill('vitality');
+    await expect(palette.getByTestId('palette-status')).toHaveText('Nothing matches.');
+    await page.keyboard.press('Enter');
+    await expect(palette.getByTestId('palette-status')).toHaveText('Nothing matches.');
   });
 
   test('a viewer sees the bot but none of the Klives-only controls', async ({ page }) => {

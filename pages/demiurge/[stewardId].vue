@@ -28,6 +28,7 @@
         </div>
 
         <div class="dmx-ws-head__actions">
+          <NuxtLink class="dmx-btn" :to="{ path: '/demiurge', query: { steward: stewardId } }"><DemiurgeIcon name="target" />Story</NuxtLink>
           <DemiurgeHistoryExport :steward-id="stewardId" />
           <template v-if="can.manage">
             <button v-if="steward.status === 'Active' || steward.status === 'Planning'" class="dmx-btn dmx-btn--stop" :disabled="actionBusy" title="Pause: stops the in-flight wake too" @click="runAction('pause')"><DemiurgeIcon name="pause" />Pause</button>

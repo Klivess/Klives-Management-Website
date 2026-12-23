@@ -87,7 +87,7 @@ async function setup(page: Page, count = 9, options: { startupResponses?: number
     await route.fallback();
   });
   for (let attempt = 0; attempt < 3; attempt++) {
-    await page.goto('/demiurge', { waitUntil:'domcontentloaded' });
+    await page.goto('/demiurge/board', { waitUntil:'domcontentloaded' });
     try { await expect(page.getByTestId('fleet-verdict')).toBeVisible({ timeout:20_000 }); break; }
     catch (e) { if (attempt === 2) throw e; } // the dev server's first compile can leave the page blank
   }
@@ -202,7 +202,7 @@ test('the palette jumps to a Steward', async ({ page }) => {
   await expect(palette).toBeVisible();
   await palette.getByLabel('Search Stewards, pages and actions').fill('tiktok');
   await page.keyboard.press('Enter');
-  await expect(page).toHaveURL(/\/demiurge\/steward-5$/);
+  await expect(page).toHaveURL(/\/demiurge\?steward=steward-5$/);
 });
 
 test('Enter in the palette before the Stewards are in opens the match once they are', async ({ page }) => {
@@ -217,7 +217,7 @@ test('Enter in the palette before the Stewards are in opens the match once they 
   await page.keyboard.press('Enter');
   await expect(status).toContainText('the first match opens when they are in');
   release();
-  await expect(page).toHaveURL(/\/demiurge\/steward-5$/);
+  await expect(page).toHaveURL(/\/demiurge\?steward=steward-5$/);
 });
 
 test('a phone gets the same board without sideways scrolling', async ({ page }, testInfo) => {

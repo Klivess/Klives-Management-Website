@@ -69,7 +69,7 @@ test('sleeping computers preserve their setup and resume explicitly', async ({ p
   const { resumeCalls } = await computers(page);
   // A Steward whose ID starts with "computers" is still a workspace, not the fleet page.
   const nav = page.getByRole('navigation', { name: 'Demiurge sections' });
-  await expect(nav.getByRole('link', { name: 'Operations', exact: true })).toHaveClass(/active/);
+  await expect(nav.getByRole('link', { name: 'Map', exact: true })).toHaveClass(/active/);
   await expect(nav.getByRole('link', { name: 'Computers', exact: true })).not.toHaveClass(/active/);
   await expect(page.getByText('Sleeping — installed apps and files are preserved.')).toBeVisible();
   await expect(page.locator('.live-desktop')).toHaveCount(0);

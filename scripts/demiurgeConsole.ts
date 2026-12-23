@@ -69,7 +69,7 @@ export function fleetVerdict(snapshot: OverviewSnapshot | null, cacheHalt: DmCac
     return {
       tone: 'work', icon: 'zap',
       headline: `${working.length} of ${live.length} ${plural(live.length, 'Steward')} working`,
-      sub: `${agents} ${plural(agents, 'agent')} mid-turn${halted ? ` · ${halted} halted` : ''}${needText}`,
+      sub: `${agents} ${plural(agents, 'agent')} at work${halted ? ` · ${halted} halted` : ''}${needText}`,
     };
   }
   if (halted === live.length) {

@@ -290,7 +290,7 @@ test('the shell links every Demiurge section', async ({ page }) => {
   await workspace(page);
   await page.goto('/demiurge/playbooks');
   const nav = page.getByRole('navigation', { name: 'Demiurge sections' });
-  for (const [name, path] of [['Computers', '/demiurge/computers'], ['Accounts', '/demiurge/accounts'], ['Analytics', '/demiurge/analytics'], ['Costs', '/demiurge/cost-simulator'], ['Operations', '/demiurge']] as const) {
+  for (const [name, path] of [['Computers', '/demiurge/computers'], ['Accounts', '/demiurge/accounts'], ['Analytics', '/demiurge/analytics'], ['Costs', '/demiurge/cost-simulator'], ['List', '/demiurge/board'], ['Map', '/demiurge']] as const) {
     await nav.getByRole('link', { name, exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`${path.replace(/\//g, '\\/')}$`));
   }

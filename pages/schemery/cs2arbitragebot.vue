@@ -179,7 +179,7 @@
       </template>
     </CS2Dialog>
 
-    <CS2Palette :open="paletteOpen" :commands="commands" @close="paletteOpen = false" />
+    <CS2Palette :open="paletteOpen" :commands="commands" :loading="positionsComing" @close="paletteOpen = false" />
     <CS2SettingsDrawer :open="settingsOpen" @close="settingsOpen = false" @saved="refreshFast()" />
 
     <Teleport to="body">
@@ -425,6 +425,8 @@ async function jump(section: string) {
 }
 
 // ── palette ──
+/** The positions have not been read yet and nothing says they cannot be. */
+const positionsComing = computed(() => !analytics.value && !zoneError('analytics') && (!accessReady.value || allowed.value.read));
 const commands = computed<Cs2Command[]>(() => {
   const list: Cs2Command[] = [];
   if (allowed.value.scan) list.push({ id: 'scan', group: 'Actions', icon: 'radar', title: 'Scan the market now', keywords: 'sweep structural', run: () => scanNow() });

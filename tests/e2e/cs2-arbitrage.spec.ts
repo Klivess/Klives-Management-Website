@@ -148,6 +148,25 @@ test.describe('CS2 Arbitrage console', () => {
     await expect(page.getByTestId('cs2x-sheet')).toContainText('Sticker | Censored (Foil)');
   });
 
+  test('Enter in the palette before the positions are in opens the match once they are', async ({ page }) => {
+    let release = () => {};
+    const holdPositions = new Promise<void>((resolve) => { release = resolve; });
+    await openCs2(page, { holdPositions });
+    await page.keyboard.press('Control+K');
+    const palette = page.getByTestId('cs2x-palette');
+    await palette.getByTestId('palette-input').fill('vitality');
+    await expect(palette.getByTestId('palette-empty')).toHaveText('Reading positions…');
+    await page.keyboard.press('Enter');
+    await expect(palette.getByTestId('palette-empty')).toContainText('the first match opens when they are in');
+    // Typing something else takes the first Enter back.
+    await palette.getByTestId('palette-input').fill('censored');
+    await expect(palette.getByTestId('palette-empty')).toHaveText('Reading positions…');
+    await page.keyboard.press('Enter');
+    release();
+    await expect(palette).toHaveCount(0);
+    await expect(page.getByTestId('cs2x-sheet')).toContainText('Sticker | Censored (Foil)');
+  });
+
   test('a viewer sees the bot but none of the Klives-only controls', async ({ page }) => {
     await openCs2(page, { role: 'Guest' });
     await expect(page.getByTestId('cs2x-verdict')).toContainText('Watching, not buying');

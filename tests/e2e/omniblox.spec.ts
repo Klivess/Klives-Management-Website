@@ -493,10 +493,11 @@ test('games, session and key on different accounts: the split is spelled out, wi
 // ─────────────────────────────── a game ───────────────────────────────
 
 test('a tested build waits for the owner: play it, sign it off or ask for changes; then the launch', async ({ page }) => {
-    let gate: 'build' | 'launch' = 'build';
     const state = await mockApi(page, {
         patchGame: (id, detail) => {
             if (id !== meta.Building || !detail.Game) return;
+            // As on the server, only a signed-off build moves on to the launch gate.
+            const gate = state.mutations.some(m => m.path === '/omniblox/games/approve' && m.body?.gate === 'build') ? 'launch' : 'build';
             const g = detail.Game;
             g.Stage = 'Launch';
             g.WaitingReason = gate === 'build' ? `waiting for you to play r${g.Build.Revision} and sign it off` : 'waiting for your launch approval';
@@ -529,7 +530,9 @@ test('a tested build waits for the owner: play it, sign it off or ask for change
     await card.getByRole('button', { name: 'Send to the builder' }).click();
     await expect.poll(() => state.mutations.find(m => m.path === '/omniblox/games/reject')?.body)
         .toEqual({ gameId: meta.Building, gate: 'build', note: 'The first dropper costs more than players start with.', backToBuild: true });
-    gate = 'launch';
+    // The form closes and the build still waits for its sign-off.
+    await expect(card.getByLabel('What to change')).toHaveCount(0);
+    await expect(card).toContainText('Gate 1 of 2');
     await card.getByTestId('obx-gate-approve').click();
     await expect.poll(() => state.mutations.find(m => m.path === '/omniblox/games/approve')?.body).toEqual({ gameId: meta.Building, gate: 'build' });
 

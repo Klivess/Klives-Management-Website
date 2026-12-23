@@ -328,6 +328,8 @@ test('people map: names, a legend that filters, a hover card, find, pick, likene
     // The same people as a list, and the whole view survives a reload from its link.
     await page.getByTestId('map-as-list').click();
     await expect(page.getByTestId('map-list').locator('tbody tr')).toHaveCount(4);
+    // The list is drawn a moment before the router has put it in the link.
+    await expect(page).toHaveURL(/as=list/);
     const url = new URL(page.url());
     await loadPage(page, url.pathname + url.search);
     await expect(page.getByTestId('map-list').locator('tbody tr')).toHaveCount(4, BOOT);

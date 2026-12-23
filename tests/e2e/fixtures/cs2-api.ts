@@ -35,7 +35,7 @@ async function fulfil(route: Route, payload: unknown, status = 200) {
 
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
-export async function installCs2ApiMock(page: Page, options: { scenario?: Cs2Scenario; role?: DashboardRole } = {}): Promise<Cs2ApiMock> {
+export async function installCs2ApiMock(page: Page, options: { scenario?: Cs2Scenario; role?: DashboardRole; holdPositions?: Promise<void> } = {}): Promise<Cs2ApiMock> {
   const scenario = options.scenario ?? 'normal';
   const legacy = scenario === 'legacy';
   const now = Date.now();
@@ -250,6 +250,7 @@ export async function installCs2ApiMock(page: Page, options: { scenario?: Cs2Sce
       if (!paths.some((p) => p.startsWith('/cs2arbitragebot/'))) { await route.fallback(); return; }
       mock.batchCalls.push(paths);
       mock.requestedPaths.push(...paths);
+      if (options.holdPositions && paths.some((p) => p.startsWith('/cs2arbitragebot/getscanalytics'))) await options.holdPositions;
       await fulfil(route, paths.map((path) => {
         const answer = get(path);
         const statusCode = answer.status < 0 ? 404 : answer.status;
@@ -314,7 +315,7 @@ export async function installCs2ApiMock(page: Page, options: { scenario?: Cs2Sce
   return mock;
 }
 
-export async function openCs2(page: Page, options: { scenario?: Cs2Scenario; role?: DashboardRole; path?: string } = {}): Promise<Cs2ApiMock> {
+export async function openCs2(page: Page, options: { scenario?: Cs2Scenario; role?: DashboardRole; path?: string; holdPositions?: Promise<void> } = {}): Promise<Cs2ApiMock> {
   const api = await installCs2ApiMock(page, options);
   const role = options.role ?? 'Klives';
   await page.context().addCookies([{ name: 'password', value: `e2e-${role.toLowerCase()}`, url: dashboardTestOrigin }]);

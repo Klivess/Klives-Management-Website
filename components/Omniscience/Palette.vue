@@ -3,7 +3,7 @@
         <div class="omx-palette-input">
             <OmniscienceIcon name="search" />
             <input ref="input" v-model="text" type="text" placeholder="A name, a handle, a fact, or what you want to do" aria-label="Find" autocomplete="off" spellcheck="false"
-                   @keydown.down.prevent="move(1)" @keydown.up.prevent="move(-1)" @keydown.enter.prevent="enter(cursor)" />
+                   @keydown.down.prevent="move(1)" @keydown.up.prevent="move(-1)" @keydown.enter.prevent="enter()" />
             <span v-if="searching" class="omx-dot busy"></span>
             <span class="omx-kbd">Esc</span>
         </div>
@@ -11,7 +11,7 @@
             <template v-for="group in groups" :key="group.title">
                 <div class="omx-palette-group">{{ group.title }}</div>
                 <button v-for="item in group.items" :key="item.key" class="omx-cmd" :class="{ cursor: item.index === cursor }" type="button" :data-index="item.index"
-                        @mousemove="cursor = item.index" @click="runAt(item.index)">
+                        @mousemove="point(item.index)" @click="runAt(item.index)">
                     <span v-if="item.person" class="omx-avatar">{{ omxInitials(item.title) }}</span>
                     <OmniscienceIcon v-else :name="item.icon" />
                     <span class="omx-cmd-main"><strong>{{ item.title }}</strong><small v-if="item.sub">{{ item.sub }}</small></span>
@@ -102,10 +102,10 @@ function runAt(i: number) {
     else if (text.value.trim()) { close(); omx.go('ask', { q: text.value.trim(), mode: 'find' }); }
 }
 
-const { pick, enter, note } = usePaletteEnter({
+const { pick, point, enter, note } = usePaletteEnter({
     open: () => true, query: () => text.value, names: 'people and facts',
     // A search that fails still leaves "Search the messages".
-    loading: () => searching.value, ready: () => true, rows: () => flat.value, run: runAt,
+    loading: () => searching.value, ready: () => true, rows: () => flat.value, active: cursor, run: runAt,
 });
 
 watch(text, value => {

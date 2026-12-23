@@ -18,7 +18,7 @@
                 role="option"
                 :aria-selected="flat[active]?.id === cmd.id"
                 :data-testid="`cmd-${cmd.id}`"
-                @mouseenter="active = flat.indexOf(cmd)"
+                @mousemove="point(flat.indexOf(cmd))"
                 @click="run(cmd)"
               >
                 <CS2Icon :name="cmd.icon" /><span class="cs2x-truncate">{{ cmd.title }}</span><span v-if="cmd.hint" class="cs2x-palette__hint">{{ cmd.hint }}</span>
@@ -85,14 +85,14 @@ function move(step: number) {
   active.value = next;
   pick();
 }
-const { pick, enter, note } = usePaletteEnter({
+const { pick, point, enter, note } = usePaletteEnter({
   open: () => props.open, query: () => query.value, names: 'positions',
-  loading: () => props.loading, ready: () => props.ready, rows: () => flat.value, run: (index) => run(flat.value[index]),
+  loading: () => props.loading, ready: () => props.ready, rows: () => flat.value, active, run: (index) => run(flat.value[index]),
 });
 function onKey(event: KeyboardEvent) {
   if (event.key === 'Escape') { event.preventDefault(); emit('close'); }
   else if (event.key === 'ArrowDown') { event.preventDefault(); move(1); }
   else if (event.key === 'ArrowUp') { event.preventDefault(); move(-1); }
-  else if (event.key === 'Enter') { event.preventDefault(); enter(active.value); }
+  else if (event.key === 'Enter') { event.preventDefault(); enter(); }
 }
 </script>

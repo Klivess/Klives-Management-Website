@@ -74,10 +74,8 @@ watch(() => props.open, async open => {
 watch(query, () => { selected.value = 0; armed.value = null; });
 
 function select(index: number) {
-  if (selected.value === index) return;
-  selected.value = index;
-  pick();
-  armed.value = null;
+  if (selected.value !== index) armed.value = null;
+  point(index);
 }
 
 async function move(to: number) {
@@ -101,15 +99,15 @@ function run(index: number) {
   void command.run();
 }
 
-const { pick, enter, note } = usePaletteEnter({
+const { pick, point, enter, note } = usePaletteEnter({
   open: () => props.open, query: () => query.value, names: 'blogs and posts',
-  loading: () => props.loading, ready: () => props.ready, rows: () => results.value, run,
+  loading: () => props.loading, ready: () => props.ready, rows: () => results.value, active: selected, run,
 });
 
 function onKey(event: KeyboardEvent) {
   if (event.key === 'ArrowDown') { event.preventDefault(); void move(selected.value + 1); }
   else if (event.key === 'ArrowUp') { event.preventDefault(); void move(selected.value - 1); }
-  else if (event.key === 'Enter') { event.preventDefault(); enter(selected.value); }
+  else if (event.key === 'Enter') { event.preventDefault(); enter(); }
   else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); if (armed.value) armed.value = null; else emit('close'); }
   else if (event.key === 'Tab') event.preventDefault();
 }

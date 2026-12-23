@@ -12,7 +12,7 @@
           <template v-for="group in groups" :key="group.name">
             <div class="msx-palette__group">{{ group.name }}</div>
             <button v-for="item in group.items" :key="item.id" class="msx-palette__item" type="button" role="option"
-                    :aria-selected="flat[active]?.id === item.id" :data-danger="item.danger || undefined" @mouseenter="active = flat.indexOf(item)" @click="run(item)">
+                    :aria-selected="flat[active]?.id === item.id" :data-danger="item.danger || undefined" @mousemove="point(flat.indexOf(item))" @click="run(item)">
               <MemeIcon :name="item.icon ?? 'chevron-right'" />
               <span class="msx-truncate">{{ item.title }}</span>
               <span v-if="item.hint" class="msx-palette__hint">{{ item.hint }}</span>
@@ -72,15 +72,15 @@ function run(item: MsCommand | undefined) {
   item.run();
 }
 
-const { pick, enter, note } = usePaletteEnter({
+const { pick, point, enter, note } = usePaletteEnter({
   open: () => props.open, query: () => query.value, names: 'sources',
-  loading: () => props.loading, ready: () => props.ready, rows: () => flat.value, run: index => run(flat.value[index]),
+  loading: () => props.loading, ready: () => props.ready, rows: () => flat.value, active, run: index => run(flat.value[index]),
 });
 
 function onKey(event: KeyboardEvent) {
   if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); emit('close'); }
   else if (event.key === 'ArrowDown') { event.preventDefault(); move(1); }
   else if (event.key === 'ArrowUp') { event.preventDefault(); move(-1); }
-  else if (event.key === 'Enter') { event.preventDefault(); enter(active.value); }
+  else if (event.key === 'Enter') { event.preventDefault(); enter(); }
 }
 </script>

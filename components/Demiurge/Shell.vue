@@ -64,7 +64,7 @@
               role="option"
               :aria-selected="flatIndex(gi, ci) === paletteIndex"
               :data-active="flatIndex(gi, ci) === paletteIndex || undefined"
-              @mouseenter="paletteIndex = flatIndex(gi, ci)"
+              @mousemove="point(flatIndex(gi, ci))"
               @click="runCommand(cmd)"
             >
               <DemiurgeIcon :name="cmd.icon" />
@@ -222,14 +222,14 @@ function movePalette(step: number) {
   paletteIndex.value = next;
   pick();
 }
-const { pick, enter, note } = usePaletteEnter({
+const { pick, point, enter, note } = usePaletteEnter({
   open: () => paletteOpen.value, query: () => paletteQuery.value, names: 'Stewards',
-  loading: () => stewardsReading.value, ready: () => stewardsIn.value, rows: () => flat.value, run: index => runCommand(flat.value[index]),
+  loading: () => stewardsReading.value, ready: () => stewardsIn.value, rows: () => flat.value, active: paletteIndex, run: index => runCommand(flat.value[index]),
 });
 function onPaletteKey(e: KeyboardEvent) {
   if (e.key === 'ArrowDown') { e.preventDefault(); movePalette(1); }
   else if (e.key === 'ArrowUp') { e.preventDefault(); movePalette(-1); }
-  else if (e.key === 'Enter') { e.preventDefault(); enter(paletteIndex.value); }
+  else if (e.key === 'Enter') { e.preventDefault(); enter(); }
   else if (e.key === 'Escape') { e.preventDefault(); closePalette(); }
 }
 function onGlobalKey(e: KeyboardEvent) {

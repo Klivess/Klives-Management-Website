@@ -5,12 +5,12 @@
         <div class="twx-palette__input">
           <TripwiresIcon name="search" />
           <input ref="input" v-model="query" placeholder="Find a tripwire, copy a link, pause, export…" aria-label="Search"
-            @keydown.down.prevent="move(1)" @keydown.up.prevent="move(-1)" @keydown.enter.prevent="enter(cursor)" @keydown.esc.prevent="emit('close')" />
+            @keydown.down.prevent="move(1)" @keydown.up.prevent="move(-1)" @keydown.enter.prevent="enter()" @keydown.esc.prevent="emit('close')" />
           <span class="twx-kbd">Esc</span>
         </div>
         <ul class="twx-palette__list" role="listbox">
           <li v-for="(command, i) in results" :key="command.id" role="option" :aria-selected="i === cursor"
-            :class="{ 'twx-palette__item--on': i === cursor }" class="twx-palette__item" @mousemove="cursor = i" @click="run(command)">
+            :class="{ 'twx-palette__item--on': i === cursor }" class="twx-palette__item" @mousemove="point(i)" @click="run(command)">
             <span class="twx-palette__group">{{ command.group }}</span>
             <span class="twx-truncate">{{ command.title }}</span>
             <span v-if="command.hint" class="twx-kbd">{{ command.hint }}</span>
@@ -63,8 +63,8 @@ function run(command: TwCommand | undefined) {
   void command.run();
 }
 
-const { pick, enter, note } = usePaletteEnter({
+const { pick, point, enter, note } = usePaletteEnter({
   open: () => props.open, query: () => query.value, names: 'tripwires',
-  loading: () => props.loading, ready: () => props.ready, rows: () => results.value, run: index => run(results.value[index]),
+  loading: () => props.loading, ready: () => props.ready, rows: () => results.value, active: cursor, run: index => run(results.value[index]),
 });
 </script>

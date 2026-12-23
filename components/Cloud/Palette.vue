@@ -6,13 +6,13 @@
                     <label class="kcl-palette__input">
                         <KliveCloudIcon name="search" :size="16" />
                         <input ref="input" v-model="query" placeholder="Jump to a folder or file, or run an action…" aria-label="Search" autocomplete="off" spellcheck="false"
-                               @keydown.down.prevent="move(1)" @keydown.up.prevent="move(-1)" @keydown.enter.prevent="enter(active)" @keydown.esc.prevent="$emit('close')" />
+                               @keydown.down.prevent="move(1)" @keydown.up.prevent="move(-1)" @keydown.enter.prevent="enter()" @keydown.esc.prevent="$emit('close')" />
                         <span class="kcl-kbd">Esc</span>
                     </label>
                     <div class="kcl-palette__list" role="listbox">
                         <template v-for="(entry, i) in results" :key="entry.id">
                             <div v-if="i === 0 || results[i - 1].group !== entry.group" class="kcl-palette__group">{{ entry.group }}</div>
-                            <button class="kcl-palette__item" role="option" :aria-selected="i === active" :data-testid="`cmd-${entry.id}`" @mouseenter="active = i" @click="run(i)">
+                            <button class="kcl-palette__item" role="option" :aria-selected="i === active" :data-testid="`cmd-${entry.id}`" @mousemove="point(i)" @click="run(i)">
                                 <CloudGlyph v-if="entry.kind" :kind="entry.kind" :size="22" />
                                 <KliveCloudIcon v-else :name="entry.icon ?? 'command'" :size="15" />
                                 <span class="kcl-truncate">{{ entry.title }}</span>
@@ -96,8 +96,8 @@ function run(i: number) {
     cmd.run();
 }
 
-const { pick, enter, note } = usePaletteEnter({
+const { pick, point, enter, note } = usePaletteEnter({
     open: () => props.open, query: () => query.value, names: 'files',
-    loading: () => props.loading, ready: () => props.ready, rows: () => results.value, run,
+    loading: () => props.loading, ready: () => props.ready, rows: () => results.value, active, run,
 });
 </script>

@@ -7,14 +7,14 @@
         <div class="llx-palette__search">
           <LlmIcon name="search" />
           <input ref="input" v-model="query" class="llx-palette__input" placeholder="A service, a router, a tab, an action…" aria-label="Search"
-                 @keydown.down.prevent="move(1)" @keydown.up.prevent="move(-1)" @keydown.enter.prevent="enter(active)" @keydown.esc.prevent="$emit('close')" />
+                 @keydown.down.prevent="move(1)" @keydown.up.prevent="move(-1)" @keydown.enter.prevent="enter()" @keydown.esc.prevent="$emit('close')" />
           <span class="llx-kbd">Esc</span>
         </div>
         <ul class="llx-palette__list" role="listbox">
           <template v-for="(group, gi) in groups" :key="group.name">
             <li class="llx-palette__group" role="presentation">{{ group.name }}</li>
             <li v-for="item in group.items" :key="item.id" role="option" :aria-selected="item.index === active"
-                class="llx-palette__item" :data-danger="item.command.danger || undefined" @mousemove="active = item.index" @click="choose(item.index)">
+                class="llx-palette__item" :data-danger="item.command.danger || undefined" @mousemove="point(item.index)" @click="choose(item.index)">
               <LlmIcon :name="item.command.icon" />
               <span class="llx-truncate">{{ item.command.title }}</span>
               <span v-if="item.command.hint" class="llx-kbd">{{ item.command.hint }}</span>
@@ -67,9 +67,9 @@ function choose(index: number) {
   emit('close');
   void item.command.run();
 }
-const { pick, enter, note } = usePaletteEnter({
+const { pick, point, enter, note } = usePaletteEnter({
   open: () => props.open, query: () => query.value, names: 'services and routers',
-  loading: () => props.loading, ready: () => props.ready, rows: () => ranked.value.map(x => x.command), run: choose,
+  loading: () => props.loading, ready: () => props.ready, rows: () => ranked.value.map(x => x.command), active, run: choose,
 });
 watch(query, () => { active.value = 0; });
 watch(() => props.open, async open => {

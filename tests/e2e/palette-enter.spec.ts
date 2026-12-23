@@ -119,22 +119,25 @@ const CASES: Case[] = [
   },
 ];
 
+/** Opens a palette from the keyboard. The key only works once the page listens; pressed again it would close it, so look first. */
+async function openPalette(page: Page, selector: string) {
+  const palette = selector.startsWith('.') ? page.locator(selector) : page.getByTestId(selector);
+  const input = palette.locator('input').first();
+  await expect(async () => {
+    if (!await input.isVisible()) await page.keyboard.press('Control+k');
+    await expect(input).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 40_000 });
+  return { palette, input, status: palette.getByTestId('palette-status') };
+}
+
 for (const item of CASES) {
   test(`${item.name}: Enter before the names are in opens the match once they are`, async ({ page }) => {
     await page.setViewportSize({ width: 1500, height: 1000 });
     const release = await holdReads(page, ...item.hold);
     await item.open(page);
 
-    const palette = item.palette.startsWith('.') ? page.locator(item.palette) : page.getByTestId(item.palette);
-    const input = palette.locator('input').first();
-    // The key only works once the page listens; pressed again it would close the palette, so look first.
-    await expect(async () => {
-      if (!await input.isVisible()) await page.keyboard.press('Control+k');
-      await expect(input).toBeVisible({ timeout: 1_000 });
-    }).toPass({ timeout: 40_000 });
+    const { palette, input, status } = await openPalette(page, item.palette);
     await input.fill(item.type);
-
-    const status = palette.getByTestId('palette-status');
     await expect(status).toHaveText(`Reading ${item.names}…`);
     await page.keyboard.press('Enter');
     await expect(status).toHaveText(`Reading ${item.names}… the first match opens when they are in.`);
@@ -144,3 +147,88 @@ for (const item of CASES) {
     await expect(status).toHaveCount(0);
   });
 }
+
+test.describe('pointing at a row before the names are in', () => {
+  test('KliveMail: Enter runs the highlighted row the mouse is on', async ({ page }) => {
+    await page.setViewportSize({ width: 1500, height: 1000 });
+    const release = await holdReads(page, '/klivemail/mailboxes');
+    await openMail(page);
+    const { palette, input, status } = await openPalette(page, 'kml-palette');
+    await input.fill('st');
+    await expect(status).toHaveText('Reading addresses…');
+    await palette.getByTestId('cmd-search').hover();
+    await page.keyboard.press('Enter');
+    await expect(palette).toHaveCount(0);
+    await release();
+    await expect(page.getByTestId('kml-list-title')).toHaveText('Search');
+  });
+
+  test('Omniscience: Enter runs another row the mouse is on', async ({ page }) => {
+    await page.setViewportSize({ width: 1500, height: 1000 });
+    await holdReads(page, '/omniscience/workspace/search');
+    await openOmniscience(page);
+    const { palette, input, status } = await openPalette(page, 'omx-palette');
+    await input.fill('bo');
+    await expect(status).toHaveText('Reading people and facts…');
+    await palette.getByRole('button', { name: 'Ask: bo' }).hover();
+    await page.keyboard.press('Enter');
+    await expect(palette).toHaveCount(0);
+    await expect(page).toHaveURL(/view=ask/);
+    await expect(page).toHaveURL(/q=bo/);
+  });
+
+  test('KliveGames: Enter runs another row the mouse is on', async ({ page }) => {
+    await page.setViewportSize({ width: 1500, height: 1000 });
+    await holdReads(page, '/klivegames/overview');
+    await openGames(page);
+    const { palette, input, status } = await openPalette(page, '.kgx-palette');
+    // Both rows have these letters only in order.
+    await input.fill('srv');
+    await expect(status).toHaveText('Reading servers…');
+    const second = palette.getByRole('option').nth(1);
+    await expect(second).toContainText('Deploy a server');
+    await second.hover();
+    await page.keyboard.press('Enter');
+    await expect(palette).toHaveCount(0);
+    await expect(page.getByRole('dialog')).toBeVisible();
+  });
+
+  test('KliveMail: a list redrawn under a still pointer is no choice, so Enter still waits', async ({ page }) => {
+    await page.setViewportSize({ width: 1500, height: 1000 });
+    const release = await holdReads(page, '/klivemail/mailboxes');
+    await openMail(page);
+    const { palette, input, status } = await openPalette(page, 'kml-palette');
+    await input.fill('stray');
+    await palette.getByTestId('cmd-search').hover();
+    await input.fill('');
+    await expect(palette.getByRole('option').nth(3)).toBeVisible();
+    await input.fill('stray');
+    await expect(palette.getByRole('option')).toHaveCount(1);
+    await page.keyboard.press('Enter');
+    await expect(status).toContainText('the first match opens when they are in');
+    // Moving on the row that is highlighted already does not take the Enter back.
+    const row = (await palette.getByTestId('cmd-search').boundingBox())!;
+    await page.mouse.move(row.x + 40, row.y + row.height / 2);
+    await expect(status).toContainText('the first match opens when they are in');
+    await release();
+    await expect(palette).toHaveCount(0);
+    await expect(page.getByTestId('kml-list-title')).toHaveText('stray');
+  });
+
+  test('Omniscience: moving to another row takes back an Enter that waits', async ({ page }) => {
+    await page.setViewportSize({ width: 1500, height: 1000 });
+    const release = await holdReads(page, '/omniscience/workspace/search');
+    await openOmniscience(page);
+    const { palette, input, status } = await openPalette(page, 'omx-palette');
+    await input.fill('bo');
+    await expect(status).toHaveText('Reading people and facts…');
+    await page.keyboard.press('Enter');
+    await expect(status).toContainText('the first match opens when they are in');
+    await palette.getByRole('button', { name: 'Ask: bo' }).hover();
+    await expect(status).toHaveText('Reading people and facts…');
+    await release();
+    await expect(status).toHaveCount(0);
+    await expect(palette.getByRole('button', { name: /Bo Example/ }).first()).toBeVisible();
+    await expect(page.getByTestId('omx-dossier-name')).toHaveCount(0);
+  });
+});

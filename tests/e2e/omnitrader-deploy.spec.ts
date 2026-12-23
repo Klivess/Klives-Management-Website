@@ -110,6 +110,30 @@ test('a candidate deploys on the settings it was tested on', async ({ page }) =>
   expect(realErrors(state.errors), state.errors.join('\n')).toEqual([]);
 });
 
+test('a deployment that is created after the page was left does not open it again', async ({ page }) => {
+  await mockDeployApi(page);
+  let release = () => {};
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route('https://klive.dev/api/omnitrader/deployment/create**', async route => { await held; await route.fallback(); });
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.goto('/omnitrader/strategies?candidate=ac_trend');
+  await expect(page.getByTestId('dpl-plan')).toBeVisible(BOOT);
+  await page.getByTestId('dpl-plan-deploy').click();
+  const asked = page.waitForRequest(request => request.url().includes('/deployment/create') && request.method() === 'POST');
+  await page.getByTestId('dpl-confirm-deploy-go').click();
+  await asked;
+
+  // The dialog covers the menu, so leave as a link in the app does.
+  await page.evaluate(() => (window as any).useNuxtApp().$router.push('/omnitrader/research'));
+  await expect(page).toHaveURL(/\/omnitrader\/research/);
+  await expect(page.getByTestId('dpl-root')).toHaveCount(0);
+  const answered = page.waitForResponse(response => response.url().includes('/deployment/create') && response.request().method() === 'POST');
+  release();
+  await (await answered).finished();
+  await page.waitForTimeout(700);
+  await expect(page).toHaveURL(/\/omnitrader\/research/);
+});
+
 test('the Alpha Lab link opens a plan, and live is refused where it cannot work', async ({ page }) => {
   const state = await mockDeployApi(page);
   await page.setViewportSize({ width: 1440, height: 950 });

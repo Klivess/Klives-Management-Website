@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { V2_CONVERSATION, openKliveAgent } from './fixtures/kliveagent-api';
 
 /**
@@ -143,6 +143,59 @@ test('a new chat from the Library leaves the Library, in the link too', async ({
   await page.getByTestId('kax-new-chat').click();
   await expect(page.getByTestId('kax-hello')).toBeVisible();
   await expect(page).not.toHaveURL(/view=|conversation=/);
+});
+
+/** Sends a message whose answer waits for the returned function, which resolves once the answer is in. */
+async function sendHeld(page: Page) {
+  await openKliveAgent(page);
+  let release = () => {};
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route('https://klive.dev/kliveagent/chat', async route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    await held;
+    await route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*' }, json: { success: true, conversationId: route.request().postDataJSON().conversationId, response: 'Four.' } });
+  });
+  await page.getByTestId('kax-new-chat').click();
+  await expect(page).not.toHaveURL(/conversation=/);
+  await page.getByTestId('kax-input').fill('How many services run?');
+  const asked = page.waitForRequest(request => request.url().endsWith('/kliveagent/chat') && request.method() === 'POST');
+  await page.getByTestId('kax-send').click();
+  await asked;
+  return async () => {
+    const answered = page.waitForResponse(response => response.url().endsWith('/kliveagent/chat') && response.request().method() === 'POST');
+    release();
+    await (await answered).finished();
+  };
+}
+
+test('an answer that comes after the page was left does not open KliveAgent again', async ({ page }) => {
+  const answer = await sendHeld(page);
+  await page.locator('.vnav a[href="/klivecloud"]').click();
+  await expect(page.getByTestId('kcl-root')).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId('kax-root')).toHaveCount(0);
+  await answer();
+  // Long enough for the old page to have moved the address.
+  await page.waitForTimeout(700);
+  await expect(page).toHaveURL(/\/klivecloud$/);
+  await expect(page.getByTestId('kcl-root')).toBeVisible();
+});
+
+test('an answer that comes while the next page is still opening does not stop it', async ({ page }) => {
+  const answer = await sendHeld(page);
+  // Holds the move to the next page where its code would be loading.
+  await page.evaluate(() => {
+    const w = window as any;
+    const opened = new Promise<void>(resolve => { w.__open = resolve; });
+    w.useNuxtApp().$router.beforeResolve(() => { w.__opening = true; return opened; });
+  });
+  await page.locator('.vnav a[href="/klivecloud"]').click();
+  await page.waitForFunction(() => (window as any).__opening);
+  await expect(page.getByTestId('kax-root')).toBeVisible();
+  await answer();
+  await expect(page.getByTestId('kax-thread')).toContainText('Four.');
+  await page.evaluate(() => (window as any).__open());
+  await expect(page.getByTestId('kcl-root')).toBeVisible({ timeout: 30_000 });
+  await expect(page).toHaveURL(/\/klivecloud$/);
 });
 
 test('Insights reads the history once and labels the flat-fee model honestly', async ({ page }) => {

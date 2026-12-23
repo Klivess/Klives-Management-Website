@@ -30,7 +30,7 @@
                 :aria-selected="index === selected"
                 :data-danger="command.danger || undefined"
                 :data-testid="`dpl-cmd-${command.id}`"
-                @pointermove="selected = index"
+                @pointermove="point(index)"
                 @click="run(index)"
               >
                 <DeployIcon :name="command.icon" />
@@ -102,15 +102,15 @@ function run(index: number) {
   void command.run();
 }
 
-const { pick, enter, note } = usePaletteEnter({
+const { pick, point, enter, note } = usePaletteEnter({
   open: () => props.open, query: () => query.value, names: 'deployments and strategies',
-  loading: () => props.loading, ready: () => props.ready, rows: () => results.value, run,
+  loading: () => props.loading, ready: () => props.ready, rows: () => results.value, active: selected, run,
 });
 
 function onKey(event: KeyboardEvent) {
   if (event.key === 'ArrowDown') { event.preventDefault(); void move(selected.value + 1); }
   else if (event.key === 'ArrowUp') { event.preventDefault(); void move(selected.value - 1); }
-  else if (event.key === 'Enter') { event.preventDefault(); enter(selected.value); }
+  else if (event.key === 'Enter') { event.preventDefault(); enter(); }
   else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); emit('close'); }
   else if (event.key === 'Tab') event.preventDefault();
 }

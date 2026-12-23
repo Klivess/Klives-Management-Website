@@ -30,7 +30,7 @@
                 :aria-selected="index === selected"
                 :data-danger="command.danger || undefined"
                 :data-testid="`cmd-${command.id}`"
-                @pointermove="selected = index"
+                @pointermove="point(index)"
                 @click="run(index)"
               >
                 <PeopleIcon :name="command.icon" />
@@ -99,9 +99,9 @@ function run(index: number) {
   void command.run();
 }
 
-const { pick, enter, note } = usePaletteEnter({
+const { pick, point, enter, note } = usePaletteEnter({
   open: () => props.open, query: () => query.value, names: 'profiles',
-  loading: () => props.loading, ready: () => props.ready, rows: () => results.value, run,
+  loading: () => props.loading, ready: () => props.ready, rows: () => results.value, active: selected, run,
 });
 
 function onKey(event: KeyboardEvent) {
@@ -116,6 +116,6 @@ function onKey(event: KeyboardEvent) {
     void nextTick(() => list.value?.querySelector(`#pfx-cmd-${selected.value}`)?.scrollIntoView({ block: 'nearest' }));
     return;
   }
-  if (event.key === 'Enter') { event.preventDefault(); enter(selected.value); }
+  if (event.key === 'Enter') { event.preventDefault(); enter(); }
 }
 </script>

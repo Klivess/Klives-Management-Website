@@ -72,13 +72,13 @@
                         <div class="ask">
                             <span aria-hidden="true">⌕</span>
                             <input ref="paletteInput" v-model="paletteText" type="text" placeholder="A page, a person's name, a tactic…" aria-label="Search pages, people and tactics"
-                                   @keydown.down.prevent="move(1)" @keydown.up.prevent="move(-1)" @keydown.enter.prevent="enter(paletteIndex)" />
+                                   @keydown.down.prevent="move(1)" @keydown.up.prevent="move(-1)" @keydown.enter.prevent="enter()" />
                         </div>
                         <ul role="listbox">
                             <template v-for="section in sections" :key="section.title">
                                 <li class="head" role="presentation">{{ section.title }}</li>
                                 <li v-for="entry in section.items" :key="entry.to" role="option" :aria-selected="flat[paletteIndex] === entry"
-                                    :class="{ active: flat[paletteIndex] === entry }" @mouseenter="paletteIndex = flat.indexOf(entry)" @click="choose(entry)">
+                                    :class="{ active: flat[paletteIndex] === entry }" @mousemove="pointRow(flat.indexOf(entry))" @click="choose(entry)">
                                     <span v-if="entry.kind === 'person'" class="omni-avatar" aria-hidden="true">{{ initials(entry.label) }}</span>
                                     <span class="label">{{ entry.label }}</span><span class="group">{{ entry.group }}</span>
                                 </li>
@@ -314,12 +314,12 @@ function searchPeople(text: string) {
     }, 180);
 }
 
-const { pick, enter, note } = usePaletteEnter({
+const { pick, point: pointRow, enter, note } = usePaletteEnter({
     open: () => palette.value, query: () => paletteText.value, names: 'people and tactics',
     loading: () => searching.value || tacticsReading.value || (!status.value && !statusError.value),
     // Pages are always there, whatever could not be read.
     ready: () => true,
-    rows: () => flat.value.map(entry => ({ title: entry.label, keywords: entry.group })), run: index => choose(flat.value[index]),
+    rows: () => flat.value.map(entry => ({ title: entry.label, keywords: entry.group })), active: paletteIndex, run: index => choose(flat.value[index]),
 });
 
 // Opened before the engine had answered: read what it needs as soon as it has (at once, so the two reads leave no gap).

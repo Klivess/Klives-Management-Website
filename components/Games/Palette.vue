@@ -5,14 +5,14 @@
         <label class="kgx-palette__find">
           <GamesIcon name="search" />
           <input ref="box" v-model="query" placeholder="Jump to a server or run a command…" aria-label="Search commands" data-testid="palette-input"
-            @keydown.down.prevent="move(1)" @keydown.up.prevent="move(-1)" @keydown.enter.prevent="enter(active)" />
+            @keydown.down.prevent="move(1)" @keydown.up.prevent="move(-1)" @keydown.enter.prevent="enter()" />
           <span class="kgx-kbd">Esc</span>
         </label>
         <ul class="kgx-palette__list" role="listbox">
           <template v-for="(c, i) in results" :key="c.id">
             <li v-if="i === 0 || results[i - 1].group !== c.group" class="kgx-palette__group" role="presentation">{{ c.group }}</li>
             <li role="option" :aria-selected="i === active">
-              <button class="kgx-palette__item" :data-active="i === active || undefined" :disabled="c.disabled" :data-testid="`cmd-${c.id}`" @mouseenter="active = i" @click="run(c)">
+              <button class="kgx-palette__item" :data-active="i === active || undefined" :disabled="c.disabled" :data-testid="`cmd-${c.id}`" @mousemove="point(i)" @click="run(c)">
                 <GamesIcon :name="c.icon" /><span class="kgx-truncate">{{ c.title }}</span>
                 <span v-if="c.hint" class="kgx-palette__hint">{{ c.hint }}</span>
               </button>
@@ -58,9 +58,9 @@ function run(c: KgCommand | undefined) {
   emit('close');
   c.run();
 }
-const { pick, enter, note } = usePaletteEnter({
+const { pick, point, enter, note } = usePaletteEnter({
   open: () => props.open, query: () => query.value, names: 'servers',
-  loading: () => props.loading, ready: () => props.ready, rows: () => results.value, run: index => run(results.value[index]),
+  loading: () => props.loading, ready: () => props.ready, rows: () => results.value, active, run: index => run(results.value[index]),
 });
 
 watch(query, () => { active.value = 0; });

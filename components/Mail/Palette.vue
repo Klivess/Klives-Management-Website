@@ -15,7 +15,7 @@
             data-testid="kml-palette-input"
             @keydown.down.prevent="move(1)"
             @keydown.up.prevent="move(-1)"
-            @keydown.enter.prevent="enter(active)"
+            @keydown.enter.prevent="enter()"
             @keydown.esc.prevent="$emit('close')"
           />
           <kbd>Esc</kbd>
@@ -28,7 +28,7 @@
               role="option"
               :aria-selected="i === active"
               :data-testid="`cmd-${c.id}`"
-              @mousemove="active = i"
+              @mousemove="point(i)"
               @click="run(c)"
             >
               <MailIcon :name="c.icon" />
@@ -95,8 +95,8 @@ function run(command: MailCommand | undefined) {
   void command.run();
 }
 
-const { pick, enter, note } = usePaletteEnter({
+const { pick, point, enter, note } = usePaletteEnter({
   open: () => props.open, query: () => text.value, names: 'addresses',
-  loading: () => props.loading, ready: () => props.ready, rows: () => results.value, run: index => run(results.value[index]),
+  loading: () => props.loading, ready: () => props.ready, rows: () => results.value, active, run: index => run(results.value[index]),
 });
 </script>

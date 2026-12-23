@@ -109,6 +109,7 @@ export async function installCs2ApiMock(page: Page, options: { scenario?: Cs2Sce
         MinimumSteamRoiPercent: 888, MinimumRelistRoiPercent: 9, MinimumProfitPence: 10,
         // As the bot does: re-read from its settings, so a saved switch shows in the next status.
         ...(legacy ? {} : {
+          AllowSteamExit: settingValue('CS2ArbitrageAllowSteamExit') === 'true',
           RejectHighFailureSellers: settingValue('CS2ArbitrageRejectHighFailureSellers') === 'true',
           MaximumSellerFailureRate: Number(settingValue('CS2ArbitrageMaxSellerFailurePercent')) / 100,
           MinimumSellerTradesForFailureRate: Number(settingValue('CS2ArbitrageSellerFailureMinimumTrades')),
@@ -215,6 +216,7 @@ export async function installCs2ApiMock(page: Page, options: { scenario?: Cs2Sce
     { Name: 'CSFloatAPIKey', Type: 0, Sensitive: true, Value: '********', ParentServiceName: 'CS2ArbitrageBot', ParentServiceId: 'cs2' },
     // The seller failure-rate veto (a server from before it has neither the settings nor the status fields).
     ...(legacy ? [] : [
+      { Name: 'CS2ArbitrageAllowSteamExit', Type: 1, Sensitive: false, Value: 'true', ParentServiceName: 'CS2ArbitrageBot', ParentServiceId: 'cs2' },
       { Name: 'CS2ArbitrageRejectHighFailureSellers', Type: 1, Sensitive: false, Value: 'true', ParentServiceName: 'CS2ArbitrageBot', ParentServiceId: 'cs2' },
       { Name: 'CS2ArbitrageMaxSellerFailurePercent', Type: 2, Sensitive: false, Value: '5', ParentServiceName: 'CS2ArbitrageBot', ParentServiceId: 'cs2' },
       { Name: 'CS2ArbitrageSellerFailureMinimumTrades', Type: 2, Sensitive: false, Value: '20', ParentServiceName: 'CS2ArbitrageBot', ParentServiceId: 'cs2' },

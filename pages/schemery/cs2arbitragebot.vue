@@ -217,7 +217,7 @@ import CS2SettingsDrawer from '~/components/CS2/SettingsDrawer.vue';
 import { useCs2Console } from '~/composables/useCs2Console';
 import {
   balanceSeries, balanceSummary, cs2Attention, cs2Verdict, fmtAgo, fmtCents, fmtCompactCount, fmtCount, fmtDateTime, fmtGbp, fmtNumber,
-  fmtRoi, fmtSignedGbp, funnelDays, funnelTotals, isOpenPurchase, lastPurchaseAt, needsYou, openBook, stageMeta, steamExitOff, trackRecord,
+  fmtRoi, fmtSignedGbp, funnelDays, funnelTotals, isOpenPurchase, lastPurchaseAt, needsYou, openBook, stageMeta, steamExitDisabled, steamExitOff, trackRecord,
   type Cs2Attention, type Cs2Command, type Cs2Purchase, type Cs2StatusPosition,
 } from '~/scripts/cs2Arbitrage';
 
@@ -270,7 +270,8 @@ const chips = computed(() => {
   const list: { label: string; tone: string; title?: string }[] = [
     s.PurchasingEnabled ? { label: 'Auto-buy on', tone: 'ok' } : { label: 'Auto-buy off', tone: 'warn', title: 'PurchaseCSFloatArbitrageOpportunities is off: deals are found and logged, never bought' },
     { label: `Relist bar ${e.MinimumRelistRoiPercent ?? '—'}%`, tone: 'neutral', title: 'Minimum risk-adjusted return for the CSFloat relist exit' },
-    steamOff.value ? { label: `Steam exit off (bar ${e.MinimumSteamRoiPercent}%)`, tone: 'warn', title: 'The Steam exit bar is so high it never qualifies' } : { label: `Steam bar ${e.MinimumSteamRoiPercent ?? '—'}%`, tone: 'neutral' },
+    steamExitDisabled(s) ? { label: 'Steam exit off', tone: 'warn', title: 'Switched off in the bot settings: nothing is bought for or sold on the Steam Market' }
+      : steamOff.value ? { label: `Steam exit off (bar ${e.MinimumSteamRoiPercent}%)`, tone: 'warn', title: 'The Steam exit bar is so high it never qualifies' } : { label: `Steam bar ${e.MinimumSteamRoiPercent ?? '—'}%`, tone: 'neutral' },
     { label: s.AutoManageRelists === false ? 'Relists: advice only' : 'Relists managed', tone: 'neutral' },
   ];
   // Only said when it is off: the check is on by default, and off is the state worth noticing.

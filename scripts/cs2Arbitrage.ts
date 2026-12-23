@@ -936,10 +936,11 @@ export interface Cs2SettingMeta {
 export const CS2_SETTINGS: Record<string, Cs2SettingMeta> = {
   PerformCS2Scans: { group: 'Engine', order: 1, label: 'Scan the market', help: 'Run the live feed, sweeps and the hourly whole-market scan.' },
   PurchaseCSFloatArbitrageOpportunities: { group: 'Engine', order: 2, label: 'Buy automatically', help: 'Off = find and log only. On = buy what the exit model confirms, at once.' },
+  CS2ArbitrageAllowSteamExit: { group: 'Engine', order: 2.5, label: 'Allow Steam exit', help: 'Consider selling on the Steam Market. Off = nothing is bought for or sold on Steam, and items waiting on a Steam login are relisted instead.' },
   CS2ArbitrageAllowCSFloatRelistExit: { group: 'Engine', order: 3, label: 'Allow CSFloat relist exit', help: 'Consider reselling on CSFloat after trade protection (no Steam fee, no wallet conversion).' },
   CS2ArbitrageAlertOnUnboughtOpportunities: { group: 'Engine', order: 4, label: 'Alert on unbought deals', help: 'Discord message when a qualifying listing is skipped (caps, balance, rejected purchase).' },
   CS2ArbitrageMinimumRelistROIPercent: { group: 'Buying thresholds', order: 1, label: 'Relist exit: minimum return', suffix: '%', min: 0, help: "Risk-adjusted: after CSFloat's fee, how long it takes to sell, the 7-day lock before and the buyer's protection after." },
-  CS2ArbitrageMinimumSteamROIPercent: { group: 'Buying thresholds', order: 2, label: 'Steam exit: minimum return', suffix: '%', min: 0, help: "Risk-adjusted: after Steam fees, the conversion and the converters' 7-day hold. A very high value switches the Steam exit off." },
+  CS2ArbitrageMinimumSteamROIPercent: { group: 'Buying thresholds', order: 2, label: 'Steam exit: minimum return', suffix: '%', min: 0, help: "Risk-adjusted: after Steam fees, the conversion and the converters' 7-day hold. To turn the Steam exit off, use its switch under Engine." },
   CS2ArbitrageMinimumProfitPence: { group: 'Buying thresholds', order: 3, label: 'Minimum profit per trade', suffix: 'p', min: 0, help: 'Each trade needs a manual Steam accept — skip ones not worth it.' },
   CS2ArbitrageMinimumListingPriceCents: { group: 'Buying thresholds', order: 4, label: 'Ignore listings under', suffix: '¢ (USD)', min: 3, help: 'Feed price floor. Lower = more listings but the feed may not keep up.' },
   CS2ArbitrageMaximumListingPriceDollars: { group: 'Buying thresholds', order: 5, label: 'Ignore listings over', prefix: '$', min: 0, help: '0 = no absolute cap (the per-item balance share still applies).' },
@@ -969,5 +970,7 @@ export const CS2_SETTING_GROUPS: Cs2SettingMeta['group'][] = ['Engine', 'Buying 
 /** One entry in the console's command palette (Ctrl K). */
 export interface Cs2Command { id: string; title: string; group: string; icon: string; hint?: string; keywords?: string; run: () => void }
 
-/** A Steam ROI bar this high means the Steam exit is effectively switched off. */
-export const steamExitOff = (settings?: Record<string, any> | null) => (settings?.Evaluation?.MinimumSteamRoiPercent ?? 0) >= 200;
+/** The Steam exit's own switch (absent on servers from before it, where the exit is always allowed). */
+export const steamExitDisabled = (settings?: Record<string, any> | null) => settings?.Evaluation?.AllowSteamExit === false;
+/** Switched off, or behind a Steam ROI bar so high that nothing qualifies. */
+export const steamExitOff = (settings?: Record<string, any> | null) => steamExitDisabled(settings) || (settings?.Evaluation?.MinimumSteamRoiPercent ?? 0) >= 200;

@@ -314,6 +314,25 @@ test.describe('CS2 Arbitrage console', () => {
     await expect(verdict).toContainText('Seller failure check off', { timeout: 15_000 });
   });
 
+  test('the Steam exit is switched off from the settings drawer', async ({ page }) => {
+    const api = await openCs2(page);
+    const verdict = page.getByTestId('cs2x-verdict');
+    await expect(verdict).toContainText('Steam exit off (bar 888%)');
+    await page.getByTestId('cs2x-settings-open').click();
+    const drawer = page.getByTestId('cs2x-settings');
+    const row = drawer.getByTestId('setting-CS2ArbitrageAllowSteamExit');
+    await expect(row).toContainText('Allow Steam exit');
+    await expect(row.locator('input')).toBeChecked();
+    await row.locator('input').uncheck();
+    await row.getByRole('button', { name: 'Save' }).click();
+    await expect(drawer).toContainText('Saved: Allow Steam exit.');
+    expect(api.posts.filter((p) => p.path === '/OmniGlobalSettings/Set').at(-1)?.body).toMatchObject({ name: 'CS2ArbitrageAllowSteamExit', value: 'false' });
+    await drawer.getByLabel('Close settings').click();
+    // Its own switch, no longer the unreachable bar.
+    await expect(verdict).not.toContainText('bar 888%', { timeout: 15_000 });
+    await expect(verdict).toContainText('Steam exit off');
+  });
+
   test('an older bot build degrades: no funnel counts, and new actions explain themselves', async ({ page }) => {
     await openCs2(page, { scenario: 'legacy' });
     await expect(page.getByTestId('funnel-totals')).toContainText('model not counted yet');

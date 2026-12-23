@@ -30,7 +30,7 @@
         <div class="cs2x-kv"><span>Relist horizon</span><strong>{{ model?.settings ? `${model.settings.RelistHorizonDays} days` : '—' }}</strong></div>
         <div class="cs2x-kv"><span>Live relists</span><strong>{{ model?.autoManageRelists === false ? 'Advice only' : 'Managed automatically' }}</strong></div>
         <div class="cs2x-kv"><span>Relist bar</span><strong>{{ bars.relist }}</strong></div>
-        <div class="cs2x-kv"><span>Steam bar</span><strong :class="steamOff ? 'cs2x-down' : ''">{{ bars.steam }}</strong><em v-if="steamOff">Steam exit effectively off</em></div>
+        <div class="cs2x-kv"><span>Steam bar</span><strong :class="steamOff ? 'cs2x-down' : ''">{{ bars.steam }}</strong><em v-if="steamOff">{{ steamDisabled ? 'Steam exit switched off' : 'Steam exit effectively off' }}</em></div>
         <div class="cs2x-kv"><span>Minimum profit</span><strong>{{ bars.profit }}</strong></div>
         <h3 class="cs2x-sub" style="margin-top: 12px">Market drift <span class="cs2x-faint" style="text-transform: none; letter-spacing: 0">· per 30 days</span></h3>
         <div v-for="row in drift" :key="row.category" class="cs2x-kv">
@@ -51,7 +51,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import CS2Icon from '~/components/CS2/Icon.vue';
-import { CATEGORY_LABELS, fmtAgo, fmtCount, fmtDateTime, fmtDays, fmtGbp, fmtNumber, isRealDate, steamExitOff, type Cs2ExitModelStatus } from '~/scripts/cs2Arbitrage';
+import { CATEGORY_LABELS, fmtAgo, fmtCount, fmtDateTime, fmtDays, fmtGbp, fmtNumber, isRealDate, steamExitDisabled, steamExitOff, type Cs2ExitModelStatus } from '~/scripts/cs2Arbitrage';
 
 const props = defineProps<{ model: Cs2ExitModelStatus | null; settings: Record<string, any> | null | undefined; now: number }>();
 const tabs = [{ id: 'locks', label: 'Locks' }, { id: 'economics', label: 'Economics' }, { id: 'record', label: 'Calibration' }] as const;
@@ -59,6 +59,7 @@ const tab = ref<(typeof tabs)[number]['id']>('locks');
 
 const locks = computed(() => props.model?.locks ?? null);
 const steamOff = computed(() => steamExitOff(props.settings));
+const steamDisabled = computed(() => steamExitDisabled(props.settings));
 const bars = computed(() => {
   const e = props.settings?.Evaluation ?? {};
   return {

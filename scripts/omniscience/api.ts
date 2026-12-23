@@ -134,21 +134,46 @@ async function read<T>(res: Response, route: string, signal?: AbortSignal): Prom
     }
 }
 
-export async function omniGet<T>(path: string, params: Record<string, QueryValue> = {}, signal?: AbortSignal): Promise<T> {
+/** `askMs`: the longest one request may take, its answer included. It is not a limit on the wait through "pending" answers. */
+export async function omniGet<T>(path: string, params: Record<string, QueryValue> = {}, signal?: AbortSignal, askMs?: number): Promise<T> {
     const route = `${OMNI_API}/${path}${omniQuery(params)}`;
     return tracked(route, async () => {
         // The server answers every read within a few seconds: with the data, or with 202 { code: "pending" } while it
         // goes on working (the same work, not a second run). "Pending" is asked again until the data is there, so the
         // page waits with its loading state up and ends with the answer; nothing is left hanging until it times out.
         for (let asked = 1; ; asked++) {
-            const res = await RequestGETFromKliveAPI(route, false, false, {}, signal);
-            const wait = await pendingWait(res);
-            if (wait === null) return read<T>(res, route, signal);
+            const limit = askMs ? requestLimit(askMs, signal) : null;
+            let wait: number | null;
+            try {
+                const res = await RequestGETFromKliveAPI(route, false, false, {}, limit?.signal ?? signal);
+                wait = await pendingWait(res);
+                if (wait === null) return await read<T>(res, route, signal);
+            } catch (caught) {
+                if (limit?.expired() && !signal?.aborted) throw new OmniApiError('network', 'The server could not be reached.', 0, route);
+                throw caught;
+            } finally {
+                limit?.done();
+            }
             if (asked >= OMNI_PENDING_ASKS)
                 throw new OmniApiError('unavailable', 'The server is still working on this. It has not given up; ask again in a while.', 202, route);
             await pause(wait, signal, route);
         }
     });
+}
+
+/** A signal that aborts with `outer`, or by itself after `ms`. */
+function requestLimit(ms: number, outer?: AbortSignal) {
+    const own = new AbortController();
+    let expired = false;
+    const follow = () => own.abort();
+    const timer = setTimeout(() => { expired = true; own.abort(); }, ms);
+    if (outer?.aborted) own.abort();
+    outer?.addEventListener('abort', follow, { once: true });
+    return {
+        signal: own.signal,
+        expired: () => expired,
+        done: () => { clearTimeout(timer); outer?.removeEventListener('abort', follow); },
+    };
 }
 
 /** How often a "pending" read is asked again before the page says so (about ten minutes of asking). */

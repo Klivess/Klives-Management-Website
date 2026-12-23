@@ -1,6 +1,9 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch, type Ref, type ShallowRef } from 'vue';
 import { useRoute } from 'vue-router';
+import { useCurrentProfile } from '~/composables/useCurrentProfile';
 import { useLinkQuery } from '~/composables/useLinkQuery';
+import { GetAuthToken } from '~/scripts/APIInterface';
+import { accessState } from '~/scripts/accessState';
 import { OMNI_BASE, OmniApiError, isOmniAbort, omniFlights, omniGet, omniStreamUrl, onOmniFlights, toOmniError } from '~/scripts/omniscience/api';
 import type { PersonNamesDto, Selection, StreamEventDto, V3StatusDto } from '~/scripts/omniscience/contracts';
 import { omniAge, omniInstant, omniUtcIso, type OmniLens } from '~/scripts/omniscience/format';
@@ -167,21 +170,69 @@ export function useOmniPaged<T, C>(
 
 // ── engine status (shared by the shell and every page) ───────────────────────
 
+/** The longest one status request may take. The server answers within seconds, with "pending" if it must. */
+const STATUS_ASK_MS = 30_000;
+const STATUS_POLL_MS = 10_000;
+
+// The one status question of this browser tab, whichever page asks. Browser only: nothing here is touched while a
+// page is rendered on the server, where it would be shared between visitors.
+let statusOpen: { answer: Promise<void>; controller: AbortController; credential: string } | null = null;
+let statusNext: Promise<void> | null = null;
+let statusRound = 0;
+let statusWatchers = 0;
+
+/** Drops the open question and the one waiting behind it; neither changes what is shown. */
+function dropStatusQuestion() {
+    statusRound++;
+    statusNext = null;
+    statusOpen?.controller.abort();
+    statusOpen = null;
+}
+
 export function useOmniEngine() {
     const status = useState<V3StatusDto | null>('omni-v3:status', () => null);
     const statusError = useState<{ kind: string; message: string } | null>('omni-v3:status-error', () => null);
     const statusAt = useState<number | null>('omni-v3:status-at', () => null);
 
-    async function refreshStatus(signal?: AbortSignal) {
+    async function askStatus(signal: AbortSignal) {
         try {
-            status.value = await omniGet<V3StatusDto>('status', {}, signal);
+            const answer = await omniGet<V3StatusDto>('status', {}, signal, STATUS_ASK_MS);
+            if (signal.aborted) return;
+            status.value = answer;
             statusError.value = null;
             statusAt.value = Date.now();
         } catch (caught) {
-            if (isOmniAbort(caught)) return;
+            if (signal.aborted || isOmniAbort(caught)) return;
             const e = toOmniError(caught);
             statusError.value = { kind: e.kind, message: e.message };
         }
+    }
+
+    /**
+     * Reads the status, one question at a time: whoever asks while one is open gets its answer. (Every page used to
+     * start another round of asking each 10 s while the earlier ones still ran, a hundred requests at once.)
+     * `afterChange`, for a page that has just changed something, waits for the open question, whose answer may be
+     * from before the change, and asks once more.
+     */
+    function refreshStatus(options: { afterChange?: boolean } = {}): Promise<void> {
+        if (!import.meta.client) return Promise.resolve();
+        const credential = GetAuthToken();
+        if (statusOpen && statusOpen.credential !== credential) dropStatusQuestion();
+        if (statusOpen) {
+            if (!options.afterChange) return statusOpen.answer;
+            const round = statusRound;
+            statusNext ??= statusOpen.answer.then(() => {
+                if (round !== statusRound) return;
+                statusNext = null;
+                return refreshStatus();
+            });
+            return statusNext;
+        }
+        const controller = new AbortController();
+        const mine = { controller, credential, answer: askStatus(controller.signal) };
+        statusOpen = mine;
+        void mine.answer.then(() => { if (statusOpen === mine) statusOpen = null; });
+        return mine.answer;
     }
 
     const phase = computed(() => status.value?.phase ?? null);
@@ -190,6 +241,32 @@ export function useOmniEngine() {
     const klivesZone = computed(() => status.value?.klivesZone || 'Europe/London');
 
     return { status, statusError, statusAt, phase, ready, klivesZone, refreshStatus };
+}
+
+/** Keeps the status fresh for as long as a page's frame is up. The last frame to go, a sign-out and another profile end the question that is open. */
+export function useOmniStatusPoll() {
+    const { refreshStatus } = useOmniEngine();
+    const { profile } = useCurrentProfile();
+    let poll: ReturnType<typeof setInterval> | null = null;
+
+    onMounted(() => {
+        statusWatchers++;
+        void refreshStatus();
+        poll = setInterval(() => { if (!document.hidden && !statusOpen) void refreshStatus(); }, STATUS_POLL_MS);
+        // At once (sync): signing out can begin and end within one tick.
+        watch(() => accessState.signingOut, leaving => { if (leaving) dropStatusQuestion(); }, { flush: 'sync' });
+        watch(() => profile.value?.userId, (next, previous) => {
+            if (!previous || next === previous) return;
+            dropStatusQuestion();
+            if (next) void refreshStatus();
+        });
+    });
+    onBeforeUnmount(() => {
+        if (!poll) return;
+        clearInterval(poll);
+        poll = null;
+        if (--statusWatchers === 0) dropStatusQuestion();
+    });
 }
 
 // ── requests in flight ───────────────────────────────────────────────────────

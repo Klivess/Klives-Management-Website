@@ -106,7 +106,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { OMNI_BASE, omniGet } from '~/scripts/omniscience/api';
 import type { DirectoryPageDto, TacticCatalogDto } from '~/scripts/omniscience/contracts';
 import { omniCount } from '~/scripts/omniscience/format';
-import { useOmniBusy, useOmniEngine, useOmniRecent, useOmniTime, useOmniToasts } from '~/composables/useOmniscienceV3';
+import { useOmniBusy, useOmniEngine, useOmniRecent, useOmniStatusPoll, useOmniTime, useOmniToasts } from '~/composables/useOmniscienceV3';
 import { useAccess } from '~/composables/useAccess';
 import { usePaletteEnter } from '~/composables/usePaletteEnter';
 
@@ -120,6 +120,7 @@ const route = useRoute();
 const router = useRouter();
 const { can } = useAccess();
 const { status, statusError, statusAt, klivesZone, refreshStatus } = useOmniEngine();
+useOmniStatusPoll();
 const { lens, setLens, age, utc, now } = useOmniTime();
 const { toasts, dismiss } = useOmniToasts();
 const { recent } = useOmniRecent();
@@ -349,14 +350,10 @@ function onKeydown(event: KeyboardEvent) {
     }
 }
 
-let poll: ReturnType<typeof setInterval> | null = null;
 onMounted(() => {
-    void refreshStatus();
-    poll = setInterval(() => { if (!document.hidden) void refreshStatus(); }, 10_000);
     window.addEventListener('keydown', onKeydown);
 });
 onBeforeUnmount(() => {
-    if (poll) clearInterval(poll);
     if (searchTimer) clearTimeout(searchTimer);
     stayInNav();
     window.removeEventListener('keydown', onKeydown);

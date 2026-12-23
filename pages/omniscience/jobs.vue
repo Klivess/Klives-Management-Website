@@ -198,7 +198,7 @@ async function act(what: 'cancel' | 'retry') {
     if (!result) return;
     void detail.refresh();
     void jobs.reload(true);
-    void refreshStatus();
+    void refreshStatus({ afterChange: true });
 }
 
 /** Every dead job (of the module chosen, when one is) goes back in the queue; one whose work is already queued again is closed. */
@@ -208,7 +208,7 @@ async function retryDead() {
     if (!result) return;
     filters.job = '';
     void jobs.reload(true);
-    void refreshStatus();
+    void refreshStatus({ afterChange: true });
 }
 
 const columns: TableColumn[] = [

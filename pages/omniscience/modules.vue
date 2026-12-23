@@ -194,7 +194,7 @@ async function setEnabled(m: ModuleDto, enabled: boolean) {
         result => `${result.title} ${enabled ? 'enabled' : 'disabled'}.`);
     if (!updated) return;
     modules.data.value = all.value.map(x => (x.id === updated.id ? updated : x));
-    void refreshStatus();
+    void refreshStatus({ afterChange: true });
 }
 
 function onSettingSaved(saved: SettingDto) {

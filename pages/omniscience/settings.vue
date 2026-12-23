@@ -97,6 +97,6 @@ function onSaved(saved: SettingDto) {
     settings.data.value = all.value.map(s => (s.key === saved.key ? saved : s));
     push('ok', `${saved.key} saved.`);
     // Some settings (Klives's zone) change what the shell shows.
-    void refreshStatus();
+    void refreshStatus({ afterChange: true });
 }
 </script>

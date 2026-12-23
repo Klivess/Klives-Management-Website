@@ -86,16 +86,32 @@ export function dmNextRun(iso: string | null | undefined, now = Date.now()): str
 export function useStewardSchedule(stewardId: () => string, intervalMs = 15000) {
   const schedule = ref<DemiurgeSchedule | null>(null);
   let timer: ReturnType<typeof setInterval> | null = null;
+  let soon: ReturnType<typeof setTimeout> | null = null;
+  let loading = false, again = false, closed = false;
   async function load() {
+    // One request at a time: what is asked for meanwhile is answered by one more afterwards.
+    if (loading) { again = true; return; }
     const id = stewardId();
     if (!id) return;
-    const body = await dmGet<DemiurgeSchedule>(`/demiurge/schedule?stewardID=${encodeURIComponent(id)}`);
-    // An older server answers an unknown route with something else entirely; keep the last good copy.
-    if (body && Array.isArray(body.agents) && body.router) schedule.value = body;
+    loading = true;
+    try {
+      const body = await dmGet<DemiurgeSchedule>(`/demiurge/schedule?stewardID=${encodeURIComponent(id)}`);
+      // An older server answers an unknown route with something else entirely; keep the last good copy.
+      if (body && Array.isArray(body.agents) && body.router && id === stewardId()) schedule.value = body;
+    } finally {
+      loading = false;
+      if (again) { again = false; reload(); }
+    }
+  }
+  /** After an event. The stream replays a Steward's past events when it opens, and one request for each of them filled
+   *  the browser's queue for the whole site: a burst is one request, a quarter of a second after its first event. */
+  function reload() {
+    if (closed || soon) return;
+    soon = setTimeout(() => { soon = null; load(); }, 250);
   }
   onMounted(() => { load(); timer = setInterval(load, intervalMs); });
-  onBeforeUnmount(() => { if (timer) clearInterval(timer); });
-  return { schedule, reload: load };
+  onBeforeUnmount(() => { closed = true; if (timer) clearInterval(timer); if (soon) clearTimeout(soon); });
+  return { schedule, reload };
 }
 
 /** An ot-os design token's value, for canvas painters (Chart.js cannot read var()). */

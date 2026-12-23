@@ -9,7 +9,8 @@ import { KliveAPIUrl, GetAuthToken } from '~/scripts/APIInterface';
  *     resumes without a gap. A page that loads its own recent events passes `latest` instead: the
  *     first connection asks for new events only, and a reconnect for those after the newest one the
  *     socket delivered or was told of (`cursor`). A server from before `latest` reads it as 0 and
- *     replays its oldest events, as it does for a client that names no start.
+ *     replays its oldest events, as it does for a client that names no start. What happened between the
+ *     page's own reads and the start of the socket comes with neither: `onResync` is where the page reads again.
  *   - fleet firehose: omit `stewardID`; `onFleet(stewardID, type)` fires on any Steward's event so a
  *     dashboard can refresh live.
  * Mirrors useScreenStream's auth (the session token as `authorization=`) and auto-reconnect.
@@ -26,6 +27,9 @@ export function useEventStream(opts: {
   onFleet?: (stewardID: string, type: string) => void;
   onActivity?: (a: any) => void;
   onActivityEnded?: (agentID: string) => void;
+  /** The socket is listening, and something may have happened that it will not send: between the page's reads and its
+   *  first start (`first`), or while it was down (who stopped working is never replayed). Once per connection. */
+  onResync?: (first: boolean) => void;
 }) {
   const connected = ref(false);
   let ws: WebSocket | null = null;
@@ -33,6 +37,9 @@ export function useEventStream(opts: {
   let stopped = false;
   /** With `latest`: the newest sequence this socket knows of; null until it knows one. */
   let newest: number | null = null;
+  /** A connection, or an attempt at one, ended since the page was last told to read again. */
+  let dropped = false;
+  function resync() { const first = !dropped; dropped = false; opts.onResync?.(first); }
   const reached = (sequence: unknown) => { if (typeof sequence === 'number' && sequence > (newest ?? -1)) newest = sequence; };
 
   function wsBase() {
@@ -47,7 +54,9 @@ export function useEventStream(opts: {
     else if (opts.stewardId && opts.latest) parts.push(`since=${newest ?? 'latest'}`);
     try {
       ws = new WebSocket(`${wsBase()}/demiurge/events/stream?${parts.join('&')}`);
-      ws.onopen = () => { connected.value = true; };
+      // Asked for "latest", the server says with `cursor` from when it is listening; otherwise it replays from `since`.
+      const fromLatest = !!opts.latest && newest === null;
+      ws.onopen = () => { connected.value = true; if (dropped && !fromLatest) resync(); };
       ws.onmessage = (ev) => {
         let msg: any;
         try { msg = JSON.parse(typeof ev.data === 'string' ? ev.data : ''); } catch { return; }
@@ -59,6 +68,7 @@ export function useEventStream(opts: {
           opts.onEvent?.(msg.event);
         } else if (msg.kind === 'cursor') {
           reached(msg.sequence);
+          resync();
         } else if (msg.kind === 'steward-event') {
           opts.onFleet?.(msg.stewardID, msg.type);
         } else if (msg.kind === 'resync') {
@@ -71,9 +81,10 @@ export function useEventStream(opts: {
           opts.onActivityEnded?.(msg.agentID);
         }
       };
-      ws.onclose = () => { connected.value = false; if (!stopped) scheduleReconnect(); };
+      ws.onclose = () => { connected.value = false; if (!stopped) { dropped = true; scheduleReconnect(); } };
       ws.onerror = () => { try { ws && ws.close(); } catch {} };
     } catch {
+      dropped = true;
       scheduleReconnect();
     }
   }

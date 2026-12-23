@@ -303,6 +303,7 @@ const activityStream = useEventStream({
   onEvent: () => scheduleRefresh(),
   onActivity: (a: any) => { activity.value = { ...activity.value, [a.agentID]: a }; },
   onActivityEnded: (id: string) => { const next = { ...activity.value }; delete next[id]; activity.value = next; },
+  onResync: first => { if (!first) scheduleRefresh(); },
 });
 
 function retryStewardSoon(delay = 1000) {

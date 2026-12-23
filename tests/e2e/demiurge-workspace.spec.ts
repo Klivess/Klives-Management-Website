@@ -210,6 +210,57 @@ test('the page asks its sockets for new events only, and after a drop for what i
   await expect.poll(() => starts(3), { timeout: 10_000 }).toEqual(['10', '12', '14']);
 });
 
+for (const [when, drops] of [['while the page opens', 0], ['while its sockets are still failing', 2]] as const) {
+  test(`an approval asked for ${when} is on the overview as soon as they listen`, async ({ page }) => {
+    let gates: any[] = [], reads = 0;
+    await workspace(page, path => { if (path !== '/demiurge/gates') return undefined; reads++; return gates; });
+    let opened = 0;
+    const waiting: (() => void)[] = [];
+    await page.routeWebSocket('wss://klive.dev/demiurge/**', ws => {
+      if (new URL(ws.url()).searchParams.get('since') !== 'latest') return;
+      if (++opened <= drops) { ws.close({ code: 1001 }); return; }
+      waiting.push(() => ws.send(JSON.stringify({ kind: 'cursor', sequence: 13 })));
+    });
+    await page.goto('/demiurge/storefront');
+    await expect.poll(() => waiting.length, { timeout: 30_000 }).toBe(2);
+    await expect.poll(() => reads).toBeGreaterThanOrEqual(2);
+    // Event 13, after the page's own reads and before the server listens for it: the cursor is past it already.
+    gates = [{ gateID: 'g9', kind: 'action', title: 'First visit to stripe.com', description: '', rationale: '', createdAt: new Date().toISOString() }];
+    waiting.forEach(cursor => cursor());
+    // Sooner than the fifteen-second poll.
+    await expect(page.getByRole('region', { name: 'Approvals waiting for you' })).toContainText('First visit to stripe.com', { timeout: 4_000 });
+  });
+}
+
+test('an agent that stopped while the connection was down is not shown as working after it', async ({ page }) => {
+  let working = true, pageReads = 0;
+  await workspace(page, path => {
+    if (path === '/demiurge/get') pageReads++;
+    if (path !== '/demiurge/activity') return undefined;
+    const at = new Date().toISOString();
+    return working ? [{ agentID: 'commander', role: 'commander', phase: 'thinking', startedAt: at, updatedAt: at }] : [];
+  });
+  const opened: { since: string | null; close: () => void }[] = [];
+  await page.routeWebSocket('wss://klive.dev/demiurge/**', ws => {
+    const since = new URL(ws.url()).searchParams.get('since');
+    opened.push({ since, close: () => ws.close({ code: 1001 }) });
+    if (since === 'latest') ws.send(JSON.stringify({ kind: 'cursor', sequence: 12 }));
+  });
+  await page.goto('/demiurge/storefront');
+  const team = page.getByRole('list', { name: 'Agent schedule' });
+  await expect(team).toContainText('Thinking', { timeout: 30_000 });
+  await expect.poll(() => opened.length).toBe(3);
+  await page.waitForTimeout(300);
+
+  // Nothing was appended meanwhile, so the sockets have nothing to replay and nobody says that it stopped.
+  working = false;
+  const before = pageReads;
+  opened.slice(0, 3).forEach(s => s.close());
+  await expect.poll(() => opened.slice(3).map(s => s.since).sort()).toEqual(['10', '12', '12']);
+  await expect(team).not.toContainText('Thinking');
+  await expect.poll(() => pageReads).toBe(before + 1);
+});
+
 test('a server that still replays old events causes one read of the approvals, not one for each', async ({ page }) => {
   let reads = 0;
   await workspace(page, path => { if (path === '/demiurge/gates') reads++; return undefined; });

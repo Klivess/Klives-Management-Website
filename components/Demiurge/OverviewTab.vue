@@ -139,6 +139,8 @@ const stream = useEventStream({
     if (e.type === 'approval-requested' || e.type === 'approval-resolved') gatesChanged();
     if (SCHEDULE_EVENTS.has(e.type)) loadSchedule();
   },
+  // An approval is what must not be missed while the page opens; after a drop, everything here is read once.
+  onResync: first => { gatesChanged(); if (!first) { loadSteps(); loadComputers(); loadActivity(); loadSchedule(); } },
 });
 
 // Approvals in the map's card shape: oldest first, each with its age.

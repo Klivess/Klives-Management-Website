@@ -83,6 +83,13 @@ async function workspace(page: Page, extra: (path: string, url: URL) => any = ()
         // hid that the overview's "up next" never matched a real queued step.
         { stepID: 's2', title: 'Write the about page', status: 'Queued', order: 2 },
       ] });
+      case '/demiurge/timings': return json({ days: 7, summary: [
+        { kind: 'agent-start', case: 'worker', count: 14, failed: 0, medianMs: 6_200, p95Ms: 19_000, maxMs: 25_000, stages: [{ name: 'model', meanMs: 5_100, medianMs: 5_000, p95Ms: 15_000 }, { name: 'reading its brief', meanMs: 1_400, medianMs: 1_300, p95Ms: 2_000 }] },
+        { kind: 'computer-start', case: 'created', count: 5, failed: 1, medianMs: 11_300, p95Ms: 21_800, maxMs: 21_800, stages: [{ name: 'first screen', meanMs: 7_900, medianMs: 7_600, p95Ms: 14_000 }, { name: 'start container', meanMs: 2_800, medianMs: 2_700, p95Ms: 4_000 }, { name: 'credentials', meanMs: 20, medianMs: 20, p95Ms: 30 }] },
+      ], recent: [
+        { kind: 'computer-start', case: 'created', stewardID: 'storefront', stewardName: 'Storefront', agentID: 'commander', agentName: 'Commander', startedAt: iso(120_000), totalMs: 11_300, ok: true, stages: [] },
+        { kind: 'computer-start', case: 'not started', stewardID: 'storefront', stewardName: 'Storefront', agentID: '3f2a9c1b7d4e', agentName: 'Copywriter', startedAt: iso(300_000), totalMs: 45_000, ok: false, error: 'Docker is not reachable', stages: [] },
+      ] });
       case '/demiurge/computers/list': return json(url.searchParams.get('stewardID') ? fleet.filter(c => c.stewardID === url.searchParams.get('stewardID')) : fleet);
       case '/demiurge/computers/health': return json({ available: true, daemonProblem: null, endpoint: 'npipe://./pipe/docker_engine', lastSupervisionUtc: iso(30_000),
         capacity: { daemonMemoryGB: 8, desktopMemoryLimitGB: 2, maxRunningDesktops: 3, running: 1, stopped: 1, idleSuspendMinutes: 30 } });
@@ -251,6 +258,33 @@ test('the computers page shows the whole fleet and repairs gently', async ({ pag
   const drawer = page.getByRole('dialog', { name: /Commander/ });
   await expect(drawer).toContainText('chromium');
   await expect(drawer).toContainText('klive-computerd started.');
+});
+
+test('the computers page shows how long starts take and where the time goes', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await workspace(page);
+  await page.goto('/demiurge/computers');
+  const panel = page.getByRole('region', { name: 'Start-up times' });
+  const rows = panel.locator('.st-row');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(0)).toContainText('New computer');
+  await expect(rows.nth(0)).toContainText('11 s');
+  await expect(rows.nth(0)).toContainText('5 timed · 1 did not finish');
+  await expect(rows.nth(0)).toContainText('first screen 7.9 s');
+  await expect(rows.nth(0)).not.toContainText('credentials');
+  await panel.getByText('Latest 2').click();
+  await expect(panel).toContainText('New computer · Storefront · Commander');
+  await expect(panel).toContainText('Copywriter · did not finish: Docker is not reachable');
+  await expect(panel).not.toContainText('3f2a9c1b7d4e');
+  await panel.screenshot({ path: testInfo.outputPath('start-times.png') });
+});
+
+test('a server that does not time starts yet shows no start-up times', async ({ page }) => {
+  await workspace(page);
+  await page.route('**/demiurge/timings**', route => route.fulfill({ status: 404, body: 'Not found' }));
+  await page.goto('/demiurge/computers');
+  await expect(page.locator('[data-container-id]')).toHaveCount(3);
+  await expect(page.getByRole('region', { name: 'Start-up times' })).toHaveCount(0);
 });
 
 test('playbooks can be searched, written and removed', async ({ page }, testInfo) => {

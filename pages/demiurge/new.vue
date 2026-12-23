@@ -4,7 +4,7 @@
       <span class="dmx-verdict__glyph"><DemiurgeIcon name="rocket" /></span>
       <div class="dmx-verdict__text">
         <h1 class="dmx-verdict__headline">Start a Steward</h1>
-        <p class="dmx-verdict__sub">A goal and a budget, pursued around the clock by a Commander and its agents. It drafts a Grand Plan first and waits for your approval before it executes.</p>
+        <p class="dmx-verdict__sub">A goal and a budget, pursued around the clock by a Commander and its agents. {{ settings.planApprovalRequired ? 'It starts at once, but only prepares until you approve its plan.' : 'It starts working the moment you deploy it and writes its plan as it goes.' }}</p>
       </div>
     </section>
 
@@ -85,6 +85,10 @@
             <button type="button" class="dmx-toggle" role="switch" :aria-checked="!!settings.visionEnabled" aria-label="Vision" @click="settings.visionEnabled = !settings.visionEnabled">
               <span class="dmx-toggle__copy"><b>Vision</b><span>Agents see a screenshot after each desktop action.</span></span>
               <span class="dmx-switch" :data-on="settings.visionEnabled || undefined" aria-hidden="true"></span>
+            </button>
+            <button type="button" class="dmx-toggle" role="switch" :aria-checked="!!settings.planApprovalRequired" aria-label="Approve the plan first" @click="settings.planApprovalRequired = !settings.planApprovalRequired">
+              <span class="dmx-toggle__copy"><b>Approve the plan first</b><span>The Steward only prepares until you approve its Grand Plan. Leave off to have it work straight away.</span></span>
+              <span class="dmx-switch" :data-on="settings.planApprovalRequired || undefined" aria-hidden="true"></span>
             </button>
             <div v-if="settings.containersEnabled && showAdvanced" class="dmx-toggle" style="cursor: default">
               <span class="dmx-toggle__copy"><b>Desktop image</b><span>The container image each computer starts from.</span></span>
@@ -227,6 +231,7 @@ const modelFields = [
 
 const settings = reactive<Record<string, any>>({
   visionEnabled: true,
+  planApprovalRequired: false,
   containersEnabled: false,
   desktopImage: 'omnipotent/demiurge-desktop:latest',
   desktopAllocation: 'PerAgentContainers',
@@ -257,7 +262,8 @@ async function loadDefaults() {
     const res = await RequestGETFromKliveAPI('/demiurge/system/settings', false, false);
     if (!res.ok) return;
     const d = await res.json();
-    defaults.value = d;
+    defaults.value = { ...d, planApprovalRequired: d.planApprovalRequired ?? false };
+    settings.planApprovalRequired = defaults.value.planApprovalRequired;
     for (const f of modelFields) settings[f.key] = cleanRoutes(d[f.key] ?? [d[f.legacy] ?? f.placeholder]);
     settings.routeParameters = Object.fromEntries(
       modelFields.map(f => [f.route, { ...((d.routeParameters ?? {})[f.route] ?? {}) }]));
@@ -286,7 +292,7 @@ function prunedRouteParameters(source: Record<string, any>): Record<string, any>
 
 function changedSettings(): Record<string, any> {
   const patch: Record<string, any> = {};
-  const keys = [...modelFields.map(f => f.key), 'routeParameters', 'visionEnabled', 'containersEnabled', 'desktopImage', 'desktopAllocation'];
+  const keys = [...modelFields.map(f => f.key), 'routeParameters', 'visionEnabled', 'planApprovalRequired', 'containersEnabled', 'desktopImage', 'desktopAllocation'];
   for (const k of keys) {
     const cur = k === 'routeParameters' ? prunedRouteParameters(settings[k]) : settings[k];
     const base = k === 'routeParameters' ? prunedRouteParameters(defaults.value[k]) : defaults.value[k];

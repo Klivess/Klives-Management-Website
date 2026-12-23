@@ -206,11 +206,13 @@ const liveAgents = computed(() => Object.values(activity.value)
   }));
 
 const commanderStatus = computed(() => {
-  if (liveAgents.value.some((a: any) => a.agentID === 'commander')) return null;
+  const live = liveAgents.value.find((a: any) => a.agentID === 'commander');
   const entry = schedule.value?.agents.find(a => a.agentID === 'commander');
+  // "Thinking" also covers standing in the LLM queue, and a tool can be an approval card: say which.
+  if (live && !(entry?.state === 'approval' || (entry?.state === 'waiting' && live.phase === 'thinking'))) return null;
   if (!entry || entry.state === 'working') return null;
   const state = DM_SCHEDULE_STATE[entry.state] ?? { label: entry.state, tone: '' };
-  const tone: DmTone = entry.state === 'waiting' ? 'need' : entry.state === 'held' ? 'fault' : 'rest';
+  const tone: DmTone = entry.state === 'waiting' || entry.state === 'approval' ? 'need' : entry.state === 'held' ? 'fault' : 'rest';
   return {
     label: state.label, tone, detail: entry.detail,
     next: entry.state === 'done' ? '' : dmNextRun(entry.nextWakeAt, now.value),

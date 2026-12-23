@@ -34,6 +34,9 @@ test('a Steward is created from presets and deployed with Ctrl+Enter', async ({ 
   await expect(page.getByLabel('Steward name')).toBeFocused();
   const deploy = page.getByRole('button', { name: 'Deploy Steward' });
   await expect(deploy).toBeDisabled();
+  await expect(page.getByRole('region', { name: 'New Steward' })).toContainText('starts working the moment you deploy it');
+  const planFirst = page.getByRole('switch', { name: 'Approve the plan first' });
+  await expect(planFirst).toHaveAttribute('aria-checked', 'false');
   await page.getByLabel('Steward name').fill('Print-on-demand storefront');
   await page.getByLabel(/The goal/).fill('Build and run a profitable print-on-demand store and report weekly.');
   await page.getByRole('group', { name: 'Model budget presets' }).getByRole('button', { name: /\$25\.00/ }).click();

@@ -58,6 +58,10 @@
             </div>
           </div>
           <label class="dmx-toggle">
+            <span class="dmx-toggle__copy"><b>Approve plans first</b><span>The Steward only prepares until you approve its Grand Plan, and larger plan changes wait for you too. Off: plans take effect at once.</span></span>
+            <span class="dmx-switchbox"><input v-model="form.planApprovalRequired" type="checkbox" class="dmx-switchbox__input" aria-label="Approve plans first" /><span class="dmx-switch" :data-on="form.planApprovalRequired || undefined" aria-hidden="true"></span></span>
+          </label>
+          <label class="dmx-toggle">
             <span class="dmx-toggle__copy"><b>Host shell and scripts</b><span>{{ workerHostShellKnown
               ? "PowerShell, Bash and C# on Omnipotent's own machine, for the Commander. Workers use their own computer's terminal and ask the Commander for host work."
               : "PowerShell, Bash and C# on Omnipotent's own machine. Off keeps agents inside their computers." }}</span></span>
@@ -163,6 +167,7 @@ form.containersEnabled = true;
 form.liveActivityStreaming = true;
 form.instantRepliesEnabled = true;
 form.momentumEnabled = true;
+form.planApprovalRequired = false;
 form.desktopImage = 'omnipotent/demiurge-desktop:latest';
 form.desktopAllocation = 'PerAgentContainers';
 form.blockedDomainsText = '';
@@ -172,7 +177,7 @@ form.allowWorkerHostShell = false;
 form.allowOutboundEmail = true;
 form.allowAccountCreation = true;
 const EDITABLE = [...modelFields.map(f => f.key), 'routeParameters', 'visionEnabled', 'containersEnabled',
-  'liveActivityStreaming', 'instantRepliesEnabled', 'momentumEnabled', 'desktopImage', ...(props.system ? [] : ['desktopAllocation']),
+  'liveActivityStreaming', 'instantRepliesEnabled', 'momentumEnabled', 'planApprovalRequired', 'desktopImage', ...(props.system ? [] : ['desktopAllocation']),
   'blockedDomainsText', 'askFirstDomainsText', 'allowHostShell', 'allowWorkerHostShell', 'allowOutboundEmail', 'allowAccountCreation'];
 // UI field → server setting name. Domain lists are edited as text and sent as arrays.
 const SERVER_KEY: Record<string, string> = { blockedDomainsText: 'blockedDomains', askFirstDomainsText: 'askFirstDomains' };
@@ -214,6 +219,7 @@ function applySettings(s: Record<string, any>, desktopAllocation?: string) {
     modelFields.map(f => [f.route, { ...(saved[f.route] ?? {}) }]));
   for (const k of ['visionEnabled', 'containersEnabled', 'liveActivityStreaming', 'desktopImage']) form[k] = s[k];
   for (const k of ['instantRepliesEnabled', 'momentumEnabled']) form[k] = s[k] ?? true;
+  form.planApprovalRequired = s.planApprovalRequired ?? false;
   form.blockedDomainsText = (s.blockedDomains ?? []).join('\n');
   form.askFirstDomainsText = (s.askFirstDomains ?? []).join('\n');
   for (const k of ['allowHostShell', 'allowOutboundEmail', 'allowAccountCreation']) form[k] = s[k] ?? true;

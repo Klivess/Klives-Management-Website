@@ -509,6 +509,8 @@ export function msMatchesSource(s: MsSource, text: string): boolean {
 
 export interface MsCommand {
   id: string; group: string; title: string; hint?: string; icon?: string; keywords?: string; danger?: boolean; run: () => void;
+  /** Made from the typed text itself, so it always matches. */
+  typed?: boolean;
 }
 
 /** Subsequence match with bonuses for word starts and runs; 0 means no match. */

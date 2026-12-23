@@ -30,6 +30,8 @@ interface MockOptions {
     patchGame?: (id: string, detail: any) => void;
     /** Edits the overview (its games and attention list) once, before anything is served. */
     patchOverview?: (overview: any) => void;
+    /** The overview (and with it every game's name) is only answered once this resolves. */
+    holdOverview?: Promise<void>;
 }
 
 async function mockApi(page: Page, options: MockOptions = {}) {
@@ -74,7 +76,7 @@ async function mockApi(page: Page, options: MockOptions = {}) {
             case '/KMProfiles/permissions/catalog': return json(catalogPayload(false));
             case '/KMProfiles/GetCurrentProfile': return json({ Name: rank === 5 ? 'Klives' : 'Guest', KlivesManagementRank: rank });
 
-            case '/omniblox/overview': return json(state.overview);
+            case '/omniblox/overview': await options.holdOverview; return json(state.overview);
             case '/omniblox/games': return json({ Games: state.overview.Games });
             case '/omniblox/game': {
                 const name = `game-${p.get('id')}`;
@@ -298,6 +300,24 @@ test('the palette goes to a game, a page or an action from the keyboard', async 
     await page.getByTestId('obx-palette-input').fill('playbook');
     await page.keyboard.press('Enter');
     await expect(page).toHaveURL(/\/playbook$/);
+});
+
+test('Enter in the palette before the games are in opens the match once they are', async ({ page }) => {
+    let release = () => {};
+    await mockApi(page, { holdOverview: new Promise<void>(resolve => { release = resolve; }) });
+    await page.setViewportSize({ width: 1500, height: 1000 });
+    await page.goto('/schemery/omniblox');
+    await page.getByTestId('obx-search').click(BOOT);
+    const palette = page.getByTestId('obx-palette');
+    const status = palette.getByTestId('palette-status');
+    await page.getByTestId('obx-palette-input').fill('lava');
+    await expect(status).toHaveText('Reading games…');
+    await expect(palette).not.toContainText('Nothing matches');
+    await page.keyboard.press('Enter');
+    await expect(status).toContainText('the first match opens when they are in');
+    await page.screenshot({ path: `${SHOTS}/palette-reading.png` });
+    release();
+    await expect(page).toHaveURL(new RegExp(`/game/${meta.Live}`), BOOT);
 });
 
 test('studio: starting a game while one is in production says why it cannot', async ({ page }) => {

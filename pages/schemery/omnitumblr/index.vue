@@ -165,7 +165,7 @@
                      @close="closePost" @changed="c.refresh({ history: true })" @notify="(tone, text) => c.notify(tone as any, text)" />
     <TumblrCompose :open="composeOpen" :blogs="blogs" :preselect="composeBlog" :can-post="allowed.act" @close="composeOpen = false" @created="onCreated" />
     <TumblrConnect :open="connectOpen" :app="overview?.App ?? null" :reconnect-connection-id="reconnectId" @close="connectOpen = false" @done="onConnected" />
-    <TumblrPalette :open="paletteOpen" :commands="commandsFor" @close="paletteOpen = false" />
+    <TumblrPalette :open="paletteOpen" :commands="commandsFor" :loading="namesComing" :ready="Boolean(overview)" @close="paletteOpen = false" />
 
     <TumblrDialog :open="!!confirming" :title="confirming?.title ?? ''" :sub="confirming?.text" :icon="confirming?.danger ? 'alert' : 'info'" :tone="confirming?.danger ? 'crit' : 'info'" testid="tmb-confirm" @close="confirming?.resolve(false)">
       <template #actions>
@@ -406,6 +406,8 @@ function onAppSaved(message: string, ok: boolean) {
 
 // ───────────────────────────── commands ─────────────────────────────
 
+/** What the palette searches has not been read yet, and nothing says it cannot be. */
+const namesComing = computed(() => !overview.value && !failures.value && (!accessReady.value || allowed.value.overview));
 function commandsFor(query: string): TmbCommand[] {
   const list: TmbCommand[] = [];
   const text = query.trim().toLowerCase();

@@ -143,7 +143,7 @@
       <p>The process ends at once, without saving: anything since its last save is lost{{ selected?.onlinePlayers.length ? `, and ${selected.onlinePlayers.length} player${selected.onlinePlayers.length === 1 ? ' is' : 's are'} dropped` : '' }}. Use Stop unless it is stuck.</p>
     </GamesDialog>
     <GamesDeploy :open="deployOpen" :api="api" :host="host" :servers="servers" @close="deployOpen = false" @deployed="onDeployed" />
-    <GamesPalette :open="paletteOpen" :commands="commands" @close="paletteOpen = false" />
+    <GamesPalette :open="paletteOpen" :commands="commands" :loading="namesComing" :ready="!api.loadError.value" @close="paletteOpen = false" />
 
     <Teleport to="body">
       <div class="kgx-layer kgx-toasts" aria-live="polite">
@@ -358,6 +358,8 @@ function onDeployed(id: string) {
 const paletteOpen = ref(false);
 const deployOpen = ref(false);
 const consolePane = ref<any>(null);
+/** What the palette searches has not been read yet, and nothing says it cannot be. */
+const namesComing = computed(() => !loadedOnce.value && (!accessReady.value || allowed.value.read));
 const commands = computed<KgCommand[]>(() => {
   const list: KgCommand[] = [];
   const s = selected.value;

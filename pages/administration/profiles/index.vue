@@ -216,7 +216,7 @@
       </template>
     </PeopleDialog>
 
-    <PeoplePalette :open="paletteOpen" :commands="commands" @close="paletteOpen = false" />
+    <PeoplePalette :open="paletteOpen" :commands="commands" :loading="namesComing" :ready="Boolean(list)" @close="paletteOpen = false" />
     <PeopleToasts :toasts="toasts" @dismiss="dismiss" />
   </div>
 </template>
@@ -413,6 +413,8 @@ async function signOutIdleChosen() {
 // ───────────────────────────── palette ─────────────────────────────
 
 const paletteOpen = ref(false);
+/** What the palette searches has not been read yet, and nothing says it cannot be. */
+const namesComing = computed(() => !list.value && !error.value);
 const commands = computed<ConsoleCommand[]>(() => {
   const out: ConsoleCommand[] = [];
   for (const r of sortRows(rows.value, 'rank')) {

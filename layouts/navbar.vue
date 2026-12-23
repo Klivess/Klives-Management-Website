@@ -1,5 +1,5 @@
 <template>
-  <div class="vnav-root" :class="{ 'is-collapsed': collapsed, 'is-overlay': overlay }">
+  <div class="vnav-root" :class="{ 'is-collapsed': collapsed, 'is-overlay': overlay, 'is-moving': moving }">
     <aside class="vnav" :style="{ width: railWidth }">
       <div class="vnav-header">
         <img src="~/public/klivebot.png" class="vnav-logo" alt="logo" />
@@ -146,6 +146,8 @@ interface NavGroup {
 
 const collapsed = ref(false);
 const overlay = ref(false);
+// The rail only slides once somebody moves it: on load it takes its size at once.
+const moving = ref(false);
 const openGroups = ref<Record<string, boolean>>({});
 const current = useCurrentProfile();
 const { username, isOwner, ensureLoaded, can } = current;
@@ -183,7 +185,10 @@ const applyResponsive = () => {
   if (narrow) collapsed.value = true;
 };
 
+const onResize = () => { moving.value = true; applyResponsive(); };
+
 const toggleCollapsed = () => {
+  moving.value = true;
   collapsed.value = !collapsed.value;
   if (import.meta.client) {
     window.localStorage.setItem('vnavCollapsed', collapsed.value ? '1' : '0');
@@ -205,13 +210,13 @@ const logOut = () => {
 onMounted(() => {
   const stored = window.localStorage.getItem('vnavCollapsed');
   if (stored !== null) collapsed.value = stored === '1';
-  window.addEventListener('resize', applyResponsive);
+  window.addEventListener('resize', onResize);
   applyResponsive();
   void ensureLoaded();
 });
 
 onBeforeUnmount(() => {
-  if (import.meta.client) window.removeEventListener('resize', applyResponsive);
+  if (import.meta.client) window.removeEventListener('resize', onResize);
 });
 </script>
 
@@ -233,7 +238,6 @@ onBeforeUnmount(() => {
   flex-direction: column;
   background: c.$mainDarker;
   border-right: 1px solid rgba(255, 255, 255, 0.06);
-  transition: width 160ms ease;
   z-index: 1000;
   overflow: hidden;
 }
@@ -428,8 +432,16 @@ onBeforeUnmount(() => {
 
 .vnav-main {
   padding: 0;
-  transition: margin-left 160ms ease;
   min-height: 100vh;
+}
+
+.is-moving .vnav { transition: width 160ms ease; }
+.is-moving .vnav-main { transition: margin-left 160ms ease; }
+
+/* The server does not know the screen, so its page has the wide menu: a phone shows the narrow one from the first paint. */
+@media (max-width: 767.98px) {
+  .vnav-main { margin-left: 56px !important; }
+  .vnav-root:not(.is-overlay) .vnav { width: 56px !important; }
 }
 
 .is-overlay .vnav {

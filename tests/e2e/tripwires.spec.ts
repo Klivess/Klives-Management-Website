@@ -219,4 +219,26 @@ test.describe('Tripwires console', () => {
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow).toBeLessThanOrEqual(1);
   });
+
+  test('phone width: the page is in its place at once, and the menu still slides open', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    // Where the content starts, in every frame of the load.
+    await page.addInitScript(() => {
+      const seen = new Set<number>();
+      (window as any).__lefts = seen;
+      const look = () => {
+        const main = document.querySelector('.vnav-main');
+        if (main) seen.add(Math.round(parseFloat(getComputedStyle(main).marginLeft)));
+        requestAnimationFrame(look);
+      };
+      requestAnimationFrame(look);
+    });
+    await openTripwires(page);
+    await expect(page.locator('.vnav')).toHaveCSS('width', '56px');
+    expect(await page.evaluate(() => [...(window as any).__lefts])).toEqual([56]);
+
+    await page.getByTestId('nav-toggle').click();
+    await expect(page.locator('.vnav')).toHaveCSS('width', '220px');
+    await expect(page.locator('.vnav-main')).toHaveCSS('margin-left', '56px');
+  });
 });

@@ -299,7 +299,7 @@
     <TripwiresComposer :open="composerOpen" :tripwires="tripwires" :busy="composerBusy" :initial-url="composerUrl" :privacy="privacyAll" @close="composerOpen = false" @create="createFromComposer" />
     <TripwiresSettingsSheet v-if="settingsOpen && selected" ref="sheet" :tripwire="selected" :can-test="allowed.test" :privacy="privacyOf(selected)"
       @close="settingsOpen = false" @save="saveSettings" @test="selected && con.testAlert(selected)" @clear="selected && askClear(selected)" @delete="selected && askDelete(selected)" />
-    <TripwiresPalette :open="paletteOpen" :commands="commands" @close="paletteOpen = false" />
+    <TripwiresPalette :open="paletteOpen" :commands="commands" :loading="namesComing" :ready="con.ready.value" @close="paletteOpen = false" />
     <TripwiresConfirm :request="confirmRequest" @done="confirmRequest = null" />
 
     <Teleport to="body">
@@ -585,6 +585,8 @@ function exportTrips() {
 
 // ───────────────────────────── palette + keys ─────────────────────────────
 
+/** What the palette searches has not been read yet, and nothing says it cannot be. */
+const namesComing = computed(() => !con.ready.value && !con.loadError.value && (!profileReady.value || allowed.value.read));
 const commands = computed<TwCommand[]>(() => {
   const list: TwCommand[] = [];
   if (allowed.value.manage) list.push({ id: 'new', title: 'New tripwire', group: 'Actions', hint: 'N', keywords: 'create make add', run: () => openComposer(quickUrl.value) });

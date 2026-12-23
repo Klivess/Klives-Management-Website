@@ -135,7 +135,8 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
+import { useRoute } from 'vue-router';
+import { useLinkQuery } from '~/composables/useLinkQuery';
 import { useAccess } from '~/composables/useAccess';
 import { usePoll } from '~/composables/useOmniTumblr';
 import { bloxGet, bloxMediaPath, bloxPost, bloxRobloxGameUrl, useBloxOverview, type BloxEvent, type BloxGameDetail } from '~/composables/useOmniBlox';
@@ -149,7 +150,7 @@ definePageMeta({ layout: 'navbar' });
 type TabId = 'overview' | 'world' | 'tests' | 'store' | 'numbers' | 'brain' | 'files' | 'activity';
 
 const route = useRoute();
-const router = useRouter();
+const { query, patch } = useLinkQuery();
 const { can } = useAccess();
 const canAct = computed(() => can('omniblox.studio.act'));
 const canManage = computed(() => can('omniblox.studio.manage'));
@@ -255,17 +256,17 @@ const tabs = computed(() => {
   return list;
 });
 const tab = computed<TabId>(() => {
-  const wanted = String(route.query.tab ?? 'overview') as TabId;
+  const wanted = String(query.value.tab ?? 'overview') as TabId;
   return tabs.value.some(t => t.id === wanted) ? wanted : 'overview';
 });
 function setTab(id: TabId) {
-  void router.replace({ query: { ...route.query, tab: id === 'overview' ? undefined : id } });
+  patch({ tab: id === 'overview' ? null : id });
 }
 
 // ── play (kept in the URL, so a tile or a task can open it) ──
-const playOpen = computed(() => route.query.play === '1');
+const playOpen = computed(() => query.value.play === '1');
 function setPlay(open: boolean) {
-  void router.replace({ query: { ...route.query, play: open ? '1' : undefined } });
+  patch({ play: open ? '1' : null });
 }
 
 const events = ref<BloxEvent[] | null>(null);

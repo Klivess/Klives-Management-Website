@@ -1,5 +1,6 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch, type Ref, type ShallowRef } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
+import { useRoute } from 'vue-router';
+import { useLinkQuery } from '~/composables/useLinkQuery';
 import { OMNI_BASE, OmniApiError, isOmniAbort, omniFlights, omniGet, omniStreamUrl, onOmniFlights, toOmniError } from '~/scripts/omniscience/api';
 import type { PersonNamesDto, Selection, StreamEventDto, V3StatusDto } from '~/scripts/omniscience/contracts';
 import { omniAge, omniInstant, omniUtcIso, type OmniLens } from '~/scripts/omniscience/format';
@@ -522,7 +523,7 @@ export function useOmniDebounced<T>(source: () => T, fn: () => void, delayMs = 3
  */
 export function useOmniUrlState<T extends Record<string, string>>(defaults: T) {
     const route = useRoute();
-    const router = useRouter();
+    const link = useLinkQuery();
     const state = reactive({ ...defaults }) as T;
 
     for (const key of Object.keys(defaults)) {
@@ -540,12 +541,7 @@ export function useOmniUrlState<T extends Record<string, string>>(defaults: T) {
     });
 
     watch(state, () => {
-        const query: Record<string, string> = { ...(route.query as Record<string, string>) };
-        for (const [key, value] of Object.entries(state)) {
-            if (value === defaults[key] || value === '') delete query[key];
-            else query[key] = value as string;
-        }
-        void router.replace({ query });
+        link.patch(Object.fromEntries(Object.entries(state).map(([key, value]) => [key, value === defaults[key] ? null : value as string])));
     }, { deep: true });
 
     function reset() { Object.assign(state, defaults); }

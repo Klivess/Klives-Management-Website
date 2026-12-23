@@ -136,6 +136,15 @@ test('a starter fills the composer, and the palette opens conversations and view
   await expect(page.getByTestId('kax-insights')).toBeVisible();
 });
 
+test('a new chat from the Library leaves the Library, in the link too', async ({ page }) => {
+  await openKliveAgent(page);
+  await page.getByTestId('view-library').click();
+  await expect(page).toHaveURL(/view=library/);
+  await page.getByTestId('kax-new-chat').click();
+  await expect(page.getByTestId('kax-hello')).toBeVisible();
+  await expect(page).not.toHaveURL(/view=|conversation=/);
+});
+
 test('Insights reads the history once and labels the flat-fee model honestly', async ({ page }) => {
   const api = await openKliveAgent(page);
   await page.getByTestId('view-insights').click();

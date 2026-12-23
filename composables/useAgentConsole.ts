@@ -79,6 +79,8 @@ export function useAgentConsole() {
   const jobs = shallowRef<AgentJob[]>([]);
   const tasks = shallowRef<BackgroundTask[]>([]);
   const conversations = shallowRef<ConversationSummary[]>([]);
+  /** The last read of the conversations went wrong. */
+  const conversationsFailed = ref(false);
   const conversationsLoaded = ref(false);
   const stats = shallowRef<UsageStats | null>(null);
   const statsLoading = ref(false);
@@ -199,8 +201,9 @@ export function useAgentConsole() {
     try {
       const res = await RequestGETFromKliveAPI('/kliveagent/conversations', false, false);
       const { data } = await readAgentApiResponse(res);
+      conversationsFailed.value = !res.ok || !Array.isArray(data);
       if (res.ok && Array.isArray(data)) { conversations.value = data; conversationsLoaded.value = true; }
-    } catch { /* next tick */ }
+    } catch { conversationsFailed.value = true; }
   }
 
   async function readSlow() {
@@ -362,7 +365,7 @@ export function useAgentConsole() {
 
   return {
     allowed, status, reachable, ready, runningRuns, notes, unreadNotes, unreadCount, computerEnabled, computer, schedule, scheduleSupported,
-    summary, jobs, tasks, conversations, conversationsLoaded, stats, statsLoading, now, hidden, linkState, toasts, takeovers,
+    summary, jobs, tasks, conversations, conversationsLoaded, conversationsFailed, stats, statsLoading, now, hidden, linkState, toasts, takeovers,
     overdueTasks, attentionJobs, verdictFor, notify, dismissToast, start, stop, refreshAll, readConversations, readFast, readSlow,
     loadStats, markRead, markAllRead, cancelScheduled, jobAction, steerJob, createJob, cancelTask, reindex,
   };

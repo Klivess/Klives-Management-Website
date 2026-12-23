@@ -152,6 +152,8 @@ export function useOmniDefence() {
   const routesMissing = ref(false);
   const missingSince = ref<number | null>(null);
   const mapLoadedAt = ref(0);
+  /** The last read of the known addresses went wrong. */
+  const mapFailed = ref(false);
   const mapCompact = ref(false);
   const errors = ref<Record<string, string>>({});
 
@@ -426,6 +428,7 @@ export function useOmniDefence() {
       }
       if (result.status !== 200 || result.body == null) {
         if (isRouteMissing(result.status, result.text)) { routesMissing.value = true; missingSince.value ??= Date.now(); }
+        mapFailed.value = true;
         return;
       }
       const decoded = decodeIpMap(result.body);
@@ -439,12 +442,14 @@ export function useOmniDefence() {
         mapFullAt = Date.now();
       }
       mapLoadedAt.value = Date.now();
+      mapFailed.value = false;
       // A changed record that is open in the drawer: show the newer figures.
       if (detail.value && ipIndex.value.has(detail.value.ip)) {
         detail.value = { ...detail.value, record: { ...(detail.value.record ?? {}), ...ipIndex.value.get(detail.value.ip)! } };
       }
     } catch {
-      /* the fast tier reports an unreachable API */
+      // The fast tier reports an unreachable API.
+      mapFailed.value = true;
     } finally {
       mapInFlight = false;
       setBusy('map', false);
@@ -925,7 +930,7 @@ export function useOmniDefence() {
     can, allowed, tabs,
     overview, status, startup, loadingEngine, classes, ips, ipIndex, regions, honeypots, fpStatus, thresholds, traffic, authEvents, profileActions,
     recentEvents, eventCounts, eventsSupported, compactSupported, review, hourly, lastScan,
-    now, ready, hidden, lastOkAt, busy, routesMissing, missingSince, mapLoadedAt, mapCompact, errors, linkState, verdict,
+    now, ready, hidden, lastOkAt, busy, routesMissing, missingSince, mapLoadedAt, mapFailed, mapCompact, errors, linkState, verdict,
     prefs, selectedIp, detail, detailLoading, trafficFilter, authFilter, profileFilter, pending, toasts,
     notify, dismissToast, refreshAll, refreshFast, refreshList, refreshMap, refreshSlow, loadHoneypots, setLive, setTab,
     openIp, closeIp, loadDetail, loadRequest,

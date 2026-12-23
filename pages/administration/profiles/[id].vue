@@ -400,7 +400,7 @@
       </template>
     </PeopleDialog>
 
-    <PeoplePalette :open="paletteOpen" :commands="commands" @close="paletteOpen = false" />
+    <PeoplePalette :open="paletteOpen" :commands="commands" :loading="namesComing" :ready="Boolean(list)" @close="paletteOpen = false" />
     <PeopleToasts :toasts="toasts" @dismiss="dismiss" />
   </div>
 </template>
@@ -583,8 +583,10 @@ async function loadUsage() {
 }
 
 const list = ref<ProfileListPayload | null>(null);
+const listReading = ref(false);
 async function loadList() {
-  try { list.value = await profilesApi.list(); } catch { /* copy-from and the palette just stay short */ }
+  listReading.value = true;
+  try { list.value = await profilesApi.list(); } catch { /* copy-from and the palette just stay short */ } finally { listReading.value = false; }
 }
 const copySources = computed(() => (list.value?.profiles ?? []).filter(p => p.userId !== id.value).map(p => ({ userId: p.userId, name: `${p.name} (${p.isOwner ? 'Owner' : p.rank})` })));
 const rankChoices = computed(() => list.value?.assignableRanks ?? []);
@@ -864,6 +866,8 @@ function openPalette() {
   paletteOpen.value = true;
   if (!list.value) void loadList();
 }
+/** What the palette searches has not been read yet, and nothing says it cannot be. */
+const namesComing = computed(() => !list.value && listReading.value);
 const commands = computed<ConsoleCommand[]>(() => {
   const out: ConsoleCommand[] = [];
   const p = profile.value;

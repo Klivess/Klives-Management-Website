@@ -27,7 +27,7 @@ function fixture(count = 9): OverviewSnapshot {
 }
 
 type CacheHaltFixture = { engaged: boolean; engagedAt: string | null; reason: string; haltedStewardIDs: string[] };
-async function setup(page: Page, count = 9, options: { startupResponses?: number; cacheHalt?: CacheHaltFixture; slowFleet?: boolean } = {}) {
+async function setup(page: Page, count = 9, options: { startupResponses?: number; cacheHalt?: CacheHaltFixture; slowFleet?: boolean; holdList?: Promise<void> } = {}) {
   await installDashboardApiMock(page, 'Klives');
   await page.context().addCookies([{ name:'password', value:'e2e-klives', url:dashboardTestOrigin }]);
   const gateAge = new Date(Date.now() - 23 * 86_400_000).toISOString();
@@ -58,6 +58,7 @@ async function setup(page: Page, count = 9, options: { startupResponses?: number
       await route.fulfill({ contentType:'application/json', body:JSON.stringify({ available:true, daemonProblem:null, restartRequired:false }) }); return;
     }
     if (url.pathname === '/demiurge/list') {
+      await options.holdList;
       await route.fulfill({ contentType:'application/json', body:JSON.stringify(state.snapshot.stewards.map(p => ({ stewardID:p.stewardID, name:p.name, status:p.status, halted:p.halted, executionDisposition:p.executionDisposition, pendingApprovals:p.pendingApprovals }))) }); return;
     }
     if (route.request().method() === 'POST') {
@@ -201,6 +202,21 @@ test('the palette jumps to a Steward', async ({ page }) => {
   await expect(palette).toBeVisible();
   await palette.getByLabel('Search Stewards, pages and actions').fill('tiktok');
   await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/\/demiurge\/steward-5$/);
+});
+
+test('Enter in the palette before the Stewards are in opens the match once they are', async ({ page }) => {
+  let release = () => {};
+  await setup(page, 9, { holdList:new Promise<void>(resolve => { release = resolve; }) });
+  await expect(rows(page)).toHaveCount(9);
+  await page.keyboard.press('Control+K');
+  const palette = page.getByRole('dialog', { name:'Jump to' });
+  const status = palette.getByTestId('palette-status');
+  await palette.getByLabel('Search Stewards, pages and actions').fill('tiktok');
+  await expect(status).toHaveText('Reading Stewards…');
+  await page.keyboard.press('Enter');
+  await expect(status).toContainText('the first match opens when they are in');
+  release();
   await expect(page).toHaveURL(/\/demiurge\/steward-5$/);
 });
 

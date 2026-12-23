@@ -106,7 +106,7 @@
       </div>
     </div>
 
-    <ObxPalette :open="paletteOpen" :commands="allCommands" @close="paletteOpen = false" />
+    <ObxPalette :open="paletteOpen" :commands="allCommands" :loading="namesComing" :ready="Boolean(overview)" @close="paletteOpen = false" />
 
     <ObxDialog :open="!!confirmation" :title="confirmation?.title ?? ''" :icon="confirmation?.danger ? 'alert' : 'info'" :tone="confirmation?.danger ? 'crit' : 'info'" testid="obx-confirm" @close="confirmation?.resolve(false)">
       <p class="obx-prose">{{ confirmation?.text }}</p>
@@ -233,6 +233,8 @@ async function toggle(which: 'enabled' | 'harvester', on: boolean) {
 
 // ── palette ──
 const paletteOpen = ref(false);
+/** What the palette searches has not been read yet, and nothing says it cannot be. */
+const namesComing = computed(() => !overview.value && !error.value);
 const allCommands = computed<ObxCommand[]>(() => {
   const list: ObxCommand[] = [...props.commands];
   const go = (path: string) => () => router.push(path);

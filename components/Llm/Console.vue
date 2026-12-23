@@ -71,7 +71,7 @@
     <LlmLaneSheet :lane-key="laneKey" @close="laneKey = null" />
     <LlmRouterSheet :router-id="routerId" @close="routerId = null" />
     <LlmCallDialog :call-id="callId" @close="callId = null" />
-    <LlmPalette :open="paletteOpen" :commands="commands" @close="paletteOpen = false" />
+    <LlmPalette :open="paletteOpen" :commands="commands" :loading="namesComing" :ready="Boolean(c.routing.value || c.routers.value)" @close="paletteOpen = false" />
     <LlmSettingsDialog :open="settingsOpen" @close="settingsOpen = false" />
 
     <LlmDialog :open="!!asking" :title="asking?.title ?? ''" :icon="asking?.danger ? 'alert' : 'info'" :tone="asking?.danger ? 'warn' : 'info'" testid="llx-confirm" @close="answer(false)">
@@ -98,9 +98,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue';
 import { RequestGETFromKliveAPI } from '~/scripts/APIInterface';
+import { useAccess } from '~/composables/useAccess';
 import { useKliveLlm, useLlmRead, type LlmTab, type LlmUi } from '~/composables/useKliveLlm';
 import { LLM_PRESETS, routingDraftChanges, type LlmCommand } from '~/scripts/kliveLlm';
 
+const access = useAccess();
 const c = useKliveLlm();
 provide('llx', c);
 
@@ -223,6 +225,8 @@ const navigator = computed(() => {
 });
 
 // ── command palette ──
+/** What the palette searches has not been read yet, and nothing says it cannot be. */
+const namesComing = computed(() => !c.routing.value && !c.routers.value && !c.errors.value.routing && !c.errors.value.routers && (!access.ready.value || c.allowed.value.view));
 function commands(query: string): LlmCommand[] {
   const list: LlmCommand[] = [];
   const q = query.toLowerCase();

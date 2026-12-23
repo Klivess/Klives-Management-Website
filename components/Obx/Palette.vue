@@ -39,8 +39,9 @@
                 <span v-else-if="command.hint" class="obx-cmd__hint">{{ command.hint }}</span>
               </button>
             </template>
-            <div v-if="!results.length" class="obx-empty">Nothing matches “{{ query }}”.</div>
+            <div v-if="!results.length && !note" class="obx-empty">Nothing matches “{{ query }}”.</div>
           </div>
+          <div v-if="note" class="obx-empty" style="min-height: 0; padding: 10px 14px" role="status" data-testid="palette-status">{{ note }}</div>
           <footer class="obx-palette__foot">
             <span><span class="obx-kbd">↑</span> <span class="obx-kbd">↓</span> move</span>
             <span><span class="obx-kbd">↵</span> run</span>
@@ -54,11 +55,13 @@
 
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
+import { usePaletteEnter } from '~/composables/usePaletteEnter';
 import { commandScore } from '~/scripts/adminConsole';
 import type { ObxCommand } from '~/scripts/omniblox/console';
 
 /** Everything in the studio from the keyboard: a game by a few letters of its name, a page, or an action. */
-const props = defineProps<{ open: boolean; commands: ObxCommand[] }>();
+/** `loading`: the games are still being read. `ready`: they are in. */
+const props = defineProps<{ open: boolean; commands: ObxCommand[]; loading?: boolean; ready?: boolean }>();
 const emit = defineEmits<{ close: [] }>();
 
 const query = ref('');
@@ -92,12 +95,14 @@ watch(query, () => { selected.value = 0; armed.value = null; });
 function select(index: number) {
   if (selected.value === index) return;
   selected.value = index;
+  pick();
   armed.value = null;
 }
 
 async function move(to: number) {
   if (!results.value.length) return;
   selected.value = (to + results.value.length) % results.value.length;
+  pick();
   armed.value = null;
   await nextTick();
   list.value?.querySelector(`#obx-cmd-${selected.value}`)?.scrollIntoView({ block: 'nearest' });
@@ -115,10 +120,15 @@ function run(index: number) {
   void command.run();
 }
 
+const { pick, enter, note } = usePaletteEnter({
+  open: () => props.open, query: () => query.value, names: 'games',
+  loading: () => props.loading, ready: () => props.ready, rows: () => results.value, run,
+});
+
 function onKey(event: KeyboardEvent) {
   if (event.key === 'ArrowDown') { event.preventDefault(); void move(selected.value + 1); }
   else if (event.key === 'ArrowUp') { event.preventDefault(); void move(selected.value - 1); }
-  else if (event.key === 'Enter') { event.preventDefault(); run(selected.value); }
+  else if (event.key === 'Enter') { event.preventDefault(); enter(selected.value); }
   else if (event.key === 'Escape') {
     event.preventDefault();
     event.stopPropagation();

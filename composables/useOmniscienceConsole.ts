@@ -32,6 +32,7 @@ function createOmniscienceConsole() {
     const api = useOmniscienceApi();
     const route = useRoute();
     const router = useRouter();
+    const link = useLinkQuery();
 
     // ── where the reader is ──────────────────────────────────────────────────
     const view = computed<OmxView>(() => {
@@ -51,11 +52,7 @@ function createOmniscienceConsole() {
     }
     function openPerson(id: string, tab?: string) { if (id) go('person', { id, tab }); }
     /** Changes parts of the query without adding a history entry (filters, tabs). */
-    function patchQuery(patch: Record<string, string | undefined | null>) {
-        const q: Record<string, any> = { ...route.query };
-        for (const [key, value] of Object.entries(patch)) { if (value) q[key] = value; else delete q[key]; }
-        void router.replace({ path: '/omniscience', query: q });
-    }
+    const patchQuery = link.patch;
 
     // ── what the engine says ─────────────────────────────────────────────────
     const overview = ref<any>({});

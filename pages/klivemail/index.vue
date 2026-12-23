@@ -162,7 +162,7 @@
       @mailbox="address => mail.goMailbox(address)"
     />
 
-    <MailPalette :open="paletteOpen" :commands="commands" :on-search="paletteSearch" @close="paletteOpen = false" />
+    <MailPalette :open="paletteOpen" :commands="commands" :on-search="paletteSearch" :loading="namesComing" :ready="Boolean(summary)" @close="paletteOpen = false" />
 
     <Teleport to="body">
       <div v-if="unpinning" class="kml-layer kml-scrim" @mousedown.self="unpinning = null">
@@ -206,6 +206,7 @@ useHead({ title: 'KliveMail' });
 
 const route = useRoute();
 const router = useRouter();
+const access = useAccess();
 const mail = useKliveMail();
 const {
   allowed, summary, rows, hasMore, recentCodes, accounts, features, view, query, selectedId, detail, detailLoading, detailError,
@@ -332,6 +333,8 @@ function paletteSearch(text: string) {
 }
 
 // ── the palette ──
+/** What the palette searches has not been read yet, and nothing says it cannot be. */
+const namesComing = computed(() => !ready.value && (!access.ready.value || allowed.value.summary));
 const commands = computed<MailCommand[]>(() => {
   const list: MailCommand[] = FOLDERS.map(f => ({ id: `go-${f.id}`, title: f.label, hint: f.hint, group: 'Go to', icon: f.icon, shortcut: `g ${f.key}`, run: () => mail.goFolder(f.id) }));
   for (const m of [...(summary.value?.mailboxes ?? []), ...(summary.value?.others ?? [])]) {

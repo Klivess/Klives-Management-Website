@@ -279,7 +279,7 @@
 
     <AdminTerminalDock v-if="can('system.terminal.use')" ref="dock" />
 
-    <AdminCommandPalette :open="paletteOpen" :commands="commands" @close="paletteOpen = false" />
+    <AdminCommandPalette :open="paletteOpen" :commands="commands" :loading="namesComing" :ready="Boolean(stats)" @close="paletteOpen = false" />
 
     <!-- ── update: what it does, before it does it ── -->
     <AdminDialog
@@ -342,6 +342,7 @@ import {
 
 definePageMeta({ layout: 'navbar' });
 
+const access = useAccess();
 const admin = useAdminConsole();
 const {
   can, canOpen, stats, uptime, apiStats, apiWindow, logSummary, tasks, ports, browsers, services, physicalNics, virtualNics, nicRates,
@@ -516,6 +517,8 @@ async function jumpTo(section: string) {
   window.setTimeout(() => { if (flashing.value === section) flashing.value = null; }, 1_500);
 }
 
+/** What the palette searches has not been read yet, and nothing says it cannot be. */
+const namesComing = computed(() => !ready.value && (!access.ready.value || can('system.status.view')));
 const commands = computed<AdminCommand[]>(() => {
   const list: AdminCommand[] = [];
   const go = (to: string) => () => navigateTo(to);

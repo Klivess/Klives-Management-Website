@@ -53,7 +53,7 @@ function reelsKey(p: URLSearchParams) {
 
 interface Answer { status: number; body: unknown; contentType?: string }
 
-async function mockApi(page: Page, opts: { rank?: number; starting?: boolean; permissions?: string[]; scheduleHasItsOwnPermission?: boolean } = {}) {
+async function mockApi(page: Page, opts: { rank?: number; starting?: boolean; permissions?: string[]; scheduleHasItsOwnPermission?: boolean; holdDashboard?: Promise<void> } = {}) {
   const state = {
     requests: [] as string[],
     batches: [] as string[][],
@@ -138,6 +138,7 @@ async function mockApi(page: Page, opts: { rank?: number; starting?: boolean; pe
       try { body = raw ? JSON.parse(raw) : null; } catch { /* plain text */ }
       if (path !== '/batch') state.mutations.push({ path: `${path}${url.search}`, body });
     }
+    if (`${path} ${request.postData() ?? ''}`.includes('/memescraper/dashboard')) await opts.holdDashboard;
 
     switch (path) {
       case '/KMProfiles/LoginStatus': return route.fulfill({ status: 200, headers: cors, body: 'SessionActive' });
@@ -368,6 +369,38 @@ test('activity: the schedule follows its own permission, and running a scrape on
   await page.reload();
   await expect(page.getByTestId('act-paused')).toBeEnabled(BOOT);
   await expect(page.getByTestId('act-check')).toHaveCount(0);
+});
+
+test('palette: Enter before the sources are in opens the match once they are', async ({ page }) => {
+  let release = () => {};
+  await mockApi(page, { holdDashboard: new Promise<void>(resolve => { release = resolve; }) });
+  await page.setViewportSize({ width: 1400, height: 1000 });
+  await page.goto('/schemery/memescraper');
+  const palette = page.getByTestId('msx-palette');
+  await expect(async () => {
+    if (!await palette.isVisible()) await page.keyboard.press('Control+k');
+    await expect(palette).toBeVisible({ timeout: 1_000 });
+  }).toPass(BOOT);
+  await page.getByTestId('palette-input').fill('codem');
+  await expect(page.getByTestId('palette-status')).toHaveText('Reading sources…');
+  // "Search the library for…" and "Add @codem" are made from the typed text: they do not take the Enter.
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('palette-status')).toContainText('the first match opens when they are in');
+  release();
+  await expect(page.getByTestId('msx-sheet')).toContainText('@codememes');
+});
+
+test('palette: a search typed there opens the library with it', async ({ page }) => {
+  await mockApi(page);
+  await page.setViewportSize({ width: 1400, height: 1000 });
+  await page.goto('/schemery/memescraper');
+  await expect(page.getByTestId('kpi-reels')).toContainText(/\d/, BOOT);
+  await page.keyboard.press('Control+k');
+  await page.getByTestId('palette-input').fill('zebra crossing');
+  await page.getByRole('option', { name: /Search the library for/ }).click();
+  // Two changes to the link in one go: the search and the tab. Both stay.
+  await expect(page).toHaveURL(/view=library/);
+  await expect(page).toHaveURL(/q=zebra/);
 });
 
 test('palette: find a source by typing, add a typed account', async ({ page }) => {

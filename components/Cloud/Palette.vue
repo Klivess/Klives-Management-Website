@@ -6,7 +6,7 @@
                     <label class="kcl-palette__input">
                         <KliveCloudIcon name="search" :size="16" />
                         <input ref="input" v-model="query" placeholder="Jump to a folder or file, or run an action…" aria-label="Search" autocomplete="off" spellcheck="false"
-                               @keydown.down.prevent="move(1)" @keydown.up.prevent="move(-1)" @keydown.enter.prevent="run(active)" @keydown.esc.prevent="$emit('close')" />
+                               @keydown.down.prevent="move(1)" @keydown.up.prevent="move(-1)" @keydown.enter.prevent="enter(active)" @keydown.esc.prevent="$emit('close')" />
                         <span class="kcl-kbd">Esc</span>
                     </label>
                     <div class="kcl-palette__list" role="listbox">
@@ -20,8 +20,9 @@
                                 <span v-if="entry.keys" class="kcl-kbd">{{ entry.keys }}</span>
                             </button>
                         </template>
-                        <div v-if="!results.length" class="kcl-empty" style="min-height: 80px">Nothing matches “{{ query }}”.</div>
+                        <div v-if="!results.length && !note" class="kcl-empty" style="min-height: 80px">Nothing matches “{{ query }}”.</div>
                     </div>
+                    <div v-if="note" class="kcl-empty" style="min-height: 0; padding: 10px 14px" role="status" data-testid="palette-status">{{ note }}</div>
                 </div>
             </div>
         </div>
@@ -30,11 +31,20 @@
 
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
+import { usePaletteEnter } from '~/composables/usePaletteEnter';
 import type { CloudCommand } from '~/scripts/klivecloud/drive';
 
 
 /* Ctrl K: actions first, then every folder and file whose name matches. */
-const props = defineProps<{ open: boolean; commands: CloudCommand[]; find: (query: string) => CloudCommand[] }>();
+const props = defineProps<{
+    open: boolean;
+    commands: CloudCommand[];
+    find: (query: string) => CloudCommand[];
+    /** The drive is still being read. */
+    loading?: boolean;
+    /** The drive is in. */
+    ready?: boolean;
+}>();
 const emit = defineEmits<{ close: [] }>();
 
 const query = ref('');
@@ -75,6 +85,7 @@ watch(() => props.open, async open => {
 function move(delta: number) {
     if (!results.value.length) return;
     active.value = (active.value + delta + results.value.length) % results.value.length;
+    pick();
     void nextTick(() => document.querySelector('.kcl-palette__item[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' }));
 }
 
@@ -84,4 +95,9 @@ function run(i: number) {
     emit('close');
     cmd.run();
 }
+
+const { pick, enter, note } = usePaletteEnter({
+    open: () => props.open, query: () => query.value, names: 'files',
+    loading: () => props.loading, ready: () => props.ready, rows: () => results.value, run,
+});
 </script>

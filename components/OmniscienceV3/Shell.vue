@@ -72,8 +72,7 @@
                         <div class="ask">
                             <span aria-hidden="true">⌕</span>
                             <input ref="paletteInput" v-model="paletteText" type="text" placeholder="A page, a person's name, a tactic…" aria-label="Search pages, people and tactics"
-                                   @keydown.down.prevent="move(1)" @keydown.up.prevent="move(-1)" @keydown.enter.prevent="choose(flat[paletteIndex])" />
-                            <span v-if="searching" class="omni-muted">searching…</span>
+                                   @keydown.down.prevent="move(1)" @keydown.up.prevent="move(-1)" @keydown.enter.prevent="enter(paletteIndex)" />
                         </div>
                         <ul role="listbox">
                             <template v-for="section in sections" :key="section.title">
@@ -84,8 +83,9 @@
                                     <span class="label">{{ entry.label }}</span><span class="group">{{ entry.group }}</span>
                                 </li>
                             </template>
-                            <li v-if="!flat.length" class="muted">Nothing matches “{{ paletteText }}”.</li>
+                            <li v-if="!flat.length && !note" class="muted">Nothing matches “{{ paletteText }}”.</li>
                         </ul>
+                        <div v-if="note" class="omni-muted" style="padding: 8px 14px" role="status" data-testid="palette-status">{{ note }}</div>
                         <div class="foot"><span><kbd>↑</kbd> <kbd>↓</kbd> move</span><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span></div>
                     </div>
                 </div>
@@ -108,6 +108,7 @@ import type { DirectoryPageDto, TacticCatalogDto } from '~/scripts/omniscience/c
 import { omniCount } from '~/scripts/omniscience/format';
 import { useOmniBusy, useOmniEngine, useOmniRecent, useOmniTime, useOmniToasts } from '~/composables/useOmniscienceV3';
 import { useAccess } from '~/composables/useAccess';
+import { usePaletteEnter } from '~/composables/usePaletteEnter';
 
 /**
  * The frame around every Omniscience page: what the engine is doing right now, the time lens every
@@ -232,6 +233,7 @@ const paletteInput = ref<HTMLInputElement | null>(null);
 const tacticEntries = ref<PaletteEntry[]>([]);
 const peopleEntries = ref<PaletteEntry[]>([]);
 const searching = ref(false);
+const tacticsReading = ref(false);
 let tacticsLoaded = false;
 let searchTimer: ReturnType<typeof setTimeout> | null = null;
 let searchSeq = 0;
@@ -266,6 +268,7 @@ const flat = computed(() => sections.value.flatMap(section => section.items));
 function move(step: number) {
     if (!flat.value.length) return;
     paletteIndex.value = (paletteIndex.value + step + flat.value.length) % flat.value.length;
+    pick();
 }
 
 function choose(entry: PaletteEntry | undefined) {
@@ -277,6 +280,7 @@ function choose(entry: PaletteEntry | undefined) {
 async function loadTactics() {
     if (tacticsLoaded || status.value?.phase !== 'Ready') return;
     tacticsLoaded = true;
+    tacticsReading.value = true;
     try {
         const catalog = await omniGet<TacticCatalogDto>('tactics');
         tacticEntries.value = catalog.tactics.map(t => ({
@@ -285,6 +289,8 @@ async function loadTactics() {
     } catch {
         // The palette still lists pages; the Tactics page explains why the catalogue is missing.
         tacticsLoaded = false;
+    } finally {
+        tacticsReading.value = false;
     }
 }
 
@@ -307,6 +313,21 @@ function searchPeople(text: string) {
         }
     }, 180);
 }
+
+const { pick, enter, note } = usePaletteEnter({
+    open: () => palette.value, query: () => paletteText.value, names: 'people and tactics',
+    loading: () => searching.value || tacticsReading.value || (!status.value && !statusError.value),
+    // Pages are always there, whatever could not be read.
+    ready: () => true,
+    rows: () => flat.value.map(entry => ({ title: entry.label, keywords: entry.group })), run: index => choose(flat.value[index]),
+});
+
+// Opened before the engine had answered: read what it needs as soon as it has (at once, so the two reads leave no gap).
+watch(() => status.value?.phase, phase => {
+    if (phase !== 'Ready' || !palette.value) return;
+    void loadTactics();
+    searchPeople(paletteText.value);
+}, { flush: 'sync' });
 
 watch(palette, async open => {
     if (!open) return;

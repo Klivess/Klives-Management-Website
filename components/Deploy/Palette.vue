@@ -38,8 +38,9 @@
                 <span v-if="command.hint" class="dpl-cmd__hint">{{ command.hint }}</span>
               </button>
             </template>
-            <div v-if="!results.length" class="dpl-empty">Nothing matches “{{ query }}”.</div>
+            <div v-if="!results.length && !note" class="dpl-empty">Nothing matches “{{ query }}”.</div>
           </div>
+          <div v-if="note" class="dpl-empty" style="min-height: 0; padding: 10px 14px" role="status" data-testid="palette-status">{{ note }}</div>
           <footer class="dpl-palette__foot">
             <span><span class="dpl-kbd">↑</span><span class="dpl-kbd">↓</span> move</span>
             <span><span class="dpl-kbd">↵</span> run</span>
@@ -53,10 +54,12 @@
 
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
+import { usePaletteEnter } from '~/composables/usePaletteEnter';
 import { scoreDeployCommand, type DeployCommand } from '~/scripts/deployConsole';
 
 /** Everything on the page from the keyboard. The page supplies the commands; this ranks them. */
-const props = defineProps<{ open: boolean; commands: DeployCommand[] }>();
+/** `loading`: the deployments and strategies are still being read. `ready`: they are in. */
+const props = defineProps<{ open: boolean; commands: DeployCommand[]; loading?: boolean; ready?: boolean }>();
 const emit = defineEmits<{ close: [] }>();
 
 const query = ref('');
@@ -87,6 +90,7 @@ watch(query, () => { selected.value = 0; });
 async function move(to: number) {
   if (!results.value.length) return;
   selected.value = (to + results.value.length) % results.value.length;
+  pick();
   await nextTick();
   list.value?.querySelector(`#dpl-cmd-${selected.value}`)?.scrollIntoView({ block: 'nearest' });
 }
@@ -98,10 +102,15 @@ function run(index: number) {
   void command.run();
 }
 
+const { pick, enter, note } = usePaletteEnter({
+  open: () => props.open, query: () => query.value, names: 'deployments and strategies',
+  loading: () => props.loading, ready: () => props.ready, rows: () => results.value, run,
+});
+
 function onKey(event: KeyboardEvent) {
   if (event.key === 'ArrowDown') { event.preventDefault(); void move(selected.value + 1); }
   else if (event.key === 'ArrowUp') { event.preventDefault(); void move(selected.value - 1); }
-  else if (event.key === 'Enter') { event.preventDefault(); run(selected.value); }
+  else if (event.key === 'Enter') { event.preventDefault(); enter(selected.value); }
   else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); emit('close'); }
   else if (event.key === 'Tab') event.preventDefault();
 }

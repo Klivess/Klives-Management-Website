@@ -143,7 +143,7 @@
         @arm="() => sheetRow && askArm(sheetRow)"
       />
 
-      <DeployPalette :open="paletteOpen" :commands="commands" @close="paletteOpen = false" />
+      <DeployPalette :open="paletteOpen" :commands="commands" :loading="namesComing" :ready="Boolean(dc.catalog.value) || all.length > 0" @close="paletteOpen = false" />
 
       <DeployDialog :open="!!confirmDeploy" title="Start this deployment?" :sub="confirmDeploy?.Mode === 'Live' ? 'Live, disarmed: nothing reaches Kraken until you arm it.' : 'Paper: simulated money against live prices.'" :icon="confirmDeploy?.Mode === 'Live' ? 'bolt' : 'rocket'" :tone="confirmDeploy?.Mode === 'Live' ? 'crit' : 'ok'" testid="dpl-confirm-deploy" @close="confirmDeploy = null">
         <dl v-if="confirmDeploy && dc.plan.value" class="dpl-kv">
@@ -202,6 +202,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import { useLinkQuery } from '~/composables/useLinkQuery';
 import { useDeployConsole } from '~/composables/useDeployConsole';
 import {
   compactMoney, computeVerdict, healthOf, intervalLabel, isActive, moneyText, numText, signTone, signedPctText,
@@ -212,6 +213,7 @@ definePageMeta({ layout: 'navbar' });
 
 const route = useRoute();
 const router = useRouter();
+const { patch } = useLinkQuery();
 const dc = useDeployConsole();
 const allowed = dc.allowed;
 
@@ -258,13 +260,12 @@ function nameOf(cls: string) {
 // ── composer ──
 function choose(row: CatalogRow) {
   dc.choose(row);
-  void router.replace({ query: { ...route.query, candidate: row.CandidateId ?? undefined, strategy: row.CandidateId ? undefined : row.StrategyClass } });
+  patch({ candidate: row.CandidateId, strategy: row.CandidateId ? null : row.StrategyClass });
 }
 
 function backToList() {
   dc.clearChoice();
-  const { candidate, strategy, ...rest } = route.query;
-  void router.replace({ query: rest });
+  patch({ candidate: null, strategy: null });
   void nextTick(() => picker.value?.focus());
 }
 
@@ -283,8 +284,7 @@ async function doDeploy() {
   const id = await dc.deploy(body);
   confirmDeploy.value = null;
   if (id) {
-    const { candidate, strategy, ...rest } = route.query;
-    await router.replace({ query: rest });
+    patch({ candidate: null, strategy: null });
     void openSheet(id);
   }
 }
@@ -346,13 +346,12 @@ async function doArm() {
 
 // ── sheet ──
 async function openSheet(id: string) {
-  void router.replace({ query: { ...route.query, d: id } });
+  patch({ d: id });
   await dc.openSheet(id);
 }
 function closeSheet() {
   dc.closeSheet();
-  const { d, ...rest } = route.query;
-  void router.replace({ query: rest });
+  patch({ d: null });
 }
 
 function refreshAll() {
@@ -363,6 +362,8 @@ function refreshAll() {
 }
 
 // ── commands ──
+/** What the palette searches has not been read yet, and nothing says it cannot be. */
+const namesComing = computed(() => !dc.loaded.value || (allowed.value.read && allowed.value.manage && !dc.catalog.value && !dc.catalogError.value));
 const commands = computed<DeployCommand[]>(() => {
   const list: DeployCommand[] = [];
   if (allowed.value.manage) list.push({ id: 'new', group: 'Actions', title: 'New deployment', hint: 'N', keywords: 'deploy start add', icon: 'plus', run: startNew });

@@ -483,6 +483,8 @@ export interface MailCommand {
   keywords?: string;
   icon: string;
   shortcut?: string;
+  /** Made from the typed text itself, so it always matches. */
+  typed?: boolean;
   run: () => unknown;
 }
 

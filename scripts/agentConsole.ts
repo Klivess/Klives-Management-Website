@@ -837,6 +837,8 @@ export interface AgentCommand {
   keywords?: string;
   hint?: string;
   danger?: boolean;
+  /** Made from the typed text itself, so it always matches. */
+  typed?: boolean;
   run: () => unknown;
 }
 

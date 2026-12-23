@@ -357,7 +357,7 @@
       </template>
     </DefenceDialog>
 
-    <DefenceCommandPalette :open="paletteOpen" :commands="commandsFor" @close="paletteOpen = false" />
+    <DefenceCommandPalette :open="paletteOpen" :commands="commandsFor" :loading="namesComing" :ready="ips.length > 0" @close="paletteOpen = false" />
 
     <Teleport to="body">
       <div v-if="toasts.length" class="odx-layer">
@@ -386,11 +386,12 @@ definePageMeta({ layout: 'navbar' });
 
 const route = useRoute();
 const router = useRouter();
+const access = useAccess();
 const defence = useOmniDefence();
 const {
   allowed, tabs, overview, classes, ips, ipIndex, regions, honeypots, fpStatus, thresholds, traffic, authEvents, profileActions,
   recentEvents, eventCounts, eventsSupported, review, hourly, lastScan, now, busy, errors, linkState, verdict, prefs, selectedIp, detail,
-  detailLoading, trafficFilter, authFilter, profileFilter, pending, toasts, routesMissing, startup, loadingEngine,
+  detailLoading, trafficFilter, authFilter, profileFilter, pending, toasts, routesMissing, startup, loadingEngine, mapLoadedAt, mapFailed,
 } = defence;
 
 const paletteOpen = ref(false);
@@ -765,6 +766,8 @@ async function jump(target: string) {
   window.setTimeout(() => { if (flashing.value === target) flashing.value = null; }, 1_400);
 }
 
+/** What the palette searches has not been read yet, and nothing says it cannot be. */
+const namesComing = computed(() => !mapLoadedAt.value && !mapFailed.value && !routesMissing.value && (!access.ready.value || allowed.value.overview));
 function commandsFor(query: string): DefenceCommand[] {
   const list: DefenceCommand[] = [];
   const text = query.trim();

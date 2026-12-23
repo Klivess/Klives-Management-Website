@@ -5,7 +5,7 @@
         <div class="twx-palette__input">
           <TripwiresIcon name="search" />
           <input ref="input" v-model="query" placeholder="Find a tripwire, copy a link, pause, export…" aria-label="Search"
-            @keydown.down.prevent="move(1)" @keydown.up.prevent="move(-1)" @keydown.enter.prevent="run(results[cursor])" @keydown.esc.prevent="emit('close')" />
+            @keydown.down.prevent="move(1)" @keydown.up.prevent="move(-1)" @keydown.enter.prevent="enter(cursor)" @keydown.esc.prevent="emit('close')" />
           <span class="twx-kbd">Esc</span>
         </div>
         <ul class="twx-palette__list" role="listbox">
@@ -15,8 +15,9 @@
             <span class="twx-truncate">{{ command.title }}</span>
             <span v-if="command.hint" class="twx-kbd">{{ command.hint }}</span>
           </li>
-          <li v-if="!results.length" class="twx-palette__none">Nothing matches.</li>
+          <li v-if="!results.length && !note" class="twx-palette__none">Nothing matches.</li>
         </ul>
+        <div v-if="note" class="twx-palette__none" style="padding: 10px 14px" role="status" data-testid="palette-status">{{ note }}</div>
       </div>
     </div>
   </Teleport>
@@ -24,9 +25,11 @@
 
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
+import { usePaletteEnter } from '~/composables/usePaletteEnter';
 import { commandScore, type TwCommand } from '~/scripts/tripwires';
 
-const props = defineProps<{ open: boolean; commands: TwCommand[] }>();
+/** `loading`: the tripwires are still being read. `ready`: they are in. */
+const props = defineProps<{ open: boolean; commands: TwCommand[]; loading?: boolean; ready?: boolean }>();
 const emit = defineEmits<{ close: [] }>();
 const query = ref('');
 const cursor = ref(0);
@@ -49,7 +52,9 @@ watch(() => props.open, open => {
 
 function move(by: number) {
   const n = results.value.length;
-  if (n) cursor.value = (cursor.value + by + n) % n;
+  if (!n) return;
+  cursor.value = (cursor.value + by + n) % n;
+  pick();
 }
 
 function run(command: TwCommand | undefined) {
@@ -57,4 +62,9 @@ function run(command: TwCommand | undefined) {
   emit('close');
   void command.run();
 }
+
+const { pick, enter, note } = usePaletteEnter({
+  open: () => props.open, query: () => query.value, names: 'tripwires',
+  loading: () => props.loading, ready: () => props.ready, rows: () => results.value, run: index => run(results.value[index]),
+});
 </script>

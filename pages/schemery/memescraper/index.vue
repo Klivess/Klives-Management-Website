@@ -92,7 +92,7 @@
 
     <MemeSourceSheet @remove="s => (removeFor = s)" />
     <MemeReelViewer />
-    <MemePalette :open="paletteOpen" :commands="commandsFor" @close="paletteOpen = false" />
+    <MemePalette :open="paletteOpen" :commands="commandsFor" :loading="namesComing" :ready="Boolean(d)" @close="paletteOpen = false" />
 
     <!-- ── add a source ── -->
     <MemeDialog :open="addOpen" title="Add an Instagram source" sub="MemeScraper looks the account up (a minute or two), then scrapes its reels every day." icon="user-plus" tone="ok" testid="msx-add-dialog" @close="addOpen = false">
@@ -355,6 +355,8 @@ async function submitCheck() {
 function goView(v: MsView) {
   c.setView(v);
 }
+/** What the palette searches has not been read yet, and nothing says it cannot be. */
+const namesComing = computed(() => !d.value && c.dashboardLoading.value);
 function commandsFor(query: string): MsCommand[] {
   const list: MsCommand[] = [];
   const text = query.trim().replace(/^@/, '');
@@ -364,10 +366,10 @@ function commandsFor(query: string): MsCommand[] {
     list.push({ id: `src-${s.Username}`, group: 'Sources', title: `@${s.Username}${s.FullName ? `  ·  ${s.FullName}` : ''}`, hint: st.label, icon: 'user', keywords: `${s.Niches.join(' ')} ${st.label}`, run: () => c.openSource(s.Username) });
   }
   if (text.length >= 2 && c.allowed.value.read) {
-    list.push({ id: 'search-library', group: 'Library', title: `Search the library for “${query.trim()}”`, icon: 'search', keywords: query, run: () => { c.setSearch(query.trim()); c.setView('library'); } });
+    list.push({ id: 'search-library', group: 'Library', title: `Search the library for “${query.trim()}”`, icon: 'search', keywords: query, typed: true, run: () => { c.setSearch(query.trim()); c.setView('library'); } });
   }
   if (text.length >= 2 && c.allowed.value.manage && /^[a-z0-9._]{1,30}$/i.test(text) && !(d.value?.Options.Sources ?? []).some(s => s.toLowerCase() === text.toLowerCase())) {
-    list.push({ id: 'add-typed', group: 'Actions', title: `Add @${text.toLowerCase()} as a source…`, icon: 'user-plus', keywords: `add new source ${text}`, run: () => openAdd(text) });
+    list.push({ id: 'add-typed', group: 'Actions', title: `Add @${text.toLowerCase()} as a source…`, icon: 'user-plus', keywords: `add new source ${text}`, typed: true, run: () => openAdd(text) });
   }
   for (const v of MEME_VIEWS) list.push({ id: `go-${v.id}`, group: 'Go to', title: v.label, hint: v.key, icon: v.icon, run: () => goView(v.id) });
   for (const p of MS_RANGES) list.push({ id: `range-${p.key}`, group: 'Window', title: p.title, hint: p.label, icon: 'calendar', keywords: `range window ${p.label}`, run: () => pickPreset(p.key) });

@@ -72,8 +72,9 @@
               <span v-if="cmd.hint" class="dmx-palette__hint">{{ cmd.hint }}</span>
             </button>
           </template>
-          <div v-if="!results.length" class="dmx-empty"><DemiurgeIcon name="search" />Nothing matches “{{ paletteQuery }}”.</div>
+          <div v-if="!results.length && !note" class="dmx-empty"><DemiurgeIcon name="search" />Nothing matches “{{ paletteQuery }}”.</div>
         </div>
+        <div v-if="note" class="dmx-empty" style="min-height: 0; padding: 10px 14px" role="status" data-testid="palette-status">{{ note }}</div>
         <div class="dmx-palette__foot"><span><span class="dmx-kbd">↑</span> <span class="dmx-kbd">↓</span> move</span><span><span class="dmx-kbd">Enter</span> open</span></div>
       </div>
       <div class="dmx-layer dmx-toasts" aria-live="polite">
@@ -88,6 +89,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router';
 import { dmxGet, useDmxPoll, useDmxToasts } from '~/composables/useDemiurgeConsole';
 import { useAccess } from '~/composables/useAccess';
+import { usePaletteEnter } from '~/composables/usePaletteEnter';
 import { stewardState, rankCommands, type DmCommand } from '~/scripts/demiurgeConsole';
 import DemiurgeIcon from '~/components/Demiurge/Icon.vue';
 
@@ -147,17 +149,22 @@ const paletteQuery = ref('');
 const paletteIndex = ref(0);
 const paletteInput = ref<HTMLInputElement | null>(null);
 const stewards = ref<{ stewardID: string; name: string; status: string; halted: boolean; executionDisposition: string; pendingApprovals: number }[]>([]);
+/** The Stewards are being read for the first time. */
+const stewardsReading = ref(false);
+const stewardsIn = ref(false);
 let demiurgeLoadedAt = 0;
 
 async function openPalette() {
   paletteOpen.value = true;
   paletteQuery.value = '';
   paletteIndex.value = 0;
-  await nextTick();
-  paletteInput.value?.focus();
+  void nextTick(() => paletteInput.value?.focus());
   if (canOverview.value && Date.now() - demiurgeLoadedAt > 30_000) {
-    const r = await dmxGet<any[]>('/demiurge/list');
-    if (r.ok && Array.isArray(r.body)) { stewards.value = r.body; demiurgeLoadedAt = Date.now(); }
+    stewardsReading.value = !stewardsIn.value;
+    try {
+      const r = await dmxGet<any[]>('/demiurge/list');
+      if (r.ok && Array.isArray(r.body)) { stewards.value = r.body; stewardsIn.value = true; demiurgeLoadedAt = Date.now(); }
+    } finally { stewardsReading.value = false; }
   }
 }
 function closePalette() { paletteOpen.value = false; }
@@ -209,10 +216,20 @@ function runCommand(cmd: DmCommand | undefined) {
   closePalette();
   cmd.run();
 }
+function movePalette(step: number) {
+  const next = Math.max(0, Math.min(flat.value.length - 1, paletteIndex.value + step));
+  if (next === paletteIndex.value) return;
+  paletteIndex.value = next;
+  pick();
+}
+const { pick, enter, note } = usePaletteEnter({
+  open: () => paletteOpen.value, query: () => paletteQuery.value, names: 'Stewards',
+  loading: () => stewardsReading.value, ready: () => stewardsIn.value, rows: () => flat.value, run: index => runCommand(flat.value[index]),
+});
 function onPaletteKey(e: KeyboardEvent) {
-  if (e.key === 'ArrowDown') { e.preventDefault(); paletteIndex.value = Math.min(flat.value.length - 1, paletteIndex.value + 1); }
-  else if (e.key === 'ArrowUp') { e.preventDefault(); paletteIndex.value = Math.max(0, paletteIndex.value - 1); }
-  else if (e.key === 'Enter') { e.preventDefault(); runCommand(flat.value[paletteIndex.value]); }
+  if (e.key === 'ArrowDown') { e.preventDefault(); movePalette(1); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); movePalette(-1); }
+  else if (e.key === 'Enter') { e.preventDefault(); enter(paletteIndex.value); }
   else if (e.key === 'Escape') { e.preventDefault(); closePalette(); }
 }
 function onGlobalKey(e: KeyboardEvent) {

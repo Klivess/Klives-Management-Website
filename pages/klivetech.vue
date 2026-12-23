@@ -273,7 +273,7 @@
       </template>
     </TechDialog>
 
-    <TechPalette :open="paletteOpen" :commands="commands" @close="paletteOpen = false" />
+    <TechPalette :open="paletteOpen" :commands="commands" :loading="namesComing" :ready="loaded" @close="paletteOpen = false" />
 
     <Teleport to="body">
       <div v-if="toasts.length" class="ktx-layer">
@@ -542,6 +542,8 @@ async function copy(text: string) {
 
 // ───────────────────────────── palette ─────────────────────────────
 
+/** What the palette searches has not been read yet, and nothing says it cannot be. */
+const namesComing = computed(() => !loaded.value && !error.value);
 const commands = computed<TechCommand[]>(() => {
   const list: TechCommand[] = [];
   for (const item of fleet.value) {

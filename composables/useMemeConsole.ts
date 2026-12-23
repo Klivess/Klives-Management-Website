@@ -1,7 +1,7 @@
 import { computed, inject, onBeforeUnmount, onMounted, provide, reactive, ref, shallowRef, watch, type InjectionKey } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
 import { RequestBatchFromKliveAPI, RequestGETFromKliveAPI, RequestPOSTFromKliveAPI } from '~/scripts/APIInterface';
 import { useAccess, usePermissionCatalog } from '~/composables/useAccess';
+import { useLinkQuery } from '~/composables/useLinkQuery';
 import {
   MS_DEFAULT_RANGE, MS_RANGES, msTimeZone, msVerdict,
   type MsDashboard, type MsGranularity, type MsHealth, type MsReel, type MsReelDetail, type MsReelPage, type MsScrape,
@@ -155,8 +155,6 @@ function releaseThumbs() {
 // ───────────────────────────── the console ─────────────────────────────
 
 function createMemeConsole() {
-  const route = useRoute();
-  const router = useRouter();
   const access = useAccess();
   const tz = msTimeZone();
 
@@ -189,8 +187,9 @@ function createMemeConsole() {
   watch(prefs, value => { try { localStorage.setItem(PREFS_KEY, JSON.stringify(value)); } catch { /* ignore */ } }, { deep: true });
 
   // ── the window and filters live in the URL, so a view can be shared and survives reloads ──
+  const { query, patch: setQuery } = useLinkQuery();
   const str = (key: string) => {
-    const v = route.query[key];
+    const v = query.value[key];
     return typeof v === 'string' && v.trim() ? v.trim() : null;
   };
   const isDay = (v: string | null) => !!v && /^\d{4}-\d{2}-\d{2}$/.test(v);
@@ -223,15 +222,6 @@ function createMemeConsole() {
     tz,
   }));
   const windowKey = computed(() => JSON.stringify(params.value));
-
-  function setQuery(patch: Record<string, string | null | undefined>) {
-    const query: Record<string, any> = { ...route.query };
-    for (const [k, v] of Object.entries(patch)) {
-      if (v === null || v === undefined || v === '') delete query[k];
-      else query[k] = v;
-    }
-    void router.replace({ query });
-  }
 
   const setView = (v: MsView) => setQuery({ view: v === 'overview' ? null : v });
   // The library covers everything unless the address names a window, so there the default is written out too.

@@ -15,7 +15,7 @@
             data-testid="kml-palette-input"
             @keydown.down.prevent="move(1)"
             @keydown.up.prevent="move(-1)"
-            @keydown.enter.prevent="run(results[active])"
+            @keydown.enter.prevent="enter(active)"
             @keydown.esc.prevent="$emit('close')"
           />
           <kbd>Esc</kbd>
@@ -37,8 +37,9 @@
               <kbd v-if="c.shortcut">{{ c.shortcut }}</kbd>
             </li>
           </template>
-          <li v-if="!results.length" class="kml-palette__none">Nothing matches.</li>
+          <li v-if="!results.length && !note" class="kml-palette__none">Nothing matches.</li>
         </ul>
+        <div v-if="note" class="kml-palette__none" style="padding: 10px 14px" role="status" data-testid="palette-status">{{ note }}</div>
       </div>
     </div>
   </Teleport>
@@ -46,10 +47,12 @@
 
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
+import { usePaletteEnter } from '~/composables/usePaletteEnter';
 import MailIcon from '~/components/Mail/Icon.vue';
 import { scoreCommand, type MailCommand } from '~/scripts/kliveMail';
 
-const props = defineProps<{ open: boolean; commands: MailCommand[]; onSearch: (text: string) => void }>();
+/** `loading`: the addresses are still being read. `ready`: they are in. */
+const props = defineProps<{ open: boolean; commands: MailCommand[]; onSearch: (text: string) => void; loading?: boolean; ready?: boolean }>();
 const emit = defineEmits<{ (e: 'close'): void }>();
 
 const text = ref('');
@@ -74,14 +77,16 @@ const results = computed<MailCommand[]>(() => {
   // Best matches first, then shown group by group (the sort is stable, so score order holds within a group).
   const list = scored.slice(0, q ? 14 : 30).map(x => x.c).sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group));
   if (q.length >= 2) {
-    list.push({ id: 'search', title: `Search mail for “${q}”`, group: 'Search', icon: 'search', hint: 'subject, sender, body and attachments', run: () => props.onSearch(q) });
+    list.push({ id: 'search', title: `Search mail for “${q}”`, group: 'Search', icon: 'search', typed: true, hint: 'subject, sender, body and attachments', run: () => props.onSearch(q) });
   }
   return list;
 });
 
 function move(delta: number) {
   const n = results.value.length;
-  if (n) active.value = (active.value + delta + n) % n;
+  if (!n) return;
+  active.value = (active.value + delta + n) % n;
+  pick();
 }
 
 function run(command: MailCommand | undefined) {
@@ -89,4 +94,9 @@ function run(command: MailCommand | undefined) {
   emit('close');
   void command.run();
 }
+
+const { pick, enter, note } = usePaletteEnter({
+  open: () => props.open, query: () => text.value, names: 'addresses',
+  loading: () => props.loading, ready: () => props.ready, rows: () => results.value, run: index => run(results.value[index]),
+});
 </script>

@@ -257,7 +257,7 @@
     <CloudViewer :item="viewerItem" :list="viewerList" :now="now" :can-download="allowed.download" :can-share="allowed.share && viewerItem?.level === 'Editor'"
                  :prepare="cloud.ensureTickets" :source-for="item => cloud.previewSource(item, key => readyThumb(index?.byKey.get(key)?.id ?? key))"
                  @close="closeViewer" @go="item => openViewer(item, true)" @download="item => download([item])" @link="item => { closeViewer(); shareLink(item); }" />
-    <CloudPalette :open="paletteOpen" :commands="commands" :find="findCommands" @close="paletteOpen = false" />
+    <CloudPalette :open="paletteOpen" :commands="commands" :find="findCommands" :loading="namesComing" :ready="Boolean(index)" @close="paletteOpen = false" />
     <CloudUploadTray :jobs="uploads.jobs" :now="now" @cancel="id => uploads.cancel(id)" @retry="id => uploads.retry(id)" @cancel-all="uploads.cancelAll()" @clear="uploads.clearFinished()" />
 
     <Teleport to="body">
@@ -1009,6 +1009,8 @@ function onDrop(event: DragEvent) {
 const paletteOpen = ref(false);
 const shortcutsOpen = ref(false);
 
+/** What the palette searches has not been read yet, and nothing says it cannot be. */
+const namesComing = computed(() => !index.value && (state.value === 'idle' || state.value === 'loading'));
 const commands = computed<CloudCommand[]>(() => {
   const list: CloudCommand[] = [];
   if (canAddHere.value) {

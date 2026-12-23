@@ -104,7 +104,7 @@
       <div class="hom-drop__card"><HomeIcon name="upload" /><b>Drop to upload to KliveCloud</b><span>Files land in the root of the drive.</span></div>
     </div>
 
-    <HomePalette :open="paletteOpen" :commands="commands" @close="paletteOpen = false" />
+    <HomePalette :open="paletteOpen" :commands="commands" :loading="namesComing" :ready="home.data.stewards !== undefined || home.data.server !== undefined" @close="paletteOpen = false" />
 
     <HomeDialog
       :open="!!confirm"
@@ -298,6 +298,10 @@ function runConfirm() {
 
 // ───────────────────────────── palette ─────────────────────────────
 
+const coming = (key: 'stewards' | 'server', permission: string) => home.data[key] === undefined && home.status[key] === undefined
+  && (!home.current.ready.value || home.can(permission));
+/** What the palette searches has not been read yet, and nothing says it cannot be. */
+const namesComing = computed(() => coming('stewards', 'demiurge.overview.view') || (caps.value.restart && coming('server', 'system.status.view')));
 const commands = computed<HomeCommand[]>(() => {
   const list: HomeCommand[] = [];
   for (const page of pages.value) {

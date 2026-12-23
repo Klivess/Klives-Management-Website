@@ -7,7 +7,7 @@
         <div class="llx-palette__search">
           <LlmIcon name="search" />
           <input ref="input" v-model="query" class="llx-palette__input" placeholder="A service, a router, a tab, an action…" aria-label="Search"
-                 @keydown.down.prevent="move(1)" @keydown.up.prevent="move(-1)" @keydown.enter.prevent="choose(active)" @keydown.esc.prevent="$emit('close')" />
+                 @keydown.down.prevent="move(1)" @keydown.up.prevent="move(-1)" @keydown.enter.prevent="enter(active)" @keydown.esc.prevent="$emit('close')" />
           <span class="llx-kbd">Esc</span>
         </div>
         <ul class="llx-palette__list" role="listbox">
@@ -20,8 +20,9 @@
               <span v-if="item.command.hint" class="llx-kbd">{{ item.command.hint }}</span>
             </li>
           </template>
-          <li v-if="!ranked.length" class="llx-empty">Nothing matches “{{ query }}”.</li>
+          <li v-if="!ranked.length && !note" class="llx-empty">Nothing matches “{{ query }}”.</li>
         </ul>
+        <div v-if="note" class="llx-empty" style="min-height: 0; padding: 10px 14px" role="status" data-testid="palette-status">{{ note }}</div>
       </div>
     </div>
   </Teleport>
@@ -29,9 +30,11 @@
 
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
+import { usePaletteEnter } from '~/composables/usePaletteEnter';
 import { llmCommandScore, type LlmCommand } from '~/scripts/kliveLlm';
 
-const props = defineProps<{ open: boolean; commands: (query: string) => LlmCommand[] }>();
+/** `loading`: the services and routers are still being read. `ready`: they are in. */
+const props = defineProps<{ open: boolean; commands: (query: string) => LlmCommand[]; loading?: boolean; ready?: boolean }>();
 const emit = defineEmits<{ close: [] }>();
 const query = ref('');
 const active = ref(0);
@@ -54,7 +57,9 @@ const groups = computed(() => {
 });
 function move(d: number) {
   const n = ranked.value.length;
-  if (n) active.value = (active.value + d + n) % n;
+  if (!n) return;
+  active.value = (active.value + d + n) % n;
+  pick();
 }
 function choose(index: number) {
   const item = ranked.value[index];
@@ -62,6 +67,10 @@ function choose(index: number) {
   emit('close');
   void item.command.run();
 }
+const { pick, enter, note } = usePaletteEnter({
+  open: () => props.open, query: () => query.value, names: 'services and routers',
+  loading: () => props.loading, ready: () => props.ready, rows: () => ranked.value.map(x => x.command), run: choose,
+});
 watch(query, () => { active.value = 0; });
 watch(() => props.open, async open => {
   if (!open) return;

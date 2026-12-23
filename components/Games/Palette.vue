@@ -5,7 +5,7 @@
         <label class="kgx-palette__find">
           <GamesIcon name="search" />
           <input ref="box" v-model="query" placeholder="Jump to a server or run a command…" aria-label="Search commands" data-testid="palette-input"
-            @keydown.down.prevent="move(1)" @keydown.up.prevent="move(-1)" @keydown.enter.prevent="run(results[active])" />
+            @keydown.down.prevent="move(1)" @keydown.up.prevent="move(-1)" @keydown.enter.prevent="enter(active)" />
           <span class="kgx-kbd">Esc</span>
         </label>
         <ul class="kgx-palette__list" role="listbox">
@@ -18,8 +18,9 @@
               </button>
             </li>
           </template>
-          <li v-if="!results.length" class="kgx-palette__none">Nothing matches “{{ query }}”.</li>
+          <li v-if="!results.length && !note" class="kgx-palette__none">Nothing matches “{{ query }}”.</li>
         </ul>
+        <div v-if="note" class="kgx-palette__none" style="padding: 10px 14px" role="status" data-testid="palette-status">{{ note }}</div>
       </div>
     </div>
   </Teleport>
@@ -27,9 +28,11 @@
 
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
+import { usePaletteEnter } from '~/composables/usePaletteEnter';
 import { commandScore, type KgCommand } from '~/scripts/kliveGames';
 
-const props = defineProps<{ open: boolean; commands: KgCommand[] }>();
+/** `loading`: the servers are still being read. `ready`: they are in. */
+const props = defineProps<{ open: boolean; commands: KgCommand[]; loading?: boolean; ready?: boolean }>();
 const emit = defineEmits<{ close: [] }>();
 
 const query = ref('');
@@ -45,12 +48,20 @@ const results = computed(() => {
   return scored.slice(0, 40).map(x => x.c);
 });
 
-function move(d: number) { if (results.value.length) active.value = (active.value + d + results.value.length) % results.value.length; }
+function move(d: number) {
+  if (!results.value.length) return;
+  active.value = (active.value + d + results.value.length) % results.value.length;
+  pick();
+}
 function run(c: KgCommand | undefined) {
   if (!c || c.disabled) return;
   emit('close');
   c.run();
 }
+const { pick, enter, note } = usePaletteEnter({
+  open: () => props.open, query: () => query.value, names: 'servers',
+  loading: () => props.loading, ready: () => props.ready, rows: () => results.value, run: index => run(results.value[index]),
+});
 
 watch(query, () => { active.value = 0; });
 watch(() => props.open, open => { if (open) { query.value = ''; active.value = 0; nextTick(() => box.value?.focus()); } });

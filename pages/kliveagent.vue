@@ -265,7 +265,7 @@
       </template>
     </KliveAgentDialog>
 
-    <KliveAgentCommandPalette :open="paletteOpen" :commands="commandsFor" @close="paletteOpen = false" />
+    <KliveAgentCommandPalette :open="paletteOpen" :commands="commandsFor" :loading="namesComing" :ready="agent.conversationsLoaded.value" @close="paletteOpen = false" />
 
     <Teleport to="body">
       <div v-if="agent.toasts.value.length" class="kax-layer">
@@ -315,7 +315,6 @@ const ENGINES: { label: string; value: 'v1' | 'v2' | null }[] = [
 ];
 
 const route = useRoute();
-const router = useRouter();
 
 type View = 'chat' | 'insights' | 'library';
 const VIEWS: { id: View; label: string; icon: string }[] = [
@@ -356,6 +355,8 @@ const threadEl = ref<HTMLElement | null>(null);
 const inputEl = ref<HTMLTextAreaElement | null>(null);
 const rail = ref<{ focus: () => void } | null>(null);
 const library = ref<{ removed: (id: string) => void; focus: () => void; setQuery: (q: string) => void } | null>(null);
+const access = useAccess();
+const link = useLinkQuery();
 const agent = useAgentConsole();
 const chat = useAgentChat({
   agentReady: agent.ready,
@@ -365,10 +366,7 @@ const chat = useAgentChat({
     onRunFinished: () => { void agent.readConversations(); void agent.readFast(); },
     onConversationChanged: id => {
       // Keep the address shareable: ?conversation=… names what is on screen.
-      const query = { ...route.query } as Record<string, any>;
-      if (id) query.conversation = id; else delete query.conversation;
-      delete query.takeover;
-      void router.replace({ query });
+      link.patch({ conversation: id, takeover: null });
     },
   },
 });
@@ -447,9 +445,7 @@ function setView(next: View) {
   view.value = next;
   if (next === 'library') libraryVisited.value = true;
   if (next === 'insights') void agent.loadStats(false);
-  const query = { ...route.query } as Record<string, any>;
-  if (next === 'chat') delete query.view; else query.view = next;
-  void router.replace({ query });
+  link.patch({ view: next === 'chat' ? null : next });
   if (next === 'chat') nextTick(() => chat.scrollToBottom(true));
 }
 
@@ -515,6 +511,8 @@ async function startJob() {
 
 // ── command palette ──
 const paletteOpen = ref(false);
+/** What the palette searches has not been read yet, and nothing says it cannot be. */
+const namesComing = computed(() => !agent.conversationsLoaded.value && !agent.conversationsFailed.value && (!access.ready.value || agent.allowed.value.history));
 function commandsFor(query: string): AgentCommand[] {
   const list: AgentCommand[] = [
     { id: 'new-chat', group: 'Actions', title: 'New chat', icon: 'plus', hint: 'N', run: startNewChat },
@@ -531,7 +529,7 @@ function commandsFor(query: string): AgentCommand[] {
   if (agent.unreadCount.value) list.push({ id: 'read-all', group: 'Actions', title: `Mark ${agent.unreadCount.value} result${agent.unreadCount.value === 1 ? '' : 's'} read`, icon: 'check', run: () => agent.markAllRead() });
   if (agent.allowed.value.jobs) list.push({ id: 'new-job', group: 'Actions', title: 'Start a background job', icon: 'layers', keywords: 'parallel long-term', run: () => { jobOpen.value = true; } });
   if (agent.allowed.value.reindex) list.push({ id: 'reindex', group: 'Actions', title: 'Re-index the codebase', icon: 'refresh', keywords: 'reindex code index', run: () => agent.reindex() });
-  if (query) list.push({ id: 'recall', group: 'Library', title: `Search memories for “${query}”`, icon: 'memory', run: () => { setView('library'); nextTick(() => library.value?.setQuery(query)); } });
+  if (query) list.push({ id: 'recall', group: 'Library', title: `Search memories for “${query}”`, icon: 'memory', typed: true, run: () => { setView('library'); nextTick(() => library.value?.setQuery(query)); } });
   (agent.schedule.value?.active ?? []).forEach(task => {
     if (agent.allowed.value.jobs) list.push({ id: `cancel-${task.id}`, group: 'Scheduled', title: `Cancel: ${plainText(task.instruction, 80)}`, icon: 'calendar', danger: true, run: () => agent.cancelScheduled(task.id) });
   });

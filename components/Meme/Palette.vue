@@ -18,8 +18,9 @@
               <span v-if="item.hint" class="msx-palette__hint">{{ item.hint }}</span>
             </button>
           </template>
-          <div v-if="!flat.length" class="msx-empty">Nothing matches “{{ query }}”.</div>
+          <div v-if="!flat.length && !note" class="msx-empty">Nothing matches “{{ query }}”.</div>
         </div>
+        <div v-if="note" class="msx-empty" style="min-height: 0; padding: 10px 14px" role="status" data-testid="palette-status">{{ note }}</div>
         <div class="msx-palette__foot"><span><span class="msx-kbd">↑</span> <span class="msx-kbd">↓</span> move</span><span><span class="msx-kbd">Enter</span> run</span><span><span class="msx-kbd">1</span>–<span class="msx-kbd">4</span> views · <span class="msx-kbd">R</span> refresh · <span class="msx-kbd">/</span> search</span></div>
       </div>
     </div>
@@ -28,9 +29,11 @@
 
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
+import { usePaletteEnter } from '~/composables/usePaletteEnter';
 import { msRankCommands, type MsCommand } from '~/scripts/memeConsole';
 
-const props = defineProps<{ open: boolean; commands: (query: string) => MsCommand[] }>();
+/** `loading`: the sources are still being read. `ready`: they are in. */
+const props = defineProps<{ open: boolean; commands: (query: string) => MsCommand[]; loading?: boolean; ready?: boolean }>();
 const emit = defineEmits<{ close: [] }>();
 const query = ref('');
 const active = ref(0);
@@ -56,15 +59,28 @@ watch(() => props.open, async open => {
 });
 watch(query, () => { active.value = 0; });
 
-function run(item: MsCommand) {
+function move(step: number) {
+  const next = Math.max(0, Math.min(flat.value.length - 1, active.value + step));
+  if (next === active.value) return;
+  active.value = next;
+  pick();
+}
+
+function run(item: MsCommand | undefined) {
+  if (!item) return;
   emit('close');
   item.run();
 }
 
+const { pick, enter, note } = usePaletteEnter({
+  open: () => props.open, query: () => query.value, names: 'sources',
+  loading: () => props.loading, ready: () => props.ready, rows: () => flat.value, run: index => run(flat.value[index]),
+});
+
 function onKey(event: KeyboardEvent) {
   if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); emit('close'); }
-  else if (event.key === 'ArrowDown') { event.preventDefault(); active.value = Math.min(flat.value.length - 1, active.value + 1); }
-  else if (event.key === 'ArrowUp') { event.preventDefault(); active.value = Math.max(0, active.value - 1); }
-  else if (event.key === 'Enter') { event.preventDefault(); const item = flat.value[active.value]; if (item) run(item); }
+  else if (event.key === 'ArrowDown') { event.preventDefault(); move(1); }
+  else if (event.key === 'ArrowUp') { event.preventDefault(); move(-1); }
+  else if (event.key === 'Enter') { event.preventDefault(); enter(active.value); }
 }
 </script>

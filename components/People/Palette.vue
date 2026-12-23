@@ -39,8 +39,9 @@
                 <span v-else-if="command.hint" class="pfx-cmd__hint">{{ command.hint }}</span>
               </button>
             </template>
-            <div v-if="!results.length" class="pfx-empty">Nothing matches “{{ query }}”.</div>
+            <div v-if="!results.length && !note" class="pfx-empty">Nothing matches “{{ query }}”.</div>
           </div>
+          <div v-if="note" class="pfx-empty" style="min-height: 0; padding: 10px 14px" role="status" data-testid="palette-status">{{ note }}</div>
           <footer class="pfx-palette__foot">
             <span><span class="pfx-kbd">↑</span> <span class="pfx-kbd">↓</span> move</span>
             <span><span class="pfx-kbd">↵</span> run</span>
@@ -54,13 +55,15 @@
 
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
+import { usePaletteEnter } from '~/composables/usePaletteEnter';
 import { scoreCommand, type ConsoleCommand } from '~/scripts/profilesConsole';
 
 /**
  * Everything on the page from the keyboard: type part of a name to open a profile, or a verb to
  * act on one ("suspend kb", "sign out idle"). Commands marked danger need Enter twice.
  */
-const props = defineProps<{ open: boolean; commands: ConsoleCommand[] }>();
+/** `loading`: the profiles are still being read. `ready`: they are in. */
+const props = defineProps<{ open: boolean; commands: ConsoleCommand[]; loading?: boolean; ready?: boolean }>();
 const emit = defineEmits<{ close: [] }>();
 
 const query = ref('');
@@ -96,6 +99,11 @@ function run(index: number) {
   void command.run();
 }
 
+const { pick, enter, note } = usePaletteEnter({
+  open: () => props.open, query: () => query.value, names: 'profiles',
+  loading: () => props.loading, ready: () => props.ready, rows: () => results.value, run,
+});
+
 function onKey(event: KeyboardEvent) {
   if (event.key === 'Escape') { event.preventDefault(); emit('close'); return; }
   if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -104,9 +112,10 @@ function onKey(event: KeyboardEvent) {
     if (!n) return;
     selected.value = (selected.value + (event.key === 'ArrowDown' ? 1 : -1) + n) % n;
     armed.value = null;
+    pick();
     void nextTick(() => list.value?.querySelector(`#pfx-cmd-${selected.value}`)?.scrollIntoView({ block: 'nearest' }));
     return;
   }
-  if (event.key === 'Enter') { event.preventDefault(); run(selected.value); }
+  if (event.key === 'Enter') { event.preventDefault(); enter(selected.value); }
 }
 </script>

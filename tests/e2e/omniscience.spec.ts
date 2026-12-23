@@ -98,14 +98,16 @@ test('overview shows the engine, and the time lens changes every time on the pag
     expect(state.errors).toEqual([]);
 });
 
-/** Answers every status request "pending" after `holdMs`, and counts how many are open at once. */
-async function pendingStatus(page: Page, holdMs: number) {
-    const seen = { asks: 0, open: 0, most: 0, done: false };
+/** Holds every status request until `release`, then answers it "pending"; counts how many are open at once. `done`: answers as usual. */
+async function heldStatus(page: Page) {
+    let release = () => {};
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const seen = { asks: 0, open: 0, most: 0, done: false, release };
     await page.route(/\/omniscience\/v3\/status$/, async route => {
         if (route.request().method() !== 'GET' || seen.done) return route.fallback();
         seen.asks++;
         seen.most = Math.max(seen.most, ++seen.open);
-        await new Promise(resolve => setTimeout(resolve, holdMs));
+        await held;
         seen.open--;
         await route.fulfill({ status: 202, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' },
             body: JSON.stringify({ code: 'pending', message: 'This is taking longer than usual.', retryAfterMs: 250 }) }).catch(() => { /* the page gave up on it */ });
@@ -115,17 +117,23 @@ async function pendingStatus(page: Page, holdMs: number) {
 
 test('status: one question at a time while the server is still working on it, and none after leaving', async ({ page }) => {
     await mockV3(page);
-    const seen = await pendingStatus(page, 3000);
+    const seen = await heldStatus(page);
     await loadPage(page, `${BASE}/settings`);
-    await expect.poll(() => seen.asks, BOOT).toBeGreaterThan(0);
-    // Past two ticks of the ten-second poll, each of which used to start another round of asking.
-    await page.waitForTimeout(23_000);
+    await expect.poll(() => seen.asks, BOOT).toBe(1);
+    // Two ticks of the ten-second poll, each of which used to start another round of asking.
+    for (let tick = 0; tick < 2; tick++) {
+        await page.clock.runFor(10_200);
+        await page.waitForTimeout(300);
+    }
     expect(seen.most).toBe(1);
 
     await go(page, '/account');
     await expect(page.locator('.omni-foot')).toHaveCount(0, BOOT);
+    await page.clock.runFor(1_100);
     const asks = seen.asks;
-    await page.waitForTimeout(5000);
+    seen.release();
+    await page.clock.runFor(15_000);
+    await page.waitForTimeout(300);
     expect(seen.asks).toBe(asks);
 
     // Coming back asks again, and the answer is shown once there is one.
@@ -133,6 +141,61 @@ test('status: one question at a time while the server is still working on it, an
     await go(page, `${BASE}/engine`);
     await expect(page.getByTestId('omni-phase')).toContainText('Ready', BOOT);
 });
+
+test('status: a request that never answers ends after thirty seconds, and the next tick asks again', async ({ page }) => {
+    await mockV3(page);
+    const seen = await heldStatus(page);
+    await loadPage(page, `${BASE}/settings`);
+    await expect.poll(() => seen.asks, BOOT).toBe(1);
+    await page.clock.runFor(30_500);
+    await expect(page.getByTestId('omni-engine-banner')).toContainText('Omniscience is not answering.');
+    seen.done = true;
+    await page.clock.runFor(10_200);
+    await expect(page.getByTestId('omni-phase')).toContainText('Ready');
+    seen.release();
+});
+
+for (const [where, outside] of [['straight to another page', false], ['away from Omniscience and back', true]] as const) {
+    test(`status: after a save, going ${where} still ends with how things are after it`, async ({ page }) => {
+        await mockV3(page);
+        // As the server does while the status is slow: work begun is answered "pending" until it is finished, and what it
+        // found when it began goes to whoever asks next, once. The questions after that are read afresh.
+        const server = { zone: 'Europe/London', late: null as string | null, finished: false, asks: 0 };
+        await page.route(/\/omniscience\/v3\/status$/, async route => {
+            if (route.request().method() !== 'GET') return route.fallback();
+            const reply = (status: number, body: unknown) => route.fulfill({ status, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(body) })
+                .catch(() => { /* the page gave up on it */ });
+            server.asks++;
+            if (!server.finished) {
+                server.late ??= server.zone;
+                return reply(202, { code: 'pending', message: 'This is taking longer than usual.', retryAfterMs: 250 });
+            }
+            const klivesZone = server.late ?? server.zone;
+            server.late = null;
+            return reply(200, { phase: 'Ready', stage: 'ready', failure: null, nowMs: NOW, startedAtMs: NOW, readyAtMs: NOW, klivesZone, stores: [], lanes: [], modules: [], llm: null, stream: null, routes: [] });
+        });
+        await loadPage(page, `${BASE}/settings`);
+        await expect.poll(() => server.asks, BOOT).toBeGreaterThan(0);
+
+        // Which setting is saved does not matter here: the zone below is what the save changed.
+        server.zone = 'America/New_York';
+        await page.locator('[data-setting="ingest.legacy.enabled"]').getByRole('checkbox').uncheck(BOOT);
+        await expect(page.getByText('ingest.legacy.enabled saved.')).toBeVisible();
+
+        const foot = page.locator('.omni-foot');
+        if (outside) {
+            await go(page, '/account');
+            await expect(foot).toHaveCount(0, BOOT);
+            await page.clock.runFor(1_100);
+        }
+        await go(page, `${BASE}/jobs`);
+        await expect(page.locator('[data-setting]')).toHaveCount(0, BOOT);
+        await expect(foot).toContainText('13:00:00', BOOT);
+        server.finished = true;
+        // Sooner than the ten-second poll would put it right.
+        await expect(foot).toContainText('08:00:00', { timeout: 4_000 });
+    });
+}
 
 test('status: a setting saved while a question is open is followed by a question asked after it', async ({ page }) => {
     const state = await mockV3(page);

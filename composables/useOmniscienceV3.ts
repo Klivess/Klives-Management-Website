@@ -173,6 +173,8 @@ export function useOmniPaged<T, C>(
 /** The longest one status request may take. The server answers within seconds, with "pending" if it must. */
 const STATUS_ASK_MS = 30_000;
 const STATUS_POLL_MS = 10_000;
+/** Between two Omniscience pages no frame is up for a moment (the old page goes before the new one comes): not a leave. */
+const STATUS_LEAVE_MS = 1_000;
 
 // The one status question of this browser tab, whichever page asks. Browser only: nothing here is touched while a
 // page is rendered on the server, where it would be shared between visitors.
@@ -180,6 +182,10 @@ let statusOpen: { answer: Promise<void>; controller: AbortController; credential
 let statusNext: Promise<void> | null = null;
 let statusRound = 0;
 let statusWatchers = 0;
+let statusLeaving: ReturnType<typeof setTimeout> | null = null;
+/** The last question got no answer (dropped, or failed). The server keeps an answer nobody collected for two minutes and
+ *  gives it to the next question, which may so be told how things were before a save: that one is followed by another. */
+let statusUnanswered = false;
 
 /** Drops the open question and the one waiting behind it; neither changes what is shown. */
 function dropStatusQuestion() {
@@ -194,13 +200,14 @@ export function useOmniEngine() {
     const statusError = useState<{ kind: string; message: string } | null>('omni-v3:status-error', () => null);
     const statusAt = useState<number | null>('omni-v3:status-at', () => null);
 
-    async function askStatus(signal: AbortSignal) {
+    async function askStatus(signal: AbortSignal, mayBeOld: boolean) {
         try {
             const answer = await omniGet<V3StatusDto>('status', {}, signal, STATUS_ASK_MS);
             if (signal.aborted) return;
             status.value = answer;
             statusError.value = null;
-            statusAt.value = Date.now();
+            statusUnanswered = false;
+            if (!mayBeOld) statusAt.value = Date.now();
         } catch (caught) {
             if (signal.aborted || isOmniAbort(caught)) return;
             const e = toOmniError(caught);
@@ -229,9 +236,15 @@ export function useOmniEngine() {
             return statusNext;
         }
         const controller = new AbortController();
-        const mine = { controller, credential, answer: askStatus(controller.signal) };
+        const mayBeOld = statusUnanswered;
+        statusUnanswered = true;
+        const mine = { controller, credential, answer: askStatus(controller.signal, mayBeOld) };
         statusOpen = mine;
-        void mine.answer.then(() => { if (statusOpen === mine) statusOpen = null; });
+        void mine.answer.then(() => {
+            if (statusOpen !== mine) return;
+            statusOpen = null;
+            if (mayBeOld && !statusUnanswered) void refreshStatus();
+        });
         return mine.answer;
     }
 
@@ -243,7 +256,7 @@ export function useOmniEngine() {
     return { status, statusError, statusAt, phase, ready, klivesZone, refreshStatus };
 }
 
-/** Keeps the status fresh for as long as a page's frame is up. The last frame to go, a sign-out and another profile end the question that is open. */
+/** Keeps the status fresh for as long as a page's frame is up. Leaving Omniscience, a sign-out and another profile end the question that is open. */
 export function useOmniStatusPoll() {
     const { refreshStatus } = useOmniEngine();
     const { profile } = useCurrentProfile();
@@ -251,6 +264,7 @@ export function useOmniStatusPoll() {
 
     onMounted(() => {
         statusWatchers++;
+        if (statusLeaving) { clearTimeout(statusLeaving); statusLeaving = null; }
         void refreshStatus();
         poll = setInterval(() => { if (!document.hidden && !statusOpen) void refreshStatus(); }, STATUS_POLL_MS);
         // At once (sync): signing out can begin and end within one tick.
@@ -265,7 +279,7 @@ export function useOmniStatusPoll() {
         if (!poll) return;
         clearInterval(poll);
         poll = null;
-        if (--statusWatchers === 0) dropStatusQuestion();
+        if (--statusWatchers === 0) statusLeaving = setTimeout(() => { statusLeaving = null; dropStatusQuestion(); }, STATUS_LEAVE_MS);
     });
 }
 

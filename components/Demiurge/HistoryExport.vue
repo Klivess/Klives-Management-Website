@@ -1,10 +1,10 @@
 <template>
   <span class="he-wrap">
-    <button class="dmx-btn dmx-btn--ghost" title="Download the full lossless conversation history as CSV" @click="openDialog">
+    <button class="dmx-btn dmx-btn--ghost" title="Download everything that happened as a table (CSV)" @click="openDialog">
       <DemiurgeIcon name="download" />Export
     </button>
 
-    <DemiurgeDialog :open="open" title="Export history" subtitle="The full lossless event log as CSV: every message, tool call, tool result, artifact reference, author and timestamp." @close="open = false">
+    <DemiurgeDialog :open="open" title="Export history" subtitle="Everything it said and did, with who and when, as a table (CSV)." @close="open = false">
       <div class="he-body">
         <div class="dmx-seg he-presets" role="group" aria-label="Timeframe">
           <button v-for="p in presets" :key="p.id" type="button" class="dmx-seg__opt" :aria-pressed="activePreset === p.id" @click="applyPreset(p.id)">{{ p.label }}</button>
@@ -19,12 +19,12 @@
             <input id="he-to" v-model="toValue" type="datetime-local" class="dmx-input" :disabled="mode === 'all'" @input="activePreset = 'custom'" />
           </div>
         </div>
-        <p v-if="mode === 'all'" class="dmx-note">Exports the Steward's entire history, from the very first event.</p>
+        <p v-if="mode === 'all'" class="dmx-note">Everything since it started.</p>
         <p v-else-if="rangeInvalid" class="dmx-note" data-tone="fault">“From” must be before “To”.</p>
         <p v-if="error" class="dmx-note" data-tone="fault" role="alert">{{ error }}</p>
       </div>
       <template #foot>
-        <button class="dmx-btn" @click="open = false">Cancel</button>
+        <button class="dmx-btn dmx-btn--ghost" @click="open = false">Cancel</button>
         <button class="dmx-btn dmx-btn--primary" :disabled="busy || rangeInvalid" @click="downloadCsv"><DemiurgeIcon name="download" />{{ busy ? 'Preparing…' : 'Download CSV' }}</button>
       </template>
     </DemiurgeDialog>

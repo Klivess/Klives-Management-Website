@@ -5,63 +5,56 @@
     :data-steward-id="p.stewardID"
     :data-active="active || undefined"
     :data-attention="attention || undefined"
+    :data-still="shelved || undefined"
     :aria-label="`${p.name || 'Untitled Steward'}: ${state.label}`"
     @click="$emit('peek', p.stewardID)"
     @keydown.enter.prevent="$emit('go', p.stewardID)"
     @keydown.space.prevent="$emit('peek', p.stewardID)"
   >
-    <div class="dmx-row__name">
-      <NuxtLink class="dmx-row__title" :to="`/demiurge/${p.stewardID}`" :title="p.name" @click.stop>{{ p.name || '(untitled)' }}</NuxtLink>
-      <div class="dmx-row__state">
-        <span class="dmx-chip" :data-tone="state.tone" :data-live="state.live || undefined"><span class="dmx-chip__dot"></span>{{ state.label }}</span>
-        <span v-if="p.pendingApprovals" class="dmx-chip" data-tone="need" :title="`${p.pendingApprovals} approval(s) waiting for you`"><DemiurgeIcon name="inbox" />{{ p.pendingApprovals }}</span>
-        <span v-if="p.blocker && p.status !== 'Blocked'" class="dmx-chip" data-tone="fault" :title="p.blocker"><DemiurgeIcon name="alert" />Blocker</span>
+    <div class="dmx-row__who">
+      <DemiurgeFace :name="p.name || '?'" :size="46" :steward-id="p.stewardID" :artifact-id="p.latestMade?.artifactID" :file-path="cover" :state="attention ? 'need' : state.tone === 'work' ? 'work' : 'rest'" :live="state.live" />
+      <div class="dmx-row__name">
+        <NuxtLink class="dmx-row__title" :to="`/demiurge/${p.stewardID}`" :title="p.name" @click.stop>{{ p.name || '(untitled)' }}</NuxtLink>
+        <span class="dmx-row__state" :data-need="attention || undefined">{{ stateWords }}</span>
       </div>
     </div>
 
     <div class="dmx-row__work">
-      <span class="dmx-row__work-text" :title="p.currentWork">{{ shelved ? 'Shelved' : p.currentWork || 'No current step' }}</span>
-      <span class="dmx-row__work-meta">
-        <template v-if="p.workingAgents"><span data-tone="work">● {{ p.workingAgents }} {{ p.workingAgents === 1 ? 'agent' : 'agents' }} · {{ p.activityPhase || 'working' }}</span></template>
-        <template v-else-if="p.nextRetryAt">retries {{ retryText }}</template>
-        <template v-else>{{ p.currentWorkSource || 'Step' }}<template v-if="p.currentWorkAt"> · {{ ageShort(p.currentWorkAt, now) }} ago</template></template>
-      </span>
+      <span class="dmx-row__work-text" :title="p.blocker || p.currentWork">{{ shelved ? 'On the shelf' : p.blocker || p.currentWork || 'Nothing yet' }}</span>
+      <small v-if="workNote">{{ workNote }}</small>
     </div>
 
-    <div class="dmx-row__result" :title="p.result?.rationale || ''">
-      <div class="dmx-row__result-copy">
-        <span class="dmx-row__result-name">{{ resultName }}</span>
-        <span class="dmx-row__result-value">
-          {{ loadingHistory ? '…' : resultValue(p.result) }}<small v-if="p.result?.delta != null && p.result.delta !== 0" :style="{ color: `var(--dmx-${deltaToneVar})` }">{{ p.result.delta > 0 ? '+' : '' }}{{ Number(p.result.delta).toLocaleString(undefined, { maximumFractionDigits: 2 }) }}</small>
-        </span>
+    <div class="dmx-row__plan">
+      <template v-if="stones.length"><DemiurgeRoad :stones="stones" /><small>{{ doneCount(stones) }} of {{ stones.length }}<template v-if="p.expectedFinishAt"> · done about {{ shortDate(p.expectedFinishAt, now) }}</template></small></template>
+      <small v-else>{{ p.status === 'Planning' ? 'Writing its plan' : 'No milestones yet' }}</small>
+    </div>
+
+    <div class="dmx-row__result" :title="p.result?.rationale || p.result?.name || ''">
+      <div>
+        <b>{{ loadingHistory ? '…' : resultValue(p.result) }}<i v-if="p.result?.delta" :data-good="good">{{ p.result.delta > 0 ? '+' : '' }}{{ Number(p.result.delta).toLocaleString(undefined, { maximumFractionDigits: 2 }) }}</i></b>
+        <small>{{ resultName }}</small>
       </div>
-      <DemiurgeSpark v-if="resultSeries.length > 1" :values="resultSeries" :tone="resultTone(p.result) === 'rest' ? 'accent' : resultTone(p.result)" :label="`${resultName} trend`" />
+      <DemiurgeSpark v-if="resultSeries.length > 1" :values="resultSeries" :label="`${resultName} trend`" :h="24" />
     </div>
 
-    <div class="dmx-row__strip">
-      <template v-if="!loadingHistory">
-        <DemiurgeOutcomes :series="p.series" :max-bins="24" :label="`${p.name} wake outcomes`" />
-        <small>{{ wakes }} {{ wakes === 1 ? 'wake' : 'wakes' }}</small>
-      </template>
-      <small v-else>building…</small>
+    <div class="dmx-row__turns" :title="turnWords">
+      <b>{{ loadingHistory ? '…' : fmtInt(turns) }}</b>
+      <DemiurgeSpark v-if="!loadingHistory && turns" :values="turnTrend(p)" bars :label="`${p.name}: agent turns over time`" :h="18" />
     </div>
 
-    <div class="dmx-row__spend r">
+    <div class="dmx-row__spend">
       <b>{{ loadingHistory ? '…' : dmUsd(spendInRange(p)) }}</b>
-      <div v-if="pct != null" class="dmx-meter" :data-tone="pct >= 100 ? 'fault' : pct >= 80 ? 'need' : undefined" style="width: 84px" :title="`Model budget ${dmUsd(p.tokenSpendUsd)} of ${dmUsd(p.tokenBudgetUsd)}`">
-        <span class="dmx-meter__fill" :style="{ width: `${pct}%` }"></span>
-      </div>
-      <small>{{ dmUsd(p.tokenSpendUsd) }} {{ isUnlimited(p.tokenBudgetUsd) ? 'lifetime · no cap' : `of ${dmUsd(p.tokenBudgetUsd)}` }}</small>
+      <span v-if="pct != null" class="dmx-meter" :data-tone="pct >= 85 ? 'need' : undefined"><span class="dmx-meter__fill" :style="{ width: `${pct}%` }"></span></span>
+      <small>{{ dmUsd(p.tokenSpendUsd) }} {{ isUnlimited(p.tokenBudgetUsd) ? 'in all' : `of ${dmUsd(p.tokenBudgetUsd)}` }}</small>
     </div>
 
-    <div class="dmx-row__acts r" @click.stop>
+    <div class="dmx-row__acts" @click.stop>
       <button v-if="shelved" class="dmx-btn dmx-btn--xs" :disabled="busy || !canManage" @click="$emit('unshelve', p.stewardID)"><DemiurgeIcon name="unarchive" />Unshelve</button>
       <template v-else-if="canManage">
         <button v-if="runnable" class="dmx-iconbtn dmx-iconbtn--sm" :disabled="busy" :title="`Pause ${p.name}`" :aria-label="`Pause ${p.name}`" @click="$emit('pause', p.stewardID)"><DemiurgeIcon name="pause" /></button>
         <button v-else-if="resumable" class="dmx-iconbtn dmx-iconbtn--sm" :disabled="busy" :title="p.status === 'Blocked' ? `Unblock ${p.name}` : `Resume ${p.name}`" :aria-label="`Resume ${p.name}`" @click="$emit('resume', p.stewardID)"><DemiurgeIcon name="play" /></button>
       </template>
-      <NuxtLink class="dmx-iconbtn dmx-iconbtn--sm" :to="`/demiurge/${p.stewardID}?tab=conversation`" :title="`Chat with ${p.name}`" :aria-label="`Chat with ${p.name}`"><DemiurgeIcon name="message" /></NuxtLink>
-      <NuxtLink class="dmx-iconbtn dmx-iconbtn--sm" :to="`/demiurge/${p.stewardID}`" :title="`Open ${p.name}`" :aria-label="`Open ${p.name}`"><DemiurgeIcon name="arrow-right" /></NuxtLink>
+      <NuxtLink v-if="!shelved" class="dmx-iconbtn dmx-iconbtn--sm" :to="`/demiurge/${p.stewardID}?tab=conversation`" :title="`Message ${p.name}`" :aria-label="`Message ${p.name}`"><DemiurgeIcon name="message" /></NuxtLink>
     </div>
   </li>
 </template>
@@ -69,10 +62,13 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { OverviewSteward } from '~/composables/useDemiurgeOverview';
-import { ageShort, budgetPct, isRunnable, isUnlimited, needsYou, outcomeTotals, dmUsd, stewardState, resultTone, resultValue, spendInRange } from '~/scripts/demiurgeConsole';
+import { fmtInt } from '~/scripts/adminConsole';
+import { ageShort, budgetPct, dmUsd, isRunnable, isUnlimited, needsYou, outcomeTotals, resultTone, resultValue, spendInRange, stewardState } from '~/scripts/demiurgeConsole';
+import { doneCount, isImageFile, shortDate, turnTrend } from '~/scripts/demiurgeMap';
+import DemiurgeFace from '~/components/Demiurge/Face.vue';
+import DemiurgeRoad from '~/components/Demiurge/Road.vue';
 import DemiurgeIcon from '~/components/Demiurge/Icon.vue';
 import DemiurgeSpark from '~/components/Demiurge/Spark.vue';
-import DemiurgeOutcomes from '~/components/Demiurge/Outcomes.vue';
 
 const props = defineProps<{ p: OverviewSteward; now: number; active?: boolean; busy?: boolean; canManage?: boolean }>();
 defineEmits<{
@@ -86,16 +82,29 @@ const attention = computed(() => !shelved.value && needsYou(props.p));
 const runnable = computed(() => isRunnable(props.p) && !props.p.halted);
 const resumable = computed(() => ['Paused', 'Blocked'].includes(props.p.status) || props.p.halted);
 const loadingHistory = computed(() => props.p.historicalReady === false);
+const cover = computed(() => props.p.latestMade && isImageFile(props.p.latestMade) ? props.p.latestMade.filePath : null);
+const stones = computed(() => props.p.milestones ?? []);
 const pct = computed(() => budgetPct(props.p.tokenSpendUsd, props.p.tokenBudgetUsd));
-const wakes = computed(() => { const t = outcomeTotals(props.p.series); return t.completed + t.failed + t.deferred + t.cancelled; });
+const totals = computed(() => outcomeTotals(props.p.series));
+const turns = computed(() => totals.value.completed + totals.value.failed + totals.value.deferred + totals.value.cancelled);
+const turnWords = computed(() => `${totals.value.completed} finished, ${totals.value.failed} failed, ${totals.value.deferred} put off, ${totals.value.cancelled} stopped`);
+const stateWords = computed(() => {
+  if (props.p.pendingApprovals) return props.p.pendingApprovals === 1 ? 'Needs a decision' : `Needs ${props.p.pendingApprovals} decisions`;
+  if (props.p.workingAgents) return `${props.p.workingAgents} ${props.p.workingAgents === 1 ? 'agent' : 'agents'} working`;
+  return state.value.label;
+});
+const workNote = computed(() => {
+  if (shelved.value) return '';
+  if (!props.p.workingAgents && props.p.nextRetryAt) return `Tries again ${retryText.value}`;
+  return props.p.currentWorkAt ? `${ageShort(props.p.currentWorkAt, props.now)} ago`.replace('now ago', 'just now') : '';
+});
 const resultName = computed(() => {
   const r = props.p.result;
-  if (!r) return 'Result';
-  if (r.value == null) return `${r.name || 'Result'} · no reading`;
-  return r.stale ? `${r.name} · stale` : r.name;
+  if (!r || r.value == null) return 'nothing measured yet';
+  return r.stale ? `${r.name}, not updated lately` : r.name;
 });
 const resultSeries = computed(() => (props.p.result?.history ?? []).map(h => Number(h.value)).filter(Number.isFinite));
-const deltaToneVar = computed(() => ({ work: 'work', fault: 'fault' } as Record<string, string>)[resultTone(props.p.result)] ?? 'ink-3');
+const good = computed(() => ({ work: 'yes', fault: 'no' } as Record<string, string>)[resultTone(props.p.result)]);
 const retryText = computed(() => {
   const t = props.p.nextRetryAt ? Date.parse(props.p.nextRetryAt) : NaN;
   if (Number.isNaN(t)) return 'soon';

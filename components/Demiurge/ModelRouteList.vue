@@ -1,125 +1,69 @@
 <template>
-  <div class="route-list">
-    <div class="route-heading">
-      <div>
-        <span class="route-label">{{ label }}</span>
-        <span class="route-hint">Preferred first; failures advance downward.</span>
-      </div>
-      <button type="button" class="route-add" @click="add">+ Add route</button>
-    </div>
-    <div v-for="(route, index) in modelValue" :key="index" class="route-row">
-      <span class="route-rank">{{ index === 0 ? 'Primary' : `Fallback ${index}` }}</span>
-      <input
-        :value="route"
-        class="route-input"
-        :class="{ invalid: !route.trim() }"
-        :placeholder="index === 0 ? placeholder : 'provider/model'"
-        :aria-label="`${label} ${index === 0 ? 'primary' : `fallback ${index}`}`"
-        @input="onInput(index, $event)"
-      />
-      <div class="route-buttons">
-        <button type="button" title="Move up" :disabled="index === 0" @click="move(index, -1)">↑</button>
-        <button type="button" title="Move down" :disabled="index === modelValue.length - 1" @click="move(index, 1)">↓</button>
-        <button type="button" title="Remove route" :disabled="modelValue.length === 1" @click="remove(index)">×</button>
-      </div>
-    </div>
+  <div class="dmx-rt">
+    <div class="dmx-rt__head"><b>{{ label }}</b><span class="dmx-dim">Tried from the top; the next one takes over when it fails.</span></div>
+    <ol class="dmx-rt__list">
+      <li v-for="(route, index) in modelValue" :key="index">
+        <span class="dmx-dim">{{ index === 0 ? 'First' : 'Then' }}</span>
+        <input
+          :value="route"
+          class="dmx-input"
+          :placeholder="index === 0 ? placeholder : 'provider/model'"
+          :aria-label="`${label} ${index === 0 ? 'primary' : `fallback ${index}`}`"
+          :aria-invalid="!route.trim() || undefined"
+          @input="onInput(index, $event)"
+        />
+        <button type="button" class="dmx-iconbtn dmx-iconbtn--sm" title="Move up" aria-label="Move up" :disabled="index === 0" @click="move(index, -1)"><DemiurgeIcon name="arrow-up" /></button>
+        <button type="button" class="dmx-iconbtn dmx-iconbtn--sm" title="Move down" aria-label="Move down" :disabled="index === modelValue.length - 1" @click="move(index, 1)"><DemiurgeIcon name="arrow-down" /></button>
+        <button type="button" class="dmx-iconbtn dmx-iconbtn--sm" title="Remove" aria-label="Remove" :disabled="modelValue.length === 1" @click="remove(index)"><DemiurgeIcon name="x" /></button>
+      </li>
+    </ol>
 
-    <p v-if="parametersNote" class="param-note">{{ parametersNote }}</p>
-
-    <!-- Parameters this route's models advertise as settable, fetched live per model set. -->
-    <div v-if="showParameters" class="param-block">
-      <div class="param-heading">
-        <span class="param-title">
-          Parameters
-          <span v-if="configured.length" class="param-count">{{ configured.length }} set</span>
+    <p v-if="parametersNote" class="dmx-dim">{{ parametersNote }}</p>
+    <template v-if="showParameters">
+      <!-- What these models let you set, asked of the server for each set of models. -->
+      <div v-for="p in configured" :key="p.name" class="dmx-rt__param">
+        <span :title="p.description">{{ p.label }}<small>normally {{ p.defaultHint }}<template v-if="p.unsupported">, and ignored by {{ p.unsupportedBy }}</template></small></span>
+        <details v-if="p.kind === 'multi-enum'" class="dmx-rt__multi">
+          <summary class="dmx-btn dmx-btn--sm" :aria-label="`${label} ${p.label}`">{{ multiEnumSummary(p.name) }}<DemiurgeIcon name="chevron-down" /></summary>
+          <div>
+            <label v-for="o in p.options || []" :key="optionValue(o)">
+              <input type="checkbox" :checked="selectedValues(p.name).includes(optionValue(o))" @change="toggleMultiParam(p.name, optionValue(o), ($event.target as HTMLInputElement).checked)" />
+              {{ optionLabel(o) }}
+            </label>
+            <span v-if="!p.options?.length" class="dmx-dim">No providers found for this model.</span>
+          </div>
+        </details>
+        <select v-else-if="p.kind === 'enum'" class="dmx-select" :value="String(parameters[p.name])" :aria-label="`${label} ${p.label}`" @change="setParam(p.name, ($event.target as HTMLSelectElement).value)">
+          <option v-for="o in p.options || []" :key="optionValue(o)" :value="optionValue(o)">{{ optionLabel(o) }}</option>
+        </select>
+        <span v-else class="dmx-rt__number">
+          <input type="range" :min="p.min ?? 0" :max="p.max ?? 1" :step="p.step ?? 0.01" :value="Number(parameters[p.name])" :aria-label="`${label} ${p.label}`" @input="setParam(p.name, Number(($event.target as HTMLInputElement).value))" />
+          <input type="number" class="dmx-input dmx-num" :min="p.min ?? undefined" :max="p.max ?? undefined" :step="p.step ?? 'any'" :value="Number(parameters[p.name])" :aria-label="`${label} ${p.label} value`" @change="setParam(p.name, Number(($event.target as HTMLInputElement).value))" />
         </span>
-        <div class="param-picker">
-          <span v-if="loading" class="param-status">checking model…</span>
-          <span v-else-if="!fromCatalog" class="param-status" :title="catalogNote">unverified</span>
-          <select
-            class="param-select"
-            :disabled="loading || !addable.length"
-            :aria-label="`Add a parameter to the ${label} route`"
-            @change="onAdd"
-          >
-            <option value="">{{ addable.length ? '+ Add parameter' : 'All parameters set' }}</option>
-            <optgroup v-if="fullySupported.length" label="Supported by every route model">
-              <option v-for="p in fullySupported" :key="p.name" :value="p.name">{{ p.label }}</option>
-            </optgroup>
-            <optgroup v-if="partiallySupported.length" label="Supported by some route models">
-              <option v-for="p in partiallySupported" :key="p.name" :value="p.name">{{ p.label }}</option>
-            </optgroup>
-          </select>
-        </div>
+        <button type="button" class="dmx-iconbtn dmx-iconbtn--sm" :title="`Leave ${p.label} to the model`" :aria-label="`Leave ${p.label} to the model`" @click="removeParam(p.name)"><DemiurgeIcon name="x" /></button>
       </div>
-
-      <p v-if="!configured.length" class="param-empty">
-        Using each model's own defaults. Add one to pin it for this route only.
-      </p>
-
-      <div v-for="p in configured" :key="p.name" class="param-row">
-        <div class="param-label">
-          <span class="param-name" :title="p.description">{{ p.label }}</span>
-          <span class="param-hint">
-            default: {{ p.defaultHint }}<template v-if="p.unsupported"> · <span class="param-warn">not offered by {{ p.unsupportedBy }}</span></template>
-          </span>
-        </div>
-        <div class="param-control">
-          <details v-if="p.kind === 'multi-enum'" class="param-multi">
-            <summary :aria-label="`${label} ${p.label}`">{{ multiEnumSummary(p.name) }}</summary>
-            <div class="param-multi-menu">
-              <label v-for="o in p.options || []" :key="optionValue(o)" class="param-multi-option">
-                <input
-                  type="checkbox"
-                  :checked="selectedValues(p.name).includes(optionValue(o))"
-                  @change="toggleMultiParam(p.name, optionValue(o), ($event.target as HTMLInputElement).checked)"
-                />
-                <span>{{ optionLabel(o) }}</span>
-                <code v-if="optionLabel(o) !== optionValue(o)">{{ optionValue(o) }}</code>
-              </label>
-              <span v-if="!p.options?.length" class="param-multi-empty">No providers found for this model.</span>
-            </div>
-          </details>
-          <select
-            v-else-if="p.kind === 'enum'"
-            class="param-value param-enum"
-            :value="String(parameters[p.name])"
-            :aria-label="`${label} ${p.label}`"
-            @change="setParam(p.name, ($event.target as HTMLSelectElement).value)"
-          >
-            <option v-for="o in p.options || []" :key="optionValue(o)" :value="optionValue(o)">{{ optionLabel(o) }}</option>
-          </select>
-          <template v-else>
-            <input
-              type="range"
-              class="param-slider"
-              :min="p.min ?? 0"
-              :max="p.max ?? 1"
-              :step="p.step ?? 0.01"
-              :value="Number(parameters[p.name])"
-              :aria-label="`${label} ${p.label}`"
-              @input="setParam(p.name, Number(($event.target as HTMLInputElement).value))"
-            />
-            <input
-              type="number"
-              class="param-value"
-              :min="p.min ?? undefined"
-              :max="p.max ?? undefined"
-              :step="p.step ?? 'any'"
-              :value="Number(parameters[p.name])"
-              :aria-label="`${label} ${p.label} value`"
-              @change="setParam(p.name, Number(($event.target as HTMLInputElement).value))"
-            />
-          </template>
-          <button type="button" class="param-remove" :title="`Remove ${p.label} (use the model default)`" @click="removeParam(p.name)">×</button>
-        </div>
-      </div>
+    </template>
+    <div class="dmx-rt__foot">
+      <button type="button" class="dmx-btn dmx-btn--ghost dmx-btn--sm" @click="add"><DemiurgeIcon name="plus" />Another model</button>
+      <template v-if="showParameters">
+        <select class="dmx-select" :disabled="loading || !addable.length" :aria-label="`Add a parameter to the ${label} route`" @change="onAdd">
+          <option value="">{{ addable.length ? 'Fine-tune…' : loading ? 'Asking the model…' : 'Nothing to fine-tune' }}</option>
+          <optgroup v-if="fullySupported.length" label="All of these models">
+            <option v-for="p in fullySupported" :key="p.name" :value="p.name">{{ p.label }}</option>
+          </optgroup>
+          <optgroup v-if="partiallySupported.length" label="Only some of these models">
+            <option v-for="p in partiallySupported" :key="p.name" :value="p.name">{{ p.label }}</option>
+          </optgroup>
+        </select>
+        <span v-if="!loading && !fromCatalog" class="dmx-dim" :title="catalogNote">Not in the model catalogue, so some of these may be ignored.</span>
+      </template>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
+import DemiurgeIcon from '~/components/Demiurge/Icon.vue';
 import { RequestGETFromKliveAPI } from '~/scripts/APIInterface';
 
 type ParameterValue = number | string | string[];
@@ -314,7 +258,7 @@ function selectedValues(name: string): string[] {
 
 function multiEnumSummary(name: string): string {
   const count = selectedValues(name).length;
-  return count === 0 ? 'Select providers…' : `${count} provider${count === 1 ? '' : 's'} selected`;
+  return count === 0 ? 'Choose providers' : `${count} provider${count === 1 ? '' : 's'}`;
 }
 
 function toggleMultiParam(name: string, option: string, checked: boolean) {
@@ -329,61 +273,3 @@ function removeParam(name: string) {
   emitParameters(next);
 }
 </script>
-
-<style scoped>
-.route-list { padding: 10px 0 12px; border-bottom: 1px solid var(--ot-line); }
-.route-list:last-child { border-bottom: none; }
-.route-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 7px; }
-.route-heading > div { display: flex; flex-direction: column; }
-.route-label { font-size: 13px; color: var(--ot-text-2); }
-.route-hint { font-size: 10px; color: var(--ot-muted); }
-.route-add { border: 1px solid var(--ot-accent); background: var(--ot-positive-soft); color: var(--ot-positive); border-radius: 5px; padding: 5px 9px; cursor: pointer; font-size: 11px; }
-.route-row { display: grid; grid-template-columns: 72px minmax(180px, 1fr) auto; align-items: center; gap: 8px; margin-top: 6px; }
-.route-rank { color: var(--ot-muted); font-size: 10px; text-transform: uppercase; letter-spacing: .04em; }
-.route-input { width: 100%; box-sizing: border-box; background: var(--ot-surface); color: var(--ot-text); border: 1px solid var(--ot-line-strong); border-radius: 6px; padding: 8px 10px; font-size: 12px; font-family: var(--ot-mono); }
-.route-input:focus { outline: none; border-color: var(--ot-accent); }
-.route-input.invalid { border-color: var(--ot-negative); }
-.route-buttons { display: flex; gap: 3px; }
-.route-buttons button { width: 27px; height: 28px; border: 1px solid var(--ot-line-strong); border-radius: 4px; background: var(--ot-surface-2); color: var(--ot-text-2); cursor: pointer; }
-.route-buttons button:disabled { opacity: .28; cursor: default; }
-
-.param-note { margin: 8px 0 2px; font-size: 11px; color: var(--ot-muted); }
-.param-block { margin: 9px 0 2px 0; padding: 8px 10px; background: var(--ot-surface-2); border: 1px solid var(--ot-line); border-radius: 6px; }
-.param-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.param-title { font-size: 11px; color: var(--ot-muted); text-transform: uppercase; letter-spacing: .04em; }
-.param-count { margin-left: 6px; color: var(--ot-positive); text-transform: none; letter-spacing: 0; }
-.param-picker { display: flex; align-items: center; gap: 7px; }
-.param-status { font-size: 10px; color: var(--ot-muted); cursor: help; }
-.param-select { background: var(--ot-surface-2); color: var(--ot-text-2); border: 1px solid var(--ot-line-strong); border-radius: 5px; padding: 4px 7px; font-size: 11px; cursor: pointer; max-width: 190px; }
-.param-select:disabled { opacity: .45; cursor: default; }
-.param-empty { margin: 7px 0 0; font-size: 11px; color: var(--ot-muted); }
-.param-row { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(200px, 1.3fr); align-items: center; gap: 10px; margin-top: 8px; }
-.param-label { display: flex; flex-direction: column; min-width: 0; }
-.param-name { font-size: 12px; color: var(--ot-text-2); }
-.param-hint { font-size: 10px; color: var(--ot-muted); }
-.param-warn { color: var(--ot-warning); }
-.param-control { display: flex; align-items: center; gap: 7px; }
-.param-slider { flex: 1; min-width: 60px; accent-color: var(--ot-positive); }
-.param-value { width: 74px; box-sizing: border-box; background: var(--ot-surface); color: var(--ot-text); border: 1px solid var(--ot-line-strong); border-radius: 5px; padding: 5px 7px; font-size: 12px; font-family: var(--ot-mono); }
-.param-value:focus { outline: none; border-color: var(--ot-accent); }
-.param-enum { width: auto; flex: 1; font-family: inherit; cursor: pointer; }
-.param-multi { position: relative; flex: 1; min-width: 180px; }
-.param-multi summary { list-style: none; cursor: pointer; background: var(--ot-surface); color: var(--ot-text); border: 1px solid var(--ot-line-strong); border-radius: 5px; padding: 5px 8px; font-size: 12px; }
-.param-multi summary::-webkit-details-marker { display: none; }
-.param-multi summary::after { content: '▾'; float: right; color: var(--ot-muted); margin-left: 10px; }
-.param-multi[open] summary { border-color: var(--ot-accent); }
-.param-multi-menu { position: absolute; z-index: 20; top: calc(100% + 4px); right: 0; min-width: 250px; max-height: 240px; overflow-y: auto; padding: 6px; background: var(--ot-surface-2); border: 1px solid var(--ot-line-strong); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .4); }
-.param-multi-option { display: grid; grid-template-columns: auto 1fr; gap: 2px 7px; align-items: center; padding: 5px 6px; border-radius: 4px; cursor: pointer; }
-.param-multi-option:hover { background: var(--ot-surface-2); }
-.param-multi-option input { grid-row: 1 / 3; accent-color: var(--ot-positive); }
-.param-multi-option span { color: var(--ot-text); font-size: 12px; }
-.param-multi-option code { color: var(--ot-muted); font-size: 9px; }
-.param-multi-empty { display: block; padding: 6px; color: var(--ot-muted); font-size: 11px; }
-.param-remove { width: 25px; height: 26px; border: 1px solid var(--ot-line-strong); border-radius: 4px; background: var(--ot-surface-2); color: var(--ot-text-2); cursor: pointer; flex: none; }
-
-@media (max-width: 620px) {
-  .route-row { grid-template-columns: 1fr auto; }
-  .route-rank { grid-column: 1 / -1; }
-  .param-row { grid-template-columns: 1fr; gap: 4px; }
-}
-</style>

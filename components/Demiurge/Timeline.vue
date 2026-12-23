@@ -1,85 +1,87 @@
 <template>
   <div class="timeline">
     <div class="tl-toolbar">
+      <div class="dmx-seg" role="group" aria-label="Time window">
+        <button v-for="z in zooms" :key="z.label" type="button" class="dmx-seg__opt" :aria-pressed="nearSpan(z.ms) && following" @click="setWindow(z.ms)">{{ z.label }}</button>
+        <button type="button" class="dmx-seg__opt" title="Show everything that has happened" @click="fitAll">All</button>
+      </div>
       <span class="tl-range">{{ rangeLabel }}</span>
       <div class="tl-controls">
         <button class="dmx-iconbtn dmx-iconbtn--sm tl-zoom" title="Zoom out" aria-label="Zoom out" @click="zoomBy(1.6)">−</button>
         <button class="dmx-iconbtn dmx-iconbtn--sm" title="Zoom in" aria-label="Zoom in" @click="zoomBy(1 / 1.6)"><DemiurgeIcon name="plus" /></button>
-        <div class="dmx-seg" role="group" aria-label="Time window">
-          <button v-for="z in zooms" :key="z.label" type="button" class="dmx-seg__opt" :aria-pressed="nearSpan(z.ms) && following" @click="setWindow(z.ms)">{{ z.label }}</button>
-        </div>
-        <button class="dmx-btn dmx-btn--ghost dmx-btn--sm" title="Fit all events" @click="fitAll">Fit</button>
-        <button class="dmx-btn dmx-btn--sm tl-live" :data-on="following || undefined" :aria-pressed="following" title="Follow live" @click="goLive">
-          <span class="tl-livedot" :class="{ on: following }"></span>Live
-        </button>
+        <button class="dmx-btn dmx-btn--ghost dmx-btn--sm tl-live" :data-on="following || undefined" :aria-pressed="following" title="Follow what happens now" @click="goLive"><i></i>Live</button>
       </div>
     </div>
 
-    <div
-      ref="wrap"
-      class="tl-canvas-wrap"
-      :class="{ grabbing: panning }"
-      @wheel.prevent="onWheel"
-      @pointerdown="onPointerDown"
-      @pointermove="onPointerMove"
-      @pointerup="onPointerUp"
-      @pointerleave="onPointerLeave"
-    >
-      <svg :width="width" :height="height" class="tl-svg">
-        <!-- lane backgrounds + names -->
-        <g v-for="(lane, i) in lanes" :key="lane">
-          <rect :x="0" :y="laneY(i)" :width="width" :height="laneH - 4" class="lane-bg" :class="{ 'lane-commander': lane === 'commander' }" />
-          <text :x="8" :y="laneY(i) + 15" class="lane-name">{{ laneLabel(lane) }}</text>
-        </g>
+    <div class="tl-board">
+      <!-- who -->
+      <ul class="tl-names" aria-label="Who">
+        <li v-for="(lane, i) in lanes" :key="lane" :style="{ height: `${laneH}px` }" :title="laneNames[i]"><DemiurgeFace :name="laneNames[i]" :size="26" /><span class="tl-names__name">{{ laneNames[i] }}</span></li>
+        <li class="tl-names__tools" :style="{ height: `${toolsH}px` }"><span class="tl-names__name">Tools used</span><b v-if="toolCount" class="dmx-num">{{ toolCount.toLocaleString() }}</b></li>
+      </ul>
 
-        <!-- proportional time gridlines -->
-        <g v-for="t in ticks" :key="'t' + t.x">
-          <line :x1="t.x" :y1="0" :x2="t.x" :y2="laneArea" class="grid" />
-          <text :x="t.x + 3" :y="height - 5" class="tick-label">{{ t.label }}</text>
-        </g>
+      <!-- when -->
+      <div
+        ref="wrap"
+        class="tl-canvas-wrap"
+        :class="{ grabbing: panning }"
+        @wheel.prevent="onWheel"
+        @pointerdown="onPointerDown"
+        @pointermove="onPointerMove"
+        @pointerup="onPointerUp"
+        @pointerleave="onPointerLeave"
+      >
+        <svg :width="width" :height="height" class="tl-svg" role="img" :aria-label="`${placedEvents.length} events, ${rangeLabel}`">
+          <g v-for="t in ticks" :key="'t' + t.x">
+            <line :x1="t.x" :y1="0" :x2="t.x" :y2="laneArea + toolsH" class="grid" />
+            <text :x="t.x + 4" :y="height - 4" class="tick-label">{{ t.label }}</text>
+          </g>
 
-        <!-- cumulative-spend area under the lanes -->
-        <text :x="8" :y="laneArea + 15" class="lane-name">Cumulative tool-calls</text>
-        <polyline v-if="spendPath" :points="spendPath" class="spend-line" />
+          <line v-for="(lane, i) in lanes" :key="lane" :x1="0" :x2="width" :y1="midY(i)" :y2="midY(i)" class="lane-line" :class="{ 'lane-commander': lane === 'commander' }" />
 
-        <!-- event markers (clickable) -->
-        <g v-for="ev in placedEvents" :key="ev.eventID">
-          <circle
-            :cx="ev.x" :cy="ev.y" :r="markerR(ev)"
-            :fill="colorFor(ev.type)" class="marker"
-            @click.stop="onMarkerClick(ev)"
-          >
-            <title>{{ fmtTs(ev.ts) }} · {{ ev.type }} — {{ trunc(ev.text) }}</title>
-          </circle>
-        </g>
+          <!-- tools used, adding up -->
+          <polyline v-if="spendPath" :points="spendPath" class="spend-line" />
 
-        <!-- hover crosshair + time readout -->
-        <g v-if="hoverX !== null">
-          <line :x1="hoverX" :y1="0" :x2="hoverX" :y2="laneArea" class="hair" />
-          <rect :x="hairLabelX" :y="laneArea + 2" :width="hairLabelW" height="15" rx="3" class="hair-bg" />
-          <text :x="hairLabelX + 5" :y="laneArea + 13" class="hair-label">{{ hoverLabel }}</text>
-        </g>
+          <!-- one thin mark per event; the clear strip around it makes it easy to hit -->
+          <g v-for="ev in placedEvents" :key="ev.eventID" class="tl-mark" :data-type="ev.type" :data-family="ev.family"
+            @click.stop="onMarkerClick(ev)" @contextmenu="eventMenu($event, ev)" @pointerenter="hovered = ev" @pointerleave="hovered = null">
+            <rect :x="ev.x - 5" :y="ev.y - laneH / 2" width="10" :height="laneH" class="tl-hit" />
+            <rect :x="ev.x - ev.w / 2" :y="ev.y - ev.tall / 2" :width="ev.w" :height="ev.tall" :rx="ev.w / 2" :fill="ev.ink" class="marker" />
+          </g>
 
-        <!-- live now-edge with a pulsing head (only when now is in view) -->
-        <template v-if="nowX !== null">
-          <line :x1="nowX" :y1="0" :x2="nowX" :y2="laneArea" class="now-edge" />
-          <circle :cx="nowX" :cy="6" r="4" class="now-pulse" />
-        </template>
-      </svg>
+          <!-- hover crosshair -->
+          <line v-if="hoverX !== null" :x1="hoverX" :y1="0" :x2="hoverX" :y2="laneArea + toolsH" class="hair" />
+
+          <!-- now, when it is in view -->
+          <template v-if="nowX !== null">
+            <line :x1="nowX" :y1="0" :x2="nowX" :y2="laneArea + toolsH" class="now-edge" />
+            <circle :cx="nowX - 3" :cy="3" r="2.5" class="now-head" />
+          </template>
+        </svg>
+      </div>
     </div>
 
-    <div class="tl-legend">
-      <span v-for="t in legendTypes" :key="t" class="lg" :class="{ dim: hidden.has(t) }" @click="toggle(t)">
-        <i :style="{ background: colorFor(t) }"></i>{{ t }}
-      </span>
+    <p class="tl-say" :data-idle="!hovered || undefined">
+      <template v-if="hovered"><span>{{ fmtTs(hovered.ts) }}</span><b>{{ hovered.who }}</b><span>{{ hovered.word }}</span><span class="tl-say__text">{{ trunc(hovered.text) }}</span></template>
+      <template v-else-if="hoverX !== null">{{ hoverLabel }}</template>
+      <template v-else>{{ placedEvents.length ? 'Point at a mark to see what it was. Click it for everything.' : 'Nothing happened in this stretch of time.' }}</template>
+    </p>
+
+    <div class="tl-legend" role="group" aria-label="Kinds of events shown">
+      <button v-for="f in families" :key="f.key" type="button" class="lg" :aria-pressed="!f.hidden" :title="f.hidden ? `Show: ${f.label}` : `Hide: ${f.label}`" @click="toggleFamily(f.types)" @contextmenu="familyMenu($event, f)">
+        <i :style="{ background: f.ink }"></i>{{ f.label }}
+      </button>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
+import { dmxZoom } from '~/composables/useDemiurgeConsole';
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
+import DemiurgeFace from '~/components/Demiurge/Face.vue';
 import DemiurgeIcon from '~/components/Demiurge/Icon.vue';
-import { eventColor } from '~/components/Demiurge/eventColors';
+import { EVENT_FAMILIES, eventFamily, eventWho, eventWord, type EventFamily } from '~/components/Demiurge/eventWords';
+import { useDmxMenu } from '~/composables/useDemiurgeMenu';
 
 const props = defineProps<{ events: any[]; agentLabels?: Record<string, string> }>();
 const emit = defineEmits<{ (e: 'select', ev: any): void }>();
@@ -88,11 +90,11 @@ const MIN_SPAN = 60_000;                       // 1 minute
 const MAX_SPAN = 30 * 24 * 3600_000;           // 30 days
 
 const zooms = [
-  { label: '15m', ms: 15 * 60_000 },
-  { label: '1h', ms: 60 * 60_000 },
-  { label: '6h', ms: 6 * 60 * 60_000 },
-  { label: '1d', ms: 24 * 60 * 60_000 },
-  { label: '1w', ms: 7 * 24 * 60 * 60_000 },
+  { label: '15 min', ms: 15 * 60_000 },
+  { label: '1 hour', ms: 60 * 60_000 },
+  { label: '6 hours', ms: 6 * 60 * 60_000 },
+  { label: '1 day', ms: 24 * 60 * 60_000 },
+  { label: '1 week', ms: 7 * 24 * 60 * 60_000 },
 ];
 
 // ── viewport: an explicit [start, end] time window, decoupled from "now" so you can
@@ -105,18 +107,24 @@ const viewStart = computed(() => viewEnd.value - span.value);
 
 const wrap = ref<HTMLElement | null>(null);
 const width = ref(800);
-const laneH = 36;
+const toolsH = 42;
+// Rows share out the height left in the window, within reason.
+const room = ref(0), laneH = computed(() => Math.round(Math.min(76, Math.max(42, (room.value - toolsH - 20) / lanes.value.length))));
 let tick: ReturnType<typeof setInterval> | null = null;
 
-// Legend doubles as a filter — click a type to hide it.
+// The legend doubles as a filter. A word hides its whole family; its right-click menu has each kind in it.
 const hidden = ref(new Set<string>());
-function toggle(t: string) { const s = new Set(hidden.value); s.has(t) ? s.delete(t) : s.add(t); hidden.value = s; }
-function colorFor(t: string) { return eventColor(t); }
-
-const legendTypes = computed(() => {
-  const set = new Set<string>();
-  for (const e of props.events) set.add(e.type);
-  return Array.from(set).sort();
+function toggle(t: string) { hovered.value = null; const s = new Set(hidden.value); s.has(t) ? s.delete(t) : s.add(t); hidden.value = s; }
+function toggleFamily(types: string[]) {
+  const s = new Set(hidden.value), hide = types.some(t => !s.has(t));
+  for (const t of types) hide ? s.add(t) : s.delete(t);
+  hidden.value = s;
+}
+const families = computed(() => {
+  const by = new Map<EventFamily, string[]>();
+  for (const t of new Set(props.events.map(e => e.type as string))) by.set(eventFamily(t), [...(by.get(eventFamily(t)) ?? []), t]);
+  return (Object.keys(EVENT_FAMILIES) as EventFamily[]).filter(k => by.has(k))
+    .map(k => ({ key: k, ...EVENT_FAMILIES[k], types: by.get(k)!.sort(), hidden: by.get(k)!.every(t => hidden.value.has(t)) }));
 });
 
 const lanes = computed(() => {
@@ -124,13 +132,18 @@ const lanes = computed(() => {
   for (const e of props.events) if (e.agentID && e.agentID !== 'commander') set.add(e.agentID);
   return Array.from(set);
 });
-function laneLabel(lane: string) {
-  if (lane === 'commander') return 'Commander';
-  return props.agentLabels?.[lane] ?? lane.slice(0, 10);
-}
-const laneArea = computed(() => lanes.value.length * laneH);
-const height = computed(() => laneArea.value + laneH + 22);
-function laneY(i: number) { return i * laneH; }
+/** One name per lane. Agents that have left the team are told apart by a number, never by an id. */
+const laneNames = computed(() => {
+  let gone = 0;
+  return lanes.value.map(lane => {
+    if (lane === 'commander') return 'Commander';
+    const name = eventWho({ agentID: lane }, props.agentLabels);
+    return name === 'An agent' ? (++gone > 1 ? `Former agent ${gone}` : 'Former agent') : name;
+  });
+});
+const laneArea = computed(() => lanes.value.length * laneH.value);
+const height = computed(() => laneArea.value + toolsH + 20);
+function midY(i: number) { return (i + 0.5) * laneH.value; }
 
 function tsMs(e: any): number { return new Date(e.timestamp).getTime(); }
 const eventTimes = computed(() => props.events.map(tsMs).filter(t => !isNaN(t)).sort((a, b) => a - b));
@@ -138,6 +151,11 @@ const firstTs = computed(() => eventTimes.value[0] ?? now.value);
 
 function xFor(ts: number) { return ((ts - viewStart.value) / span.value) * width.value; }
 function tsForX(px: number) { return viewStart.value + (px / width.value) * span.value; }
+
+// Drawn taller than the rest of their family. A handover is one of them: it marks work that lost its owner, which is
+// a bigger event than the retirement that caused it.
+const STRONG = new Set(['approval-requested', 'human-assistance-requested', 'watchdog-escalation', 'agent-spawned', 'agent-handover', 'budget-warning', 'budget-paused', 'wake-failed']);
+const hovered = ref<any>(null);
 
 const placedEvents = computed(() => {
   const laneIndex = new Map(lanes.value.map((l, i) => [l, i]));
@@ -148,34 +166,30 @@ const placedEvents = computed(() => {
     const ts = tsMs(e);
     if (isNaN(ts) || ts < lo || ts > hi) continue;
     const lane = e.agentID && laneIndex.has(e.agentID) ? e.agentID : 'commander';
-    out.push({ ...e, ts, x: xFor(ts), y: laneY(laneIndex.get(lane) ?? 0) + (laneH - 4) / 2 });
+    const row = laneIndex.get(lane) ?? 0, family = eventFamily(e.type), look = EVENT_FAMILIES[family], strong = STRONG.has(e.type);
+    out.push({
+      event: e, eventID: e.eventID, type: e.type, text: e.text, ts, x: xFor(ts), y: midY(row), family, ink: look.ink,
+      w: strong ? 3 : 2, tall: strong ? Math.max(24, look.tall) : look.tall,
+      word: eventWord(e.type), lane: laneNames.value[row], who: eventWho({ author: e.author, agentID: e.agentID, agentName: laneNames.value[row] }),
+    });
   }
-  return out;
+  // The tall marks lie on top of the small ones they share a moment with.
+  return out.sort((a, b) => a.tall - b.tall);
 });
-
-function markerR(ev: any) {
-  // agent-handover joins the emphasised set: it marks work that lost its owner, which is a bigger
-  // event on this timeline than the retirement that caused it.
-  return ['approval-requested', 'watchdog-escalation', 'agent-spawned', 'agent-handover',
-    'budget-warning', 'budget-paused', 'wake-failed'].includes(ev.type) ? 6 : 4;
-}
 
 const nowX = computed(() => {
   if (now.value < viewStart.value || now.value > viewEnd.value) return null;
   return xFor(now.value);
 });
 
+const toolTimes = computed(() => props.events.filter(e => e.type === 'tool-call').map(tsMs)
+  .filter(ts => !isNaN(ts) && ts >= viewStart.value && ts <= viewEnd.value).sort((a, b) => a - b));
+const toolCount = computed(() => toolTimes.value.length);
 const spendPath = computed(() => {
-  const calls = props.events
-    .filter(e => e.type === 'tool-call')
-    .map(tsMs)
-    .filter(ts => !isNaN(ts) && ts >= viewStart.value && ts <= viewEnd.value)
-    .sort((a, b) => a - b);
+  const calls = toolTimes.value, floor = laneArea.value + toolsH - 8, rise = toolsH - 16;
   if (!calls.length) return '';
-  const trackTop = laneArea.value + 20;
-  const trackH = laneH - 6;
-  const total = calls.length;
-  return calls.map((ts, i) => `${xFor(ts).toFixed(1)},${(trackTop + trackH - (i + 1) / total * trackH).toFixed(1)}`).join(' ');
+  const end = Math.min(width.value, xFor(now.value));
+  return [`0,${floor}`, ...calls.map((ts, i) => `${xFor(ts).toFixed(1)},${(floor - (i + 1) / calls.length * rise).toFixed(1)}`), `${end.toFixed(1)},${floor - rise}`].join(' ');
 });
 
 // ── nice, adaptive gridlines ──
@@ -252,7 +266,7 @@ function zoomBy(factor: number) { zoomAround(factor, following.value ? now.value
 function onWheel(e: WheelEvent) {
   const rect = wrap.value?.getBoundingClientRect();
   if (!rect) return;
-  const px = e.clientX - rect.left;
+  const px = (e.clientX - rect.left) / dmxZoom();
   zoomAround(e.deltaY > 0 ? 1.15 : 1 / 1.15, tsForX(px));
 }
 
@@ -260,18 +274,18 @@ function onWheel(e: WheelEvent) {
 const panning = ref(false);
 let panStartX = 0, panStartEnd = 0, panMoved = false;
 function onPointerDown(e: PointerEvent) {
-  if ((e.target as Element)?.classList?.contains('marker')) return; // let the marker handle its click
+  if (e.button !== 0 || (e.target as Element)?.closest?.('.tl-mark')) return; // a mark handles its own click
   panning.value = true; panMoved = false;
   panStartX = e.clientX; panStartEnd = viewEnd.value;
-  following.value = false;
   (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
 }
 function onPointerMove(e: PointerEvent) {
   const rect = wrap.value?.getBoundingClientRect();
-  if (rect) { hoverX.value = e.clientX - rect.left; }
+  if (rect) { hoverX.value = (e.clientX - rect.left) / dmxZoom(); }
   if (!panning.value) return;
-  const dx = e.clientX - panStartX;
-  if (Math.abs(dx) > 2) panMoved = true;
+  const dx = (e.clientX - panStartX) / dmxZoom();
+  if (Math.abs(dx) > 2) { panMoved = true; following.value = false; }
+  if (!panMoved) return;
   const dms = (dx / width.value) * span.value;
   viewEnd.value = panStartEnd - dms;
   clampView();
@@ -285,13 +299,26 @@ function onPointerLeave() { panning.value = false; hoverX.value = null; }
 // hover crosshair
 const hoverX = ref<number | null>(null);
 const hoverLabel = computed(() => hoverX.value === null ? '' : fmtTs(tsForX(hoverX.value)));
-const hairLabelW = computed(() => Math.max(46, hoverLabel.value.length * 6.2));
-const hairLabelX = computed(() => {
-  if (hoverX.value === null) return 0;
-  return Math.max(0, Math.min(width.value - hairLabelW.value, hoverX.value + 4));
-});
+// `agentName` rides along so the detail view can say who it was.
+const show = (ev: any) => emit('select', { ...ev.event, agentName: ev.lane });
+function onMarkerClick(ev: any) { panMoved = false; show(ev); }
 
-function onMarkerClick(ev: any) { if (!panMoved) emit('select', ev); }
+const { openMenu, copyText } = useDmxMenu();
+function eventMenu(e: MouseEvent, ev: any) {
+  openMenu(e, `${ev.word}, ${fmtTs(ev.ts)}`, [
+    { label: 'Show details', icon: 'eye', run: () => show(ev) },
+    { label: 'Zoom in here', icon: 'search', run: () => { following.value = false; span.value = Math.max(MIN_SPAN, span.value / 4); viewEnd.value = ev.ts + span.value / 2; clampView(); } },
+    { label: `Hide “${ev.word}”`, icon: 'eye-off', run: () => toggle(ev.type) },
+    { label: 'Copy text', icon: 'copy', gap: true, disabled: !ev.text, run: () => copyText(ev.text) },
+  ]);
+}
+function familyMenu(e: MouseEvent, f: { label: string; types: string[] }) {
+  openMenu(e, f.label, [
+    { label: 'Show only these', icon: 'eye', run: () => { hidden.value = new Set(props.events.map(x => x.type).filter(t => !f.types.includes(t))); } },
+    { label: 'Show everything', icon: 'refresh', disabled: !hidden.value.size, run: () => { hidden.value = new Set(); } },
+    ...f.types.map((t, i) => ({ label: `${hidden.value.has(t) ? 'Show' : 'Hide'} “${eventWord(t)}”`, icon: hidden.value.has(t) ? 'eye' : 'eye-off', gap: i === 0, run: () => toggle(t) })),
+  ]);
+}
 
 function fmtTs(ts: number) {
   const d = new Date(ts);
@@ -300,7 +327,11 @@ function fmtTs(ts: number) {
     : d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 function trunc(s: string) { return s && s.length > 120 ? s.slice(0, 120) + '…' : (s || ''); }
-function measure() { if (wrap.value && wrap.value.clientWidth > 0) width.value = wrap.value.clientWidth; }
+function measure() {
+  if (!wrap.value || !wrap.value.clientWidth) return;
+  width.value = wrap.value.clientWidth;
+  room.value = (window.innerHeight - (wrap.value.getBoundingClientRect().top + window.scrollY)) / dmxZoom() - 100;
+}
 
 // The workspace keeps this tab mounted with v-show (so pan/zoom survives tab switches), which means
 // it first measures while hidden (clientWidth 0). A ResizeObserver re-measures the moment it becomes
@@ -327,34 +358,56 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.timeline { padding: 10px 12px 12px; }
-.tl-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px 12px; flex-wrap: wrap; margin-bottom: 10px; }
-.tl-range { color: var(--dmx-ink-3); font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.tl-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.tl-toolbar { display: flex; align-items: center; gap: 6px 18px; flex-wrap: wrap; margin-bottom: 14px; }
+.tl-toolbar .dmx-seg { max-width: 100%; margin-left: -8px; overflow-x: auto; scrollbar-width: none; }
+.tl-range { color: var(--dmx-ink-3); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tl-controls { display: flex; align-items: center; gap: 4px; margin-left: auto; }
 .dmx .tl-zoom { font-size: 16px; line-height: 1; }
-.dmx .tl-live[data-on] { border-color: color-mix(in srgb, var(--dmx-fault) 45%, transparent); background: color-mix(in srgb, var(--dmx-fault) 10%, transparent); color: color-mix(in srgb, var(--dmx-fault) 65%, white); }
-.tl-livedot { width: 6px; height: 6px; border-radius: 50%; background: var(--dmx-ink-4); }
-.tl-livedot.on { background: var(--dmx-fault); animation: blink 1.6s ease-in-out infinite; }
-.tl-canvas-wrap { width: 100%; overflow: hidden; cursor: crosshair; touch-action: none; }
+.tl-live i { width: 6px; height: 6px; border-radius: 50%; background: var(--dmx-ink-4); }
+.dmx .tl-live[data-on] { color: var(--dmx-ink); }
+.tl-live[data-on] i { background: var(--dmx-work); animation: dmx-breathe 2.2s ease-in-out infinite; }
+
+.tl-board { display: grid; grid-template-columns: minmax(0, 150px) minmax(0, 1fr); gap: 0 14px; }
+.tl-names li { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 13.5px; color: var(--dmx-ink-2); }
+.tl-names__name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tl-names li:first-child { color: var(--dmx-ink); font-weight: 550; }
+.dmx .tl-names .tl-names__tools { justify-content: space-between; font-size: 12.5px; font-weight: 400; color: var(--dmx-ink-3); }
+.tl-names__tools b { font-weight: 550; color: var(--dmx-ink-2); }
+
+.tl-canvas-wrap { min-width: 0; overflow: hidden; cursor: crosshair; touch-action: pan-y; }
 .tl-canvas-wrap.grabbing { cursor: grabbing; }
 .tl-svg { display: block; user-select: none; }
-.lane-bg { fill: var(--ot-surface-2); }
-.lane-commander { fill: rgba(143, 128, 255, 0.06); }
-.lane-name { fill: var(--ot-muted); font-size: 10px; }
-.grid { stroke: var(--ot-grid); stroke-width: 1; }
-.tick-label { fill: var(--ot-muted); font-size: 9px; }
-.marker { stroke: var(--ot-bg); stroke-width: 1; cursor: pointer; transition: r 0.1s; }
-.marker:hover { stroke: var(--ot-text); stroke-width: 1.5; }
-.spend-line { fill: none; stroke: var(--ot-positive); stroke-width: 1.5; opacity: 0.75; }
-.hair { stroke: var(--ot-axis); stroke-width: 1; stroke-dasharray: 2 3; pointer-events: none; }
-.hair-bg { fill: var(--ot-surface-2); stroke: var(--ot-line-strong); opacity: 0.95; }
-.hair-label { fill: var(--ot-info); font-size: 9px; font-variant-numeric: tabular-nums; pointer-events: none; }
-.now-edge { stroke: var(--ot-negative); stroke-width: 1; stroke-dasharray: 3 3; }
-.now-pulse { fill: var(--ot-negative); animation: pulse 1.6s ease-out infinite; }
-@keyframes pulse { 0% { opacity: 1; r: 4; } 70% { opacity: 0.15; r: 9; } 100% { opacity: 0; r: 9; } }
-@keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
-.tl-legend { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 10px; font-size: 11px; color: var(--dmx-ink-3); }
-.lg { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; user-select: none; }
-.lg.dim { opacity: 0.35; }
-.lg i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.lane-line { stroke: rgba(168, 176, 214, 0.1); }
+.lane-commander { stroke: rgba(168, 176, 214, 0.2); }
+.grid { stroke: rgba(168, 176, 214, 0.045); }
+.tick-label { fill: var(--dmx-ink-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+.tl-mark { cursor: pointer; }
+.tl-hit { fill: transparent; }
+.tl-mark:hover .marker, .tl-mark[data-menu] .marker { fill: #fff; }
+.spend-line { fill: none; stroke: rgba(205, 209, 226, 0.45); stroke-width: 1.25; }
+.hair { stroke: rgba(168, 176, 214, 0.28); pointer-events: none; }
+.now-edge { stroke: rgba(61, 220, 151, 0.35); }
+.now-head { fill: var(--dmx-work); }
+
+.tl-say { display: flex; align-items: baseline; gap: 10px; min-height: 22px; margin-top: 10px; font-size: 13.5px; line-height: 22px; color: var(--dmx-ink-2); white-space: nowrap; overflow: hidden; }
+.tl-say[data-idle] { color: var(--dmx-ink-3); font-size: 13px; }
+.tl-say span:first-child { color: var(--dmx-ink-3); font-variant-numeric: tabular-nums; }
+.tl-say b { font-weight: 600; color: var(--dmx-ink); }
+.tl-say__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--dmx-ink-3); }
+
+.tl-legend { display: flex; gap: 6px 18px; flex-wrap: wrap; margin-top: 14px; }
+.dmx .lg { display: inline-flex; align-items: center; gap: 8px; padding: 3px 0; font-size: 13px; color: var(--dmx-ink-2); cursor: pointer; }
+.dmx .lg:hover { color: var(--dmx-ink); }
+.dmx .lg:focus-visible { outline: 1.5px solid var(--dmx-focus); outline-offset: 3px; border-radius: 4px; }
+.dmx .lg[aria-pressed='false'] { color: var(--dmx-ink-4); text-decoration: line-through; }
+.lg i { width: 2px; height: 12px; border-radius: 1px; }
+.dmx .lg[aria-pressed='false'] i { opacity: 0.35; }
+
+@media (max-width: 720px) {
+  .tl-board { grid-template-columns: 30px minmax(0, 1fr); gap: 0 8px; }
+  .tl-names__name { display: none; }
+  .tl-controls { margin-left: 0; }
+  .tl-say { flex-wrap: wrap; white-space: normal; min-height: 44px; gap: 0 10px; }
+}
+@media (prefers-reduced-motion: reduce) { .tl-live[data-on] i { animation: none; } }
 </style>

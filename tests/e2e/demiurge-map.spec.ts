@@ -130,6 +130,9 @@ test('the front page is one map of every live Steward around Klives', async ({ p
   await expect(nodes(page).filter({ hasText: 'Gumroad' })).toContainText('37 of 50 listings live');
   await expect(nodes(page).filter({ hasText: 'AI freelance' })).toContainText('Payment account needs verification');
   await expect(page.getByTestId('need-steward-2')).toBeVisible();
+  // Under what is waiting: the newest pictures of the fleet, each a way to the Steward that made it.
+  await expect(page.getByTestId('fresh').getByRole('listitem')).toHaveCount(4);
+  await expect(page.getByTestId('fresh').getByRole('link').first()).toHaveAttribute('href', /\/demiurge\?steward=steward-\d/);
   await expect(page.locator('.dmap-node img').first()).toBeVisible();
   await expect(page.getByTestId('fleet-figures')).toContainText('Spent');
   await expect(page.getByTestId('fleet-figures')).toContainText('$4.00');
@@ -142,7 +145,7 @@ test('the front page is one map of every live Steward around Klives', async ({ p
   expect(errors).toEqual([]);
 });
 
-for (const [count, width] of [[1, 1500], [2, 1500], [3, 1100], [10, 1500], [14, 1300], [25, 1500], [50, 1500], [9, 390], [50, 390]] as const) {
+for (const [count, width] of [[1, 1500], [2, 1500], [3, 1100], [10, 1500], [14, 1300], [25, 1500], [50, 1500], [11, 2940], [50, 2940], [9, 390], [50, 390]] as const) {
   test(`${count} Stewards at ${width}px never overlap`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 900 });
     await setup(page, { count });
@@ -151,6 +154,39 @@ for (const [count, width] of [[1, 1500], [2, 1500], [3, 1100], [10, 1500], [14, 
     expect(await collisions(page)).toEqual([]);
     expect(await sideways(page)).toBe(0);
     await page.screenshot({ path: info.outputPath(`map-${count}-${width}.png`), fullPage: true });
+  });
+}
+
+for (const [width, height] of [[1500, 940], [1920, 1080], [2940, 1397]] as const) {
+  test(`the map fills a ${width} by ${height} window`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height });
+    await setup(page, { count: 11 });
+    await expect(nodes(page)).toHaveCount(11);
+    await page.waitForTimeout(700);
+    const box = (await page.locator('.dmap').boundingBox())!, main = (await page.locator('.dmx-main').boundingBox())!;
+    expect(main.width).toBeGreaterThan(width - 260); // all of it but the menu on the left
+    expect(box.y + box.height).toBeGreaterThan(height - 60);
+    expect(box.y + box.height).toBeLessThanOrEqual(height);
+    // The Stewards reach towards every edge of it, and its lines still end on them.
+    const reach = await nodes(page).evaluateAll(all => { const b = all.map(e => e.getBoundingClientRect()); return { top: Math.min(...b.map(r => r.top)), bottom: Math.max(...b.map(r => r.bottom)), left: Math.min(...b.map(r => r.left)), right: Math.max(...b.map(r => r.right)) }; });
+    expect((reach.bottom - reach.top) / box.height).toBeGreaterThan(0.8);
+    expect((reach.right - reach.left) / box.width).toBeGreaterThan(0.8);
+    expect(await collisions(page)).toEqual([]);
+    expect(await sideways(page)).toBe(0);
+    // The menu opens at the pointer, and stays inside the window at its far corner.
+    const menu = page.getByTestId('menu'), one = nodes(page).first(), at = (await one.boundingBox())!;
+    await page.mouse.click(at.x + 60, at.y + 40, { button: 'right' });
+    await expect(menu).toBeVisible();
+    const opened = (await menu.boundingBox())!;
+    expect(Math.abs(opened.x - at.x - 60) + Math.abs(opened.y - at.y - 40)).toBeLessThan(4);
+    await page.keyboard.press('Escape');
+    await page.mouse.click(width - 30, height - 14, { button: 'right' });
+    await expect(menu).toBeVisible();
+    const corner = (await menu.boundingBox())!;
+    expect(corner.x + corner.width).toBeLessThanOrEqual(width);
+    expect(corner.y + corner.height).toBeLessThanOrEqual(height);
+    await page.keyboard.press('Escape');
+    await page.screenshot({ path: info.outputPath(`fills-${width}.png`) });
   });
 }
 

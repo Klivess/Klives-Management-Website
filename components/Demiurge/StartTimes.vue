@@ -1,43 +1,37 @@
 <template>
-  <section v-if="report" class="dmx-card" aria-label="Start-up times">
+  <section v-if="report" class="st" aria-label="Start-up times">
     <header class="dmx-card__head">
-      <span class="dmx-card__title"><DemiurgeIcon name="clock" />Start-up times</span>
+      <h2 class="dmx-card__title">Start-up times</h2>
       <span class="dmx-grow"></span>
       <div class="dmx-seg" role="group" aria-label="Period">
         <button v-for="d in periods" :key="d.days" type="button" class="dmx-seg__opt" :aria-pressed="days === d.days" @click="days = d.days; load()">{{ d.label }}</button>
       </div>
     </header>
-    <div v-if="!rows.length" class="dmx-empty"><DemiurgeIcon name="clock" /><b>Nothing timed in this period</b>Every computer, browser and agent start is timed from now on, and so is every reply.</div>
+    <div v-if="!rows.length" class="dmx-empty"><DemiurgeIcon name="clock" /><b>Nothing timed yet</b>Every start is timed from now on.</div>
     <ul v-else class="st-rows">
       <li v-for="r in rows" :key="r.kind + r.case" class="st-row">
-        <div class="st-row__head">
-          <b>{{ r.label }}</b>
-          <span v-if="r.count" class="dmx-num st-row__time">{{ seconds(r.medianMs) }}</span>
-          <span class="dmx-dim dmx-num">
-            <template v-if="r.count">usually · 1 in 20 takes {{ seconds(r.p95Ms) }} or more · {{ r.count }} timed</template><template v-if="r.failed">{{ r.count ? ' · ' : '' }}{{ r.failed }} did not finish</template>
-          </span>
-        </div>
-        <template v-if="r.stages.length">
-          <div class="st-bar" role="img" :aria-label="`${r.label}: ${r.stages.map(s => `${s.name} ${seconds(s.meanMs)}`).join(', ')}`">
+        <span class="st-row__name">{{ r.label }}</span>
+        <span class="st-row__time dmx-num" :title="r.count ? `One in 20 takes ${seconds(r.p95Ms)} or more` : undefined">{{ r.count ? seconds(r.medianMs) : '' }}</span>
+        <div class="st-row__pic">
+          <div v-if="r.count" class="st-bar" role="img" :style="{ width: `${Math.max(1, 100 * r.medianMs / longest)}%` }" :aria-label="[r.label, r.stages.map(s => `${s.name} ${seconds(s.meanMs)}`).join(', ')].filter(Boolean).join(': ')">
             <i v-for="(s, i) in r.stages" :key="s.name" :style="{ flexGrow: s.meanMs, opacity: shade(i) }" :title="`${s.name}: ${seconds(s.meanMs)} on average`"></i>
+            <i v-if="!r.stages.length" :style="{ flexGrow: 1, opacity: shade(0) }"></i>
           </div>
-          <div class="st-stages dmx-num">
-            <span v-for="(s, i) in r.stages" :key="s.name"><i :style="{ opacity: shade(i) }"></i>{{ s.name }} {{ seconds(s.meanMs) }}</span>
-          </div>
-        </template>
+          <p class="st-stages dmx-num"><span v-for="(s, i) in r.stages" :key="s.name"><i :style="{ opacity: shade(i) }"></i>{{ s.name }} {{ seconds(s.meanMs) }}</span></p>
+        </div>
+        <span class="st-row__count dmx-num"><template v-if="r.count">{{ r.count }} timed</template><template v-if="r.failed">{{ r.count ? ' · ' : '' }}{{ r.failed }} did not finish</template></span>
       </li>
     </ul>
     <details v-if="recent.length" class="st-recent">
       <summary>Latest {{ recent.length }}</summary>
       <ol>
-        <li v-for="(t, i) in recent" :key="i">
-          <span class="dmx-num st-row__time" :data-failed="!t.ok || undefined">{{ seconds(t.totalMs) }}</span>
+        <li v-for="(t, i) in recent" :key="i" :data-failed="!t.ok || undefined">
+          <span class="dmx-num st-recent__time">{{ seconds(t.totalMs) }}</span>
           <span>{{ label(t.kind, t.case) }}<template v-if="who(t)"> · {{ who(t) }}</template><template v-if="!t.ok"> · did not finish{{ t.error ? `: ${t.error}` : '' }}</template></span>
           <span class="dmx-dim dmx-num">{{ ageShort(t.startedAt, now) }} ago</span>
         </li>
       </ol>
     </details>
-    <footer class="dmx-card__foot"><span>Bars show the average time per stage.</span></footer>
   </section>
 </template>
 
@@ -61,9 +55,9 @@ const report = ref<{ summary: Summary[]; recent: Timing[] } | null>(null);
 const labels: Record<string, string> = {
   'computer-start/created': 'New computer',
   'computer-start/woken': 'Sleeping computer woken',
-  'computer-start/created, screen not needed': 'New computer, for a command or page tool',
-  'computer-start/woken, screen not needed': 'Sleeping computer woken, for a command or page tool',
-  'computer-start/docker was down': 'Computer, after starting Docker',
+  'computer-start/created, screen not needed': 'New computer, no screen needed',
+  'computer-start/woken, screen not needed': 'Sleeping computer woken, no screen needed',
+  'computer-start/docker was down': 'Computer, after its host was down',
   'computer-start/already running': 'Computer already running, checked',
   'computer-start/not started': 'Computer that did not start',
   'browser-start/opened': 'Browser opened',
@@ -82,7 +76,8 @@ const rows = computed(() => (report.value?.summary ?? [])
   .sort((a, b) => rank(a) - rank(b)));
 const recent = computed(() => (report.value?.recent ?? []).slice(0, 20));
 
-const shade = (i: number) => Math.max(0.2, 1 - i * 0.2);
+const longest = computed(() => Math.max(1, ...rows.value.map(r => r.medianMs)));
+const shade = (i: number) => Math.max(0.18, 0.8 - i * 0.2);
 const seconds = (ms: number) => ms >= 120_000 ? `${Math.round(ms / 60_000)} min` : `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s`;
 function who(t: Timing) {
   const agent = t.agentName || (t.agentID ? 'a former worker' : '');
@@ -99,19 +94,28 @@ useDmxPoll(load, 30_000);
 </script>
 
 <style scoped>
-.st-rows { list-style: none; margin: 0; padding: 4px 16px 12px; }
-.st-row { padding: 12px 0; }
-.st-row + .st-row { border-top: 1px solid var(--dmx-line); }
-.st-row__head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-size: 13px; }
-.st-row__time { font-weight: 650; }
-.st-row__time[data-failed] { color: var(--dmx-fault); }
-.st-bar { display: flex; gap: 2px; height: 8px; margin: 8px 0 6px; border-radius: 4px; overflow: hidden; }
-.st-bar i { flex: 1 1 0; min-width: 2px; background: var(--dmx-accent); }
-.st-stages { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 12px; color: var(--dmx-ink-2); }
+/* One bar per kind of start, each as long as it usually takes, in a lighter shade per stage. */
+.st-rows { display: flex; flex-direction: column; }
+.st-row { display: grid; grid-template-columns: minmax(150px, 250px) 58px minmax(0, 1fr) auto; gap: 4px 16px; align-items: baseline; padding: 9px 0; font-size: 14px; }
+.st-row__name { color: var(--dmx-ink-2); }
+.st-row__time { text-align: right; font-weight: 600; }
+.st-row__pic { min-width: 0; }
+.st-row__count { font-size: 12.5px; color: var(--dmx-ink-3); white-space: nowrap; }
+.st-bar { display: flex; gap: 2px; height: 3px; margin: 0 0 7px; transform: translateY(-3px); }
+.st-bar i { flex: 1 1 0; min-width: 2px; border-radius: 1.5px; background: #cdd1e2; }
+.st-stages { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 12.5px; color: var(--dmx-ink-3); }
 .st-stages span { display: inline-flex; align-items: center; gap: 6px; }
-.st-stages i { width: 8px; height: 8px; border-radius: 2px; background: var(--dmx-accent); }
-.st-recent { padding: 0 16px 12px; font-size: 12.5px; }
-.st-recent summary { cursor: pointer; color: var(--dmx-ink-2); }
-.st-recent ol { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
-.st-recent li { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; gap: 10px; }
+.st-stages i { width: 5px; height: 5px; border-radius: 50%; background: #cdd1e2; }
+.st-recent { margin-top: 10px; font-size: 13.5px; }
+.st-recent summary { cursor: pointer; width: max-content; color: var(--dmx-ink-3); }
+.st-recent summary:hover { color: var(--dmx-ink); }
+.st-recent ol { display: grid; gap: 7px; margin-top: 12px; }
+.st-recent li { display: grid; grid-template-columns: 58px minmax(0, 1fr) auto; gap: 16px; color: var(--dmx-ink-2); }
+.st-recent__time { text-align: right; font-weight: 600; }
+.st-recent li[data-failed] .st-recent__time { color: #f08a99; }
+@media (max-width: 860px) {
+  .st-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .st-row__pic { grid-column: 1 / -1; order: 3; padding-top: 6px; }
+  .st-row__count { grid-column: 1 / -1; order: 4; }
+}
 </style>

@@ -1,701 +1,256 @@
 <template>
-  <div class="analytics-dashboard" :aria-busy="loading">
-    <header class="analytics-header" :class="{ compact: compactHeader }">
-      <div>
-        <template v-if="!compactHeader">
-          <div class="eyebrow">{{ isAllStewards ? 'Fleet intelligence' : 'Steward intelligence' }}</div>
-          <h2>{{ isAllStewards ? 'All-Steward analytics' : 'Analytics' }}</h2>
-        </template>
-        <p class="analytics-subtitle">
-          {{ scopeSubtitle }}
-          <span v-if="analytics?.generatedAt" class="generated-at">
-            Updated {{ formatDateTime(analytics.generatedAt) }}
-          </span>
-          <span v-if="lastLoadMs > 0" class="generated-at">
-            API {{ formatCompactDuration(lastLoadMs) }}
-          </span>
-          <span v-if="analytics?.buildDurationMs" class="generated-at">
-            snapshot build {{ formatCompactDuration(analytics.buildDurationMs) }}
-          </span>
-        </p>
+  <div class="analytics-dashboard dch" :aria-busy="loading" @contextmenu="pageMenu">
+    <h2 v-if="!compactHeader" class="dch-say">{{ isAllStewards ? 'Every Steward' : 'Analytics' }}</h2>
+
+    <div class="dch-bar-top">
+      <div class="dmap-range" role="group" aria-label="Analytics date range">
+        <button v-for="option in rangeOptions" :key="option.key" type="button" :title="option.label" :aria-pressed="selectedRange === option.key" :disabled="loading" @click="selectRange(option.key)">{{ option.shortLabel }}</button>
       </div>
-
-      <div class="analytics-actions">
-        <div class="range-control" role="group" aria-label="Analytics date range">
-          <button
-            v-for="option in rangeOptions"
-            :key="option.key"
-            type="button"
-            class="range-button"
-            :class="{ active: selectedRange === option.key }"
-            :aria-pressed="selectedRange === option.key"
-            :disabled="loading"
-            @click="selectRange(option.key)"
-          >
-            {{ option.shortLabel }}
-          </button>
-        </div>
-        <button type="button" class="refresh-button" :disabled="loading" @click="loadAnalytics(true)">
-          {{ loading ? 'Refreshing...' : 'Refresh' }}
-        </button>
-      </div>
-    </header>
-
-    <form class="precision-controls" @submit.prevent="loadAnalytics()" aria-label="Precise analytics range">
-      <template v-if="selectedRange === 'custom'">
-        <label>From (local time)<input v-model="customFrom" type="datetime-local" required aria-label="From (local time)" :disabled="loading" /></label>
-        <label>To (local time)<input v-model="customTo" type="datetime-local" required aria-label="To (local time)" :disabled="loading" /></label>
-      </template>
-      <label>Chart interval
-        <select v-model="selectedBucket" aria-label="Chart interval" :disabled="loading">
-          <option value="auto">Automatic</option><option value="minute">1 minute</option>
-          <option value="5minute">5 minutes</option><option value="15minute">15 minutes</option>
-          <option value="hour">Hourly</option><option value="day">Daily</option>
-          <option value="week">Weekly</option><option value="month">Monthly</option>
-        </select>
-      </label>
-      <button type="submit" class="refresh-button" :disabled="loading">Apply range</button>
-      <span>Dates use {{ localTimezone }}. Charts use UTC. Up to 1,000 intervals.</span>
-    </form>
-    <p v-if="rangeError" class="inline-error" role="alert">{{ rangeError }}</p>
-
-    <div v-if="(loading || building) && !analytics" class="state-card loading-state" role="status" data-testid="analytics-building">
-      <span class="loading-spinner" aria-hidden="true"></span>
-      <div>
-        <strong>Building the analytics view</strong>
-        <p v-if="building">The server is reading every Steward's history for this range; the first report after a restart takes a minute or two. This page checks back on its own.</p>
-        <p v-else>Aggregating spend, token usage, wakes, agents, and Steward activity.</p>
+      <div class="dch-tools">
+        <span v-if="analytics?.generatedAt" :title="updatedTitle">Updated {{ clockTime(analytics.generatedAt) }}</span>
+        <label title="How much time each point covers. Charts are cut in UTC and hold up to 1,000 points.">One point per
+          <select v-model="selectedBucket" class="dmx-select" aria-label="Chart interval" :disabled="loading" @change="selectedRange !== 'custom' && loadAnalytics()">
+            <option value="auto">Automatic</option><option value="minute">minute</option>
+            <option value="5minute">5 minutes</option><option value="15minute">15 minutes</option>
+            <option value="hour">hour</option><option value="day">day</option>
+            <option value="week">week</option><option value="month">month</option>
+          </select>
+        </label>
+        <button type="button" class="dmx-btn dmx-btn--sm" :disabled="loading" @click="loadAnalytics(true)"><DemiurgeIcon name="refresh" />{{ loading ? 'Refreshing' : 'Refresh' }}</button>
       </div>
     </div>
 
-    <div v-else-if="error && !analytics" class="state-card error-state" role="alert">
-      <div>
-        <strong>Analytics could not be loaded</strong>
-        <p>{{ error }}</p>
-      </div>
-      <button type="button" class="retry-button" @click="loadAnalytics()">Try again</button>
+    <form v-if="selectedRange === 'custom'" class="dch-dates" aria-label="Precise analytics range" :title="`These times are ${localTimezone}. Charts are drawn in UTC.`" @submit.prevent="loadAnalytics()">
+      <label class="dmx-field"><span class="dmx-field__label">From</span><input v-model="customFrom" class="dmx-input" type="datetime-local" required aria-label="From (local time)" :disabled="loading" /></label>
+      <label class="dmx-field"><span class="dmx-field__label">To</span><input v-model="customTo" class="dmx-input" type="datetime-local" required aria-label="To (local time)" :disabled="loading" /></label>
+      <button type="submit" class="dmx-btn" :disabled="loading">Apply range</button>
+    </form>
+    <p v-if="rangeError" class="dch-fault" role="alert">{{ rangeError }}</p>
+
+    <div v-if="(loading || building) && !analytics" class="dch-state" role="status" data-testid="analytics-building">
+      <span class="dch-wait" aria-hidden="true"></span>
+      <p v-if="building"><b>Putting the figures together</b>The server is reading every Steward's history. The first time after a restart takes a minute or two; this page checks back on its own.</p>
+      <p v-else>Getting the figures</p>
+    </div>
+
+    <div v-else-if="error && !analytics" class="dch-state" role="alert">
+      <p><b>The figures could not be loaded</b>{{ error }}</p>
+      <button type="button" class="dmx-btn" @click="loadAnalytics()">Try again</button>
     </div>
 
     <template v-else-if="analytics">
-      <div v-if="error" class="inline-error" role="alert">
-        {{ error }} The last successful result is still shown.
-      </div>
-      <div v-if="loading" class="refresh-progress" role="status">Refreshing analytics...</div>
-      <div v-else-if="building" class="refresh-progress" role="status" data-testid="analytics-stale">Showing the last report while a fresh one is built…</div>
+      <p v-if="error" class="dch-fault" role="alert">{{ error }} The last figures are still shown.</p>
+      <p v-if="loading" class="dch-line refresh-progress" role="status"><span class="dch-wait" aria-hidden="true"></span>Getting newer figures</p>
+      <p v-else-if="building" class="dch-line refresh-progress" role="status" data-testid="analytics-stale"><span class="dch-wait" aria-hidden="true"></span>These are the last figures; newer ones are on their way</p>
 
-      <ExecutionTrends :execution="analytics.execution" :series="analytics.series" />
+      <p v-if="!isAllStewards" class="dch-say" data-testid="analytics-say">{{ say }}</p>
+      <DemiurgeFigures :items="figures" :label="`Short figures, ${analytics.range.label || activeRangeLabel}`" />
 
-      <section class="metrics-section" aria-labelledby="analytics-summary-heading">
-        <div class="section-heading">
-          <div>
-            <h3 id="analytics-summary-heading">Performance summary</h3>
-            <p>{{ analytics.range.label || activeRangeLabel }}</p>
-          </div>
-          <div v-if="coverageNote || coverageStats.length" class="coverage-summary">
-            <p v-if="coverageNote" class="coverage-note">{{ coverageNote }}</p>
-            <div v-if="coverageStats.length" class="coverage-badges">
-              <span v-for="item in coverageStats" :key="item" class="coverage-badge">{{ item }}</span>
-            </div>
-          </div>
-        </div>
+      <div v-if="!hasRangeActivity" class="dch-state" role="status"><p><b>Nothing happened in this time</b>{{ emptyStateMessage }}</p></div>
 
-        <div class="metric-grid">
-          <article
-            v-for="metric in metricCards.filter(m => showAllMetrics || !metricIsEmpty(m))"
-            :key="metric.label"
-            class="metric-card"
-            :class="metric.tone ? `tone-${metric.tone}` : ''"
-          >
-            <div class="metric-label">{{ metric.label }}</div>
-            <div class="metric-value">{{ metric.value }}</div>
-            <div v-if="metric.detail" class="metric-detail">{{ metric.detail }}</div>
-          </article>
-        </div>
-        <button
-          v-if="metricCards.some(metricIsEmpty)"
-          type="button"
-          class="fold-button"
-          :aria-expanded="showAllMetrics"
-          @click="showAllMetrics = !showAllMetrics"
-        >
-          {{ showAllMetrics ? 'Hide the empty figures' : `Show all ${metricCards.length} figures (${metricCards.filter(metricIsEmpty).length} have nothing to report)` }}
-        </button>
-      </section>
-
-      <section class="cache-verification" aria-labelledby="prompt-cache-heading">
-        <div class="section-heading cache-section-heading">
-          <div>
-            <div class="cache-title-row">
-              <h3 id="prompt-cache-heading">OpenRouter prompt-cache verification</h3>
-              <span class="cache-status" :class="`cache-status-${promptCache.status}`">
-                {{ cacheStatusLabel }}
-              </span>
-            </div>
-            <p v-if="promptCache.status !== 'no-data' || showCacheDetail">
-              Provider-reported cached_tokens / prompt_tokens from post-fix Demiurge requests only.
-              Reusable-prefix efficiency tests the cacheable portion against the previous turn;
-              raw hit rate also includes each uncached, newly-added suffix. Whole-response caching
-              is disabled so it cannot create a false positive.
-            </p>
-          </div>
-          <span v-if="promptCache.lastMeasuredAt" class="card-total">
-            Last sample {{ formatDateTime(promptCache.lastMeasuredAt) }}
-          </span>
-          <button
-            v-else-if="promptCache.status === 'no-data'"
-            type="button"
-            class="fold-button"
-            :aria-expanded="showCacheDetail"
-            @click="showCacheDetail = !showCacheDetail"
-          >
-            {{ showCacheDetail ? 'Hide the gauges' : `Show the ${cacheMetricCards.length} gauges` }}
-          </button>
-        </div>
-
-        <div class="cache-verdict" :class="`cache-verdict-${promptCache.status}`" role="status">
-          <strong>{{ cacheStatusLabel }}</strong>
-          <span>{{ promptCache.verdict }}</span>
-        </div>
-
-        <div v-if="promptCache.status !== 'no-data' || showCacheDetail" class="cache-metric-grid">
-          <article v-for="metric in cacheMetricCards" :key="metric.label" class="cache-metric">
-            <span>{{ metric.label }}</span>
-            <strong>{{ metric.value }}</strong>
-            <small>{{ metric.detail }}</small>
-          </article>
-        </div>
-
-        <div v-if="promptCache.measuredRequests > 0" class="cache-content-grid">
-          <article class="cache-chart-card">
-            <div class="card-heading">
-              <div>
-                <h3>Cached vs uncached prefill</h3>
-                <p>Provider-reported prompt tokens and weighted hit rate by period</p>
-              </div>
-            </div>
-            <div class="chart-frame chart-frame-tall">
-              <canvas ref="promptCacheCanvas" role="img" aria-label="OpenRouter prompt cache usage over time">
-                OpenRouter prompt cache usage chart.
-              </canvas>
-            </div>
-          </article>
-
-          <article class="cache-gates-card">
-            <div class="card-heading">
-              <div>
-                <h3>Verification gate</h3>
-                <p>Required integrity gates, plus the separate 99.7% whole-prompt stretch target</p>
-              </div>
-            </div>
-            <ul class="cache-gates">
-              <li :class="gateClass(promptCache.measuredRequests >= 20 && promptCache.promptTokens >= 1_000_000 && promptCache.reusablePrefixSamples >= 10)">
-                <span>Clean sample</span>
-                <strong>{{ formatCount(promptCache.measuredRequests) }} requests · {{ formatCount(promptCache.reusablePrefixSamples) }} comparable</strong>
-              </li>
-              <li :class="gateClass(promptCache.meetsReusablePrefixTarget)">
-                <span>Reusable-prefix efficiency ≥{{ formatPct(promptCache.targetReusablePrefixEfficiencyPct) }}</span><strong>{{ formatPct(promptCache.reusablePrefixEfficiencyPct) }}</strong>
-              </li>
-              <li :class="gateClass(promptCache.routedProviderCoveragePct >= 95 && promptCache.providerStabilityPct >= 95)">
-                <span>Provider route coverage/stability ≥95%</span><strong>{{ formatPct(promptCache.routedProviderCoveragePct) }} / {{ formatPct(promptCache.providerStabilityPct) }}</strong>
-              </li>
-              <li :class="gateClass(promptCache.telemetryCoveragePct >= 95)">
-                <span>Telemetry coverage ≥95%</span><strong>{{ formatPct(promptCache.telemetryCoveragePct) }}</strong>
-              </li>
-              <li :class="gateClass(promptCache.responseCacheHits === 0)">
-                <span>Response-cache hits = 0</span><strong>{{ formatCount(promptCache.responseCacheHits) }}</strong>
-              </li>
-              <li :class="gateClass(promptCache.meetsCacheHitTarget)">
-                <span>Whole-prompt stretch target ≥{{ formatPct(promptCache.targetCacheHitRatePct) }}</span><strong>{{ formatPct(promptCache.cacheHitRatePct) }}</strong>
-              </li>
-            </ul>
-          </article>
-        </div>
-
-        <article v-if="promptCache.breakdown.length" class="cache-table-card">
-          <div class="card-heading">
-            <div>
-              <h3>Provider / model breakdown</h3>
-              <p>Use this to spot route drift or a single model dragging down the aggregate</p>
-            </div>
-          </div>
-          <div class="table-scroll cache-table-scroll">
-            <table class="cache-table">
-              <thead>
-                <tr>
-                  <th scope="col">Routed provider</th>
-                  <th scope="col">Model</th>
-                  <th scope="col">Source</th>
-                  <th scope="col" class="numeric">Requests</th>
-                  <th scope="col" class="numeric">Prompt</th>
-                  <th scope="col" class="numeric">Cached</th>
-                  <th scope="col" class="numeric">Uncached</th>
-                  <th scope="col" class="numeric">Hit rate</th>
-                  <th scope="col" class="numeric">Zero-hit</th>
-                  <th scope="col" class="numeric">Avg total</th>
-                  <th scope="col" class="numeric">Avg queue</th>
-                  <th scope="col" class="numeric">Avg provider</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="item in promptCache.breakdown" :key="item.key">
-                  <td>{{ item.provider }}</td>
-                  <td>{{ item.model }}</td>
-                  <td>{{ item.source }}</td>
-                  <td class="numeric">{{ formatCount(item.requests) }}</td>
-                  <td class="numeric">{{ formatCount(item.promptTokens) }}</td>
-                  <td class="numeric">{{ formatCount(item.cachedTokens) }}</td>
-                  <td class="numeric">{{ formatCount(item.uncachedTokens) }}</td>
-                  <td class="numeric">{{ formatPct(item.cacheHitRatePct) }}</td>
-                  <td class="numeric">{{ formatPct(item.zeroHitRatePct) }}</td>
-                  <td class="numeric">{{ formatCompactDuration(item.averageRequestDurationMs) }}</td>
-                  <td class="numeric">{{ item.latencyBreakdownRequests ? formatCompactDuration(item.averageQueueDurationMs) : '—' }}</td>
-                  <td class="numeric">{{ item.latencyBreakdownRequests ? formatCompactDuration(item.averageProviderDurationMs) : '—' }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </article>
-
-        <article v-if="promptCache.recent.length" class="cache-table-card recent-cache-table">
-          <div class="card-heading">
-            <div>
-              <h3>Recent request evidence</h3>
-              <p>Generation-level provider counters with local queue and transport timing</p>
-            </div>
-            <span class="table-count">{{ promptCache.recent.length }} samples</span>
-          </div>
-          <div class="table-scroll cache-table-scroll">
-            <table class="cache-table cache-samples-table">
-              <thead>
-                <tr>
-                  <th scope="col">Time</th>
-                  <th scope="col">Agent / turn</th>
-                  <th scope="col">Provider</th>
-                  <th scope="col">Model</th>
-                  <th scope="col" class="numeric">Prompt</th>
-                  <th scope="col" class="numeric">Cached</th>
-                  <th scope="col" class="numeric">Uncached</th>
-                  <th scope="col" class="numeric">Hit</th>
-                  <th scope="col" class="numeric">Cache write</th>
-                  <th scope="col" class="numeric">Total</th>
-                  <th scope="col" class="numeric">Queue</th>
-                  <th scope="col" class="numeric">Provider</th>
-                  <th scope="col">Flags</th>
-                  <th scope="col">Generation</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="sample in promptCache.recent" :key="`${sample.generationID || sample.occurredAt}-${sample.agentID}-${sample.turnIndex}`">
-                  <td>{{ formatDateTime(sample.occurredAt) }}</td>
-                  <td>{{ sample.agentID }} <span class="cell-sub">turn {{ sample.turnIndex || '?' }}</span></td>
-                  <td>{{ sample.routedProvider || 'Not returned' }}</td>
-                  <td>{{ sample.model }}</td>
-                  <td class="numeric">{{ formatCount(sample.promptTokens) }}</td>
-                  <td class="numeric">{{ formatCount(sample.cachedTokens) }}</td>
-                  <td class="numeric">{{ formatCount(sample.uncachedTokens) }}</td>
-                  <td class="numeric">{{ formatPct(sample.cacheHitRatePct) }}</td>
-                  <td class="numeric">{{ formatCount(sample.cacheWriteTokens) }}</td>
-                  <td class="numeric">{{ formatCompactDuration(sample.requestDurationMs) }}</td>
-                  <td class="numeric">{{ sample.latencyBreakdownAvailable ? formatCompactDuration(sample.queueDurationMs) : '—' }}</td>
-                  <td class="numeric">{{ sample.latencyBreakdownAvailable ? formatCompactDuration(sample.providerDurationMs) : '—' }}</td>
-                  <td>
-                    <span v-if="sample.contextWasCompacted" class="sample-flag">compacted</span>
-                    <span v-if="sample.responseCacheStatus" class="sample-flag">response {{ sample.responseCacheStatus }}</span>
-                    <span v-if="sample.routerAttempt && sample.routerAttempt > 1" class="sample-flag">attempt {{ sample.routerAttempt }}</span>
-                    <span v-if="!sample.contextWasCompacted && !sample.responseCacheStatus && (!sample.routerAttempt || sample.routerAttempt <= 1)">—</span>
-                  </td>
-                  <td :title="sample.generationID || ''">{{ shortId(sample.generationID) }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </article>
-      </section>
-
-      <div v-if="!hasRangeActivity" class="state-card empty-state" role="status">
+      <section v-if="hasRangeActivity" class="dch-sec" aria-label="Money spent">
         <div>
-          <strong>No activity in this view yet</strong>
-          <p>{{ emptyStateMessage }}</p>
+          <header class="dch-head"><h3 :title="spendPanel.hint">{{ spendPanel.title }}</h3><span>{{ spendPanel.now }}</span></header>
+          <div class="dch-frame"><canvas :ref="el => setCanvas('spend', el)" role="img" :aria-label="spendPanel.aria"></canvas></div>
         </div>
+        <ul class="dch-rows">
+          <li v-for="r in spendPanel.rows" :key="r.label" :title="r.title">
+            <span class="dch-row__top"><i v-if="r.color" :style="{ background: r.color }"></i><span>{{ r.label }}</span><b>{{ r.value }}</b></span>
+            <span v-if="r.share != null" class="dch-hair"><i :style="{ width: `${r.share}%`, background: r.color }"></i></span>
+          </li>
+        </ul>
+      </section>
+
+      <ExecutionTrends v-if="hasRangeActivity || analytics.execution" :execution="analytics.execution" :series="analytics.series" :outcomes="analytics.outcomes" :bucket="analytics.range.bucket" />
+
+      <div v-if="rankings.length" class="dch-pair">
+        <section v-for="g in rankings" :key="g.key" :aria-label="g.title">
+          <header class="dch-head"><h3 :title="g.hint">{{ g.title }}</h3><span>{{ g.now }}</span></header>
+          <ul class="dch-who" :class="{ 'dch-who--plain': !g.faces }">
+            <li v-for="r in g.open ? g.rows : g.rows.slice(0, SHOWN)" :key="r.key" :data-testid="`${g.key}-row`" @contextmenu="r.menu($event)">
+              <component :is="r.to ? NuxtLink : 'div'" :to="r.to" class="dch-who__row" :title="r.title">
+                <DemiurgeFace v-if="g.faces" :name="r.name" :size="26" :state="r.state" />
+                <span class="dch-who__name">{{ r.name }}</span>
+                <span class="dch-who__line"><i :style="{ width: `${r.width}%` }"></i></span>
+                <b>{{ r.value }}</b><small>{{ r.note }}</small>
+              </component>
+            </li>
+          </ul>
+          <button v-if="g.rows.length > SHOWN" type="button" class="dch-more" :aria-expanded="g.open" @click="opened[g.key] = !g.open">{{ g.open ? 'Show fewer' : `${g.rows.length - SHOWN} more` }}</button>
+        </section>
       </div>
 
-      <template v-else>
-        <section class="chart-grid chart-grid-primary" aria-label="Spend and token charts">
-          <article class="chart-card chart-card-wide">
-            <div class="card-heading">
-              <div>
-                <h3>Spend over time</h3>
-                <p>Token/model and real-money cost across the selected time buckets</p>
-              </div>
-              <span class="card-total">
-                {{ formatMoney(summary.rangeSpendUsd) }} model
-                <template v-if="summary.rangeMoneySpendUsd"> · {{ formatMoney(summary.rangeMoneySpendUsd) }} money</template>
-              </span>
-            </div>
-            <div class="chart-frame chart-frame-tall">
-              <canvas
-                ref="spendCanvas"
-                role="img"
-                :aria-label="`Spend over time for ${analytics.range.label || activeRangeLabel}`"
-              >
-                Spend over time chart.
-              </canvas>
-            </div>
-          </article>
-
-          <article class="chart-card">
-            <div class="card-heading">
-              <div>
-                <h3>Token mix</h3>
-                <p>Prompt, completion, and unclassified tokens</p>
-              </div>
-            </div>
-            <div v-if="summary.rangeTokens > 0" class="chart-frame">
-              <canvas
-                ref="tokenMixCanvas"
-                role="img"
-                :aria-label="`Token mix for ${analytics.range.label || activeRangeLabel}`"
-              >
-                Token mix chart.
-              </canvas>
-            </div>
-            <div v-else class="chart-empty">No token usage was attributed in this range.</div>
-          </article>
-        </section>
-
-        <section class="chart-grid" aria-label="Activity and outcome charts">
-          <article class="chart-card chart-card-wide">
-            <div class="card-heading">
-              <div>
-                <h3>Activity and wakes</h3>
-                <p>Events and agent wake cycles across the selected time buckets</p>
-              </div>
-              <span class="card-total">{{ formatCount(summary.wakes) }} wakes</span>
-            </div>
-            <div class="chart-frame chart-frame-tall">
-              <canvas
-                ref="activityCanvas"
-                role="img"
-                :aria-label="`Events and wake trend for ${analytics.range.label || activeRangeLabel}`"
-              >
-                Activity and wakes chart.
-              </canvas>
-            </div>
-          </article>
-
-          <article class="chart-card">
-            <div class="card-heading">
-              <div>
-                <h3>Wake outcomes</h3>
-                <p>How recorded wake cycles finished</p>
-              </div>
-            </div>
-            <div v-if="analytics.outcomes.length" class="chart-frame">
-              <canvas ref="outcomesCanvas" role="img" aria-label="Wake outcomes breakdown">
-                Wake outcomes chart.
-              </canvas>
-            </div>
-            <div v-else class="chart-empty">No outcome records in this range.</div>
-          </article>
-        </section>
-
-        <section class="chart-grid chart-grid-even" aria-label="Model and event charts">
-          <article class="chart-card">
-            <div class="card-heading">
-              <div>
-                <h3>Model spend</h3>
-                <p>Cost by model, with wake and token context</p>
-              </div>
-            </div>
-            <div v-if="analytics.models.length" class="chart-frame chart-frame-tall">
-              <canvas ref="modelsCanvas" role="img" aria-label="Model cost comparison">
-                Model cost chart.
-              </canvas>
-            </div>
-            <div v-else class="chart-empty">No model usage was attributed in this range.</div>
-          </article>
-
-          <article class="chart-card">
-            <div class="card-heading">
-              <div>
-                <h3>Event types</h3>
-                <p>The most frequent events emitted by the fleet</p>
-              </div>
-            </div>
-            <div v-if="analytics.eventTypes.length" class="chart-frame chart-frame-tall">
-              <canvas ref="eventTypesCanvas" role="img" aria-label="Steward event type frequency">
-                Event type chart.
-              </canvas>
-            </div>
-            <div v-else class="chart-empty">No event type data is available in this range.</div>
-          </article>
-        </section>
-
-        <section class="heatmap-card" aria-labelledby="activity-heatmap-heading">
-          <div class="card-heading">
-            <div>
-              <h3 id="activity-heatmap-heading">Activity rhythm</h3>
-              <p>Events by weekday and hour in UTC</p>
-            </div>
-            <div class="heat-legend" aria-label="Heatmap intensity legend">
-              <span>Less</span>
-              <i v-for="level in 5" :key="level" :style="heatLegendStyle(level)"></i>
-              <span>More</span>
-            </div>
+      <div v-if="panels.length" class="dch-pair">
+        <section v-for="p in panels" :key="p.key" class="dch-sec dch-sec--half" :aria-label="p.title">
+          <div>
+            <header class="dch-head"><h3 :title="p.hint">{{ p.title }}</h3><span>{{ p.now }}</span></header>
+            <div class="dch-frame"><canvas :ref="el => setCanvas(p.key, el)" role="img" :aria-label="p.aria"></canvas></div>
           </div>
-          <div class="heatmap-scroll" role="grid" aria-label="Activity by weekday and hour">
-            <div class="heatmap-head" aria-hidden="true">
-              <span></span>
-              <span v-for="hour in hours" :key="hour">{{ hour % 3 === 0 ? padHour(hour) : '' }}</span>
-            </div>
-            <div
-              v-for="row in heatmapRows"
-              :key="row.day"
-              class="heatmap-row"
-              role="row"
-              :aria-label="`${row.label} activity`"
-            >
-              <span class="heat-day" role="rowheader">{{ row.label }}</span>
-              <span
-                v-for="cell in row.cells"
-                :key="cell.hour"
-                class="heat-cell"
-                role="gridcell"
-                :style="heatCellStyle(cell.count)"
-                :aria-label="`${row.fullLabel} at ${padHour(cell.hour)}:00: ${formatCount(cell.count)} events`"
-                :title="`${row.fullLabel} ${padHour(cell.hour)}:00 - ${formatCount(cell.count)} events`"
-              ></span>
-            </div>
+          <ul class="dch-rows">
+            <li v-for="r in p.rows" :key="r.label" :title="r.title">
+              <span class="dch-row__top"><i v-if="r.color" :style="{ background: r.color }"></i><span>{{ r.label }}</span><b>{{ r.value }}</b></span>
+              <span v-if="r.share != null" class="dch-hair"><i :style="{ width: `${r.share}%`, background: r.color }"></i></span>
+            </li>
+          </ul>
+        </section>
+      </div>
+
+      <section v-if="hasRangeActivity" aria-labelledby="activity-heatmap-heading">
+        <header class="dch-head">
+          <h3 id="activity-heatmap-heading" title="Things that happened, by weekday and hour, UTC">When they work</h3>
+          <span class="dch-week__less" aria-label="Lighter means less, brighter means more">less<i v-for="level in 5" :key="level" :style="heatLegendStyle(level)"></i>more</span>
+        </header>
+        <div class="dch-week" role="grid" aria-label="Activity by weekday and hour">
+          <div v-for="row in heatmapRows" :key="row.day" class="dch-week__row" role="row" :aria-label="`${row.label} activity`">
+            <span role="rowheader">{{ row.label }}</span>
+            <i v-for="cell in row.cells" :key="cell.hour" role="gridcell" :style="heatCellStyle(cell.count)" :aria-label="`${row.fullLabel} at ${padHour(cell.hour)}:00: ${formatCount(cell.count)} events`" :title="`${row.fullLabel} ${padHour(cell.hour)}:00, ${formatCount(cell.count)} things happened`"></i>
           </div>
-        </section>
-      </template>
+          <div class="dch-week__row" aria-hidden="true"><span></span><span v-for="hour in hours" :key="hour">{{ hour % 3 === 0 ? padHour(hour) : '' }}</span></div>
+        </div>
+      </section>
 
-        <section
-          v-if="hasPauseAccounting"
-          class="chart-grid availability-grid"
-          aria-label="Operating and paused time"
-        >
-          <article class="chart-card chart-card-wide">
-            <div class="card-heading">
-              <div>
-                <h3>Operating time by period</h3>
-                <p>
-                  {{ isAllStewards
-                    ? 'Active, paused, and inactive Steward-time in each selected bucket'
-                    : 'When this Steward was operating, paused, or otherwise inactive' }}
-                </p>
-              </div>
-              <span class="card-total">{{ formatPct(summary.rangeAvailabilityPct) }} available</span>
-            </div>
-            <div class="chart-frame chart-frame-tall">
-              <canvas
-                ref="availabilityTimelineCanvas"
-                role="img"
-                :aria-label="`Operating, paused, and inactive time for ${analytics.range.label || activeRangeLabel}`"
-              >
-                Operating and paused time by period chart.
-              </canvas>
-            </div>
-          </article>
-
-          <article class="chart-card">
-            <div class="card-heading">
-              <div>
-                <h3>Range availability</h3>
-                <p>{{ pauseSummaryDetail }}</p>
-              </div>
-            </div>
-            <div v-if="numeric(summary.rangeTrackedDurationMs) > 0" class="chart-frame">
-              <canvas
-                ref="availabilityMixCanvas"
-                role="img"
-                aria-label="Range operating, paused, and inactive time breakdown"
-              >
-                Range availability breakdown chart.
-              </canvas>
-            </div>
-            <div v-else class="chart-empty">No lifecycle time was tracked in this range.</div>
-          </article>
-        </section>
-
-        <template v-if="isAllStewards">
-          <section class="scope-section" aria-labelledby="fleet-breakdown-heading">
-            <div class="section-heading">
-              <div>
-                <h3 id="fleet-breakdown-heading">Fleet allocation</h3>
-                <p>Budget posture, status mix, and the Stewards driving spend</p>
-              </div>
-            </div>
-
-            <div class="chart-grid chart-grid-three">
-              <article class="chart-card">
-                <div class="card-heading">
-                  <div>
-                    <h3>Budget used</h3>
-                    <p>Lifetime spend against the fleet token budget</p>
-                  </div>
-                </div>
-                <div v-if="hasBudgetData" class="chart-frame">
-                  <canvas ref="budgetCanvas" role="img" aria-label="Fleet budget used and remaining">
-                    Fleet budget chart.
-                  </canvas>
-                </div>
-                <div v-else class="chart-empty">No fleet budget has been configured.</div>
-              </article>
-
-              <article class="chart-card chart-card-wide">
-                <div class="card-heading">
-                  <div>
-                    <h3>Steward spend vs budget</h3>
-                    <p>Range model spend compared with each lifetime token budget</p>
-                  </div>
-                </div>
-                <div v-if="analytics.stewards.length" class="chart-frame chart-frame-tall">
-                  <canvas ref="stewardSpendCanvas" role="img" aria-label="Steward spend compared with Steward budget">
-                    Steward spend and budget chart.
-                  </canvas>
-                </div>
-                <div v-else class="chart-empty">No Steward spend is available.</div>
-              </article>
-
-              <article class="chart-card">
-                <div class="card-heading">
-                  <div>
-                    <h3>Status breakdown</h3>
-                    <p>Current Steward states across the fleet</p>
-                  </div>
-                </div>
-                <div v-if="analytics.statuses.length" class="chart-frame">
-                  <canvas ref="statusesCanvas" role="img" aria-label="Current Steward status breakdown">
-                    Steward status chart.
-                  </canvas>
-                </div>
-                <div v-else class="chart-empty">No Steward status data is available.</div>
-              </article>
-            </div>
-          </section>
-
-          <section class="table-card" aria-labelledby="steward-performance-heading">
-            <div class="card-heading">
-              <div>
-                <h3 id="steward-performance-heading">Steward performance</h3>
-                <p>Compare every Steward; select a column heading to sort</p>
-              </div>
-              <span class="table-count">{{ analytics.stewards.length }} Stewards</span>
-            </div>
-            <div v-if="analytics.stewards.length" class="table-scroll">
-              <table>
-                <caption class="sr-only">Sortable performance statistics for all KliveAgent Stewards</caption>
-                <thead>
-                  <tr>
-                    <th
-                      v-for="column in stewardColumns"
-                      :key="column.key"
-                      scope="col"
-                      :class="{ numeric: column.numeric }"
-                      :aria-sort="stewardAriaSort(column.key)"
-                    >
-                      <button type="button" class="sort-button" @click="sortStewards(column.key)">
-                        {{ column.label }}
-                        <span class="sort-indicator" aria-hidden="true">{{ stewardSortIndicator(column.key) }}</span>
-                      </button>
-                    </th>
-                  </tr>
-                </thead>
+      <div>
+        <button type="button" class="dch-fold" :aria-expanded="showAll" data-testid="analytics-all" @click="showAll = !showAll">All the figures<DemiurgeIcon name="chevron-down" /></button>
+        <div v-if="showAll" class="dch-all">
+          <section v-if="isAllStewards" aria-labelledby="steward-performance-heading">
+            <header class="dch-head"><h3 id="steward-performance-heading">Every Steward</h3><span>{{ analytics.stewards.length }}</span></header>
+            <div v-if="analytics.stewards.length" class="dch-scroll">
+              <table class="dch-table">
+                <caption>Every Steward, sortable by any column</caption>
+                <thead><tr>
+                  <th v-for="column in stewardColumns" :key="column.key" scope="col" :class="{ num: column.numeric }" :aria-sort="stewardAriaSort(column.key)">
+                    <button type="button" :title="column.title" @click="sortStewards(column.key)">{{ column.label }} <span aria-hidden="true">{{ stewardSortIndicator(column.key) }}</span></button>
+                  </th>
+                </tr></thead>
                 <tbody>
-                  <tr v-for="stewardRow in sortedStewards" :key="stewardRow.stewardID">
-                    <td>
-                      <NuxtLink :to="`/demiurge/${stewardRow.stewardID}`" class="steward-link">
-                        {{ stewardRow.name || '(untitled)' }}
-                      </NuxtLink>
-                      <span class="steward-date">Started {{ formatDate(stewardRow.createdAt) }}</span>
-                    </td>
-                    <td><span class="status-chip" :class="statusClass(stewardRow.status)">{{ stewardRow.status || 'Unknown' }}</span></td>
-                    <td class="numeric">
-                      {{ formatMoney(stewardRow.rangeSpendUsd) }}
-                      <span v-if="stewardRowsHavePauseAccounting" class="cell-sub">
-                        {{ formatMoney(stewardRow.averageDailySpendUsd) }} / active day
-                      </span>
-                    </td>
-                    <td class="numeric">
-                      {{ formatMoney(stewardRow.tokenSpendUsd) }}
-                      <span class="cell-sub">{{ formatPct(stewardRow.budgetUsedPct) }} used</span>
-                    </td>
-                    <td class="numeric">
-                      {{ formatMoney(stewardRow.moneySpendUsd) }}
-                      <span class="cell-sub">{{ formatPct(stewardRow.moneyBudgetUsedPct) }} of {{ formatMoney(stewardRow.moneyBudgetUsd) }}</span>
-                    </td>
-                    <td class="numeric">{{ formatCount(stewardRow.rangeTokens) }}</td>
-                    <td class="numeric">{{ formatCount(stewardRow.wakes) }}</td>
-                    <td class="numeric">{{ formatPct(stewardRow.successRate) }}</td>
-                    <td v-if="stewardRowsHavePauseAccounting" class="numeric">
-                      {{ formatPct(stewardRow.rangeAvailabilityPct) }}
-                      <span class="cell-sub">{{ formatLongDuration(stewardRow.rangePausedDurationMs) }} paused</span>
-                    </td>
-                    <td class="numeric">
-                      {{ formatCount(stewardRow.activeAgents) }}
-                      <span class="cell-sub">{{ formatCount(stewardRow.rosterAgents) }} assigned</span>
-                    </td>
-                    <td class="numeric">{{ formatDateTime(stewardRow.lastActivityAt) }}</td>
+                  <tr v-for="row in sortedStewards" :key="row.stewardID" @contextmenu="stewardMenu($event, row)">
+                    <td><NuxtLink :to="`/demiurge/${row.stewardID}`">{{ row.name || 'Untitled' }}</NuxtLink><small>since {{ formatDate(row.createdAt) }}</small></td>
+                    <td>{{ statusWord(row.status) }}</td>
+                    <td class="num">{{ formatMoney(row.rangeSpendUsd) }}<small v-if="stewardRowsHavePauseAccounting">{{ formatMoney(row.averageDailySpendUsd) }} a working day</small></td>
+                    <td class="num">{{ formatMoney(row.tokenSpendUsd) }}<small>{{ budgetNote(row.budgetUsedPct, row.budgetUsd) }}</small></td>
+                    <td class="num">{{ formatMoney(row.moneySpendUsd) }}<small>{{ budgetNote(row.moneyBudgetUsedPct, row.moneyBudgetUsd) }}</small></td>
+                    <td class="num">{{ formatCount(row.rangeTokens) }}</td>
+                    <td class="num">{{ formatCount(row.wakes) }}</td>
+                    <td class="num">{{ formatPct(row.successRate) }}</td>
+                    <td v-if="stewardRowsHavePauseAccounting" class="num">{{ formatPct(row.rangeAvailabilityPct) }}<small>{{ formatLongDuration(row.rangePausedDurationMs) }} paused</small></td>
+                    <td class="num">{{ formatCount(row.activeAgents) }}<small>of {{ formatCount(row.rosterAgents) }}</small></td>
+                    <td class="num">{{ formatDateTime(row.lastActivityAt) }}</td>
                   </tr>
                 </tbody>
               </table>
             </div>
-            <div v-else class="chart-empty">No Stewards were returned for this range.</div>
+            <p v-else class="dch-note">No Stewards were returned for this time.</p>
           </section>
-        </template>
 
-        <section v-else class="table-card" aria-labelledby="agent-performance-heading">
-          <div class="card-heading">
-            <div>
-              <h3 id="agent-performance-heading">Agent performance</h3>
-              <p>Work, reliability, and spend attributed to each Steward agent</p>
+          <section v-else aria-labelledby="agent-performance-heading">
+            <header class="dch-head"><h3 id="agent-performance-heading">Every agent</h3><span>{{ analytics.agents.length }}</span></header>
+            <div v-if="analytics.agents.length" class="dch-scroll">
+              <table class="dch-table">
+                <caption>What each agent of this Steward did</caption>
+                <thead><tr>
+                  <th scope="col">Agent</th><th scope="col" class="num">Turns</th><th scope="col" class="num">Finished</th><th scope="col" class="num">Tokens</th><th scope="col" class="num">Spent</th>
+                  <th scope="col" class="num" title="Tool calls">Actions</th><th scope="col" class="num" title="Productive actions">Moved work on</th><th scope="col" class="num">Usual turn</th>
+                </tr></thead>
+                <tbody>
+                  <tr v-for="agent in sortedAgents" :key="agent.agentID">
+                    <td>{{ agent.label || agentName(agent.agentID) }}</td>
+                    <td class="num">{{ formatCount(agent.wakes) }}</td>
+                    <td class="num">{{ formatPct(agent.successRate) }}</td>
+                    <td class="num">{{ formatCount(agent.tokens) }}</td>
+                    <td class="num">{{ formatMoney(agent.costUsd) }}</td>
+                    <td class="num">{{ formatCount(agent.toolCalls) }}</td>
+                    <td class="num">{{ formatCount(agent.productiveActions) }}</td>
+                    <td class="num">{{ formatCompactDuration(agent.avgDurationMs) }}</td>
+                  </tr>
+                </tbody>
+              </table>
             </div>
-            <span class="table-count">{{ analytics.agents.length }} agents</span>
-          </div>
-          <div v-if="analytics.agents.length" class="table-scroll">
-            <table>
-              <caption class="sr-only">Agent performance for this Steward</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Agent</th>
-                  <th scope="col" class="numeric">Wakes</th>
-                  <th scope="col" class="numeric">Success</th>
-                  <th scope="col" class="numeric">Tokens</th>
-                  <th scope="col" class="numeric">Spend</th>
-                  <th scope="col" class="numeric">Tools</th>
-                  <th scope="col" class="numeric">Productive actions</th>
-                  <th scope="col" class="numeric">Avg duration</th>
-                </tr>
-              </thead>
+            <p v-else class="dch-note">No agent's work was recorded in this time.</p>
+          </section>
+
+          <section aria-labelledby="analytics-summary-heading">
+            <header class="dch-head"><h3 id="analytics-summary-heading">Totals</h3><span>{{ analytics.range.label || activeRangeLabel }}</span></header>
+            <dl class="dch-facts"><div v-for="m in metricCards" :key="m.label" :title="m.term"><dt>{{ m.label }}</dt><dd>{{ m.value }}</dd><dd v-if="m.detail">{{ m.detail }}</dd></div></dl>
+          </section>
+
+          <section v-if="analytics.eventTypes.length" aria-label="Everything that happened">
+            <header class="dch-head"><h3 title="Event types, most frequent first">Everything that happened</h3><span>{{ formatCount(summary.events) }}</span></header>
+            <dl class="dch-facts"><div v-for="e in analytics.eventTypes" :key="e.key"><dt>{{ plainWords(e.label || e.key) }}</dt><dd>{{ formatCount(e.count) }}</dd></div></dl>
+          </section>
+
+          <section aria-labelledby="prompt-cache-heading">
+            <header class="dch-head">
+              <h3 id="prompt-cache-heading" title="OpenRouter prompt-cache verification: cached_tokens / prompt_tokens as the provider reports them, from Demiurge requests only. Whole-answer caching is switched off so it cannot give a false result.">Reused context</h3>
+              <span :title="promptCache.verdict">{{ cacheStatusLabel }}<template v-if="promptCache.lastMeasuredAt">, last measured {{ formatDateTime(promptCache.lastMeasuredAt) }}</template></span>
+            </header>
+            <p v-if="promptCache.verdict" class="dch-note" style="margin-bottom: 16px">{{ promptCache.verdict }}</p>
+            <dl v-if="promptCache.status !== 'no-data'" class="dch-facts"><div v-for="m in cacheMetricCards" :key="m.label" :title="m.term"><dt>{{ m.label }}</dt><dd>{{ m.value }}</dd><dd>{{ m.detail }}</dd></div></dl>
+          </section>
+
+          <section v-if="promptCache.measuredRequests > 0" aria-label="Checks on reused context">
+            <header class="dch-head"><h3 title="Verification gate: what must hold before the reuse figures are trusted, plus the separate whole-prompt goal">Checks on reuse</h3></header>
+            <ul class="dch-checks"><li v-for="c in cacheChecks" :key="c.label" :data-met="c.met || undefined" :title="c.title"><DemiurgeIcon :name="c.met ? 'check' : 'clock'" />{{ c.label }}<b>{{ c.value }}</b></li></ul>
+          </section>
+
+          <section v-if="promptCache.breakdown.length" aria-label="Reuse by model">
+            <header class="dch-head"><h3 title="Shows when calls moved to another provider, or one model reuses less than the rest">Reuse by model</h3></header>
+            <div class="dch-scroll"><table class="dch-table">
+              <thead><tr>
+                <th scope="col">Model</th><th scope="col">Provider</th><th scope="col">Used for</th><th scope="col" class="num">Calls</th><th scope="col" class="num" title="Prompt tokens">Sent</th>
+                <th scope="col" class="num" title="Cached tokens">Reused</th><th scope="col" class="num" title="Uncached tokens">Read fresh</th><th scope="col" class="num" title="Cache hit rate">Share reused</th><th scope="col" class="num" title="Zero-hit requests">Reused nothing</th>
+                <th scope="col" class="num">Usual call</th><th scope="col" class="num" title="Time in our own queue">Queue</th><th scope="col" class="num" title="Time at the provider">Provider</th>
+              </tr></thead>
               <tbody>
-                <tr v-for="agent in sortedAgents" :key="agent.agentID">
-                  <td>
-                    <span class="agent-name">{{ agent.label || agent.agentID }}</span>
-                    <span class="agent-id">{{ agent.agentID }}</span>
-                  </td>
-                  <td class="numeric">{{ formatCount(agent.wakes) }}</td>
-                  <td class="numeric">{{ formatPct(agent.successRate) }}</td>
-                  <td class="numeric">{{ formatCount(agent.tokens) }}</td>
-                  <td class="numeric">{{ formatMoney(agent.costUsd) }}</td>
-                  <td class="numeric">{{ formatCount(agent.toolCalls) }}</td>
-                  <td class="numeric">{{ formatCount(agent.productiveActions) }}</td>
-                  <td class="numeric">{{ formatDuration(agent.avgDurationMs) }}</td>
+                <tr v-for="item in promptCache.breakdown" :key="item.key">
+                  <td :title="item.model">{{ modelName(item.model) }}</td><td>{{ item.provider }}</td><td>{{ plainWords(item.source) }}</td>
+                  <td class="num">{{ formatCount(item.requests) }}</td><td class="num">{{ formatCount(item.promptTokens) }}</td><td class="num">{{ formatCount(item.cachedTokens) }}</td><td class="num">{{ formatCount(item.uncachedTokens) }}</td>
+                  <td class="num">{{ formatPct(item.cacheHitRatePct) }}</td><td class="num">{{ formatPct(item.zeroHitRatePct) }}</td><td class="num">{{ formatCompactDuration(item.averageRequestDurationMs) }}</td>
+                  <td class="num">{{ item.latencyBreakdownRequests ? formatCompactDuration(item.averageQueueDurationMs) : '—' }}</td><td class="num">{{ item.latencyBreakdownRequests ? formatCompactDuration(item.averageProviderDurationMs) : '—' }}</td>
                 </tr>
               </tbody>
-            </table>
-          </div>
-          <div v-else class="chart-empty">No agent-level activity was attributed in this range.</div>
-        </section>
+            </table></div>
+          </section>
+
+          <section v-if="promptCache.recent.length" aria-label="Latest calls">
+            <header class="dch-head"><h3 title="The provider's own counts for each call, with our queue and network time">Latest calls</h3><span>{{ promptCache.recent.length }}</span></header>
+            <div class="dch-scroll"><table class="dch-table">
+              <thead><tr>
+                <th scope="col">When</th><th scope="col">Agent</th><th scope="col">Model</th><th scope="col">Provider</th><th scope="col" class="num">Sent</th><th scope="col" class="num">Reused</th><th scope="col" class="num">Read fresh</th><th scope="col" class="num">Share reused</th>
+                <th scope="col" class="num" title="Cache write tokens">Saved for reuse</th><th scope="col" class="num">Took</th><th scope="col" class="num">Queue</th><th scope="col" class="num">Provider</th><th scope="col">Notes</th><th scope="col"><span class="dmx-sr">Copy</span></th>
+              </tr></thead>
+              <tbody>
+                <tr v-for="sample in promptCache.recent" :key="`${sample.generationID || sample.occurredAt}-${sample.agentID}-${sample.turnIndex}`">
+                  <td>{{ formatDateTime(sample.occurredAt) }}</td><td>{{ agentName(sample.agentID) }}<small>{{ sampleSteward(sample.stewardID) }}call {{ sample.turnIndex || '?' }} of its turn</small></td>
+                  <td :title="sample.model">{{ modelName(sample.model) }}</td><td>{{ sample.routedProvider || 'Not told' }}</td>
+                  <td class="num">{{ formatCount(sample.promptTokens) }}</td><td class="num">{{ formatCount(sample.cachedTokens) }}</td><td class="num">{{ formatCount(sample.uncachedTokens) }}</td><td class="num">{{ formatPct(sample.cacheHitRatePct) }}</td>
+                  <td class="num">{{ formatCount(sample.cacheWriteTokens) }}</td><td class="num">{{ formatCompactDuration(sample.requestDurationMs) }}</td>
+                  <td class="num">{{ sample.latencyBreakdownAvailable ? formatCompactDuration(sample.queueDurationMs) : '—' }}</td><td class="num">{{ sample.latencyBreakdownAvailable ? formatCompactDuration(sample.providerDurationMs) : '—' }}</td>
+                  <td>{{ sampleNotes(sample) }}</td>
+                  <td><button v-if="sample.generationID" type="button" title="Copy the provider's reference for this call" @click="copyText(sample.generationID)"><DemiurgeIcon name="copy" /></button></td>
+                </tr>
+              </tbody>
+            </table></div>
+          </section>
+
+          <p v-if="coverageNote || coverageStats.length" class="dch-note">{{ [coverageNote, ...coverageStats].filter(Boolean).join(' · ') }}</p>
+        </div>
+      </div>
     </template>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import Chart from 'chart.js/auto';
-import ExecutionTrends from './ExecutionTrends.vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import type Chart from 'chart.js/auto';
+import { NuxtLink } from '#components';
+import ExecutionTrends, { DCH, dchDraw, dchLabels, type DchSet } from './ExecutionTrends.vue';
+import DemiurgeFace from './Face.vue';
+import DemiurgeFigures from './Figures.vue';
+import DemiurgeIcon from './Icon.vue';
+import { useDmxMenu, type DmxMenuItem } from '~/composables/useDemiurgeMenu';
 import { RequestGETFromKliveAPI } from '~/scripts/APIInterface';
+import { countText, dmUsd, isUnlimited } from '~/scripts/demiurgeConsole';
+import type { DmFigure } from '~/scripts/demiurgeMap';
 
 type RangeKey = '1h' | '6h' | '24h' | '7d' | '30d' | '90d' | '365d' | 'all' | 'custom';
 type ExecutionMetrics = NonNullable<InstanceType<typeof ExecutionTrends>['$props']['execution']>;
@@ -1001,7 +556,8 @@ interface MetricCard {
   label: string;
   value: string;
   detail?: string;
-  tone?: 'green' | 'blue' | 'amber' | 'purple';
+  /** The precise name of the figure, for the tooltip. */
+  term?: string;
 }
 
 const props = withDefaults(defineProps<{
@@ -1017,23 +573,19 @@ const props = withDefaults(defineProps<{
 // The Demiurge console's Analytics page writes its one-line verdict from the same payload.
 const emit = defineEmits<{ (e: 'loaded', payload: any): void }>();
 
-// Figures with nothing to say (zero, "—", "No forecast") fold away until asked for; the page
-// leads with the ones that carry information.
-const showAllMetrics = ref(false);
-const EMPTY_VALUE = /^(?:US\$|\$)?0(?:\.0+)?%?$|^—$|^-$|^No\b|^Not\b/i;
-const metricIsEmpty = (metric: { value: string }) => EMPTY_VALUE.test(String(metric.value ?? '').trim());
-const showCacheDetail = ref(false);
+/** The tables and every last figure, folded away until asked for. */
+const showAll = ref(false);
 
 const rangeOptions: Array<{ key: RangeKey; label: string; shortLabel: string }> = [
-  { key: '1h', label: 'Last hour', shortLabel: '1H' },
-  { key: '6h', label: 'Last 6 hours', shortLabel: '6H' },
-  { key: '24h', label: 'Last 24 hours', shortLabel: '24H' },
-  { key: 'custom', label: 'Custom range', shortLabel: 'Custom' },
-  { key: '7d', label: 'Last 7 days', shortLabel: '7D' },
-  { key: '30d', label: 'Last 30 days', shortLabel: '30D' },
-  { key: '90d', label: 'Last 90 days', shortLabel: '90D' },
-  { key: '365d', label: 'Last year', shortLabel: '1Y' },
+  { key: '1h', label: 'Last hour', shortLabel: '1h' },
+  { key: '6h', label: 'Last 6 hours', shortLabel: '6h' },
+  { key: '24h', label: 'Last 24 hours', shortLabel: '24h' },
+  { key: '7d', label: 'Last 7 days', shortLabel: '7d' },
+  { key: '30d', label: 'Last 30 days', shortLabel: '30d' },
+  { key: '90d', label: 'Last 90 days', shortLabel: '90d' },
+  { key: '365d', label: 'Last year', shortLabel: '1y' },
   { key: 'all', label: 'All time', shortLabel: 'All' },
+  { key: 'custom', label: 'Custom range', shortLabel: 'Custom' },
 ];
 
 const isAllStewards = computed(() => props.allStewards);
@@ -1065,18 +617,8 @@ function scheduleRetry(ms: number) {
   }, ms);
 }
 
-const spendCanvas = ref<HTMLCanvasElement | null>(null);
-const tokenMixCanvas = ref<HTMLCanvasElement | null>(null);
-const activityCanvas = ref<HTMLCanvasElement | null>(null);
-const availabilityTimelineCanvas = ref<HTMLCanvasElement | null>(null);
-const availabilityMixCanvas = ref<HTMLCanvasElement | null>(null);
-const outcomesCanvas = ref<HTMLCanvasElement | null>(null);
-const modelsCanvas = ref<HTMLCanvasElement | null>(null);
-const eventTypesCanvas = ref<HTMLCanvasElement | null>(null);
-const budgetCanvas = ref<HTMLCanvasElement | null>(null);
-const stewardSpendCanvas = ref<HTMLCanvasElement | null>(null);
-const statusesCanvas = ref<HTMLCanvasElement | null>(null);
-const promptCacheCanvas = ref<HTMLCanvasElement | null>(null);
+const canvases: Record<string, HTMLCanvasElement | null> = {};
+function setCanvas(key: string, el: unknown) { canvases[key] = el instanceof HTMLCanvasElement ? el : null; }
 let charts: Chart[] = [];
 
 const EMPTY_SUMMARY: AnalyticsSummary = {
@@ -1161,89 +703,41 @@ const EMPTY_PROMPT_CACHE: PromptCacheAnalytics = {
 const summary = computed<AnalyticsSummary>(() => analytics.value?.summary ?? EMPTY_SUMMARY);
 const promptCache = computed<PromptCacheAnalytics>(() => analytics.value?.promptCache ?? EMPTY_PROMPT_CACHE);
 const cacheStatusLabel = computed(() => ({
-  'no-data': 'No data',
-  warming: 'Collecting evidence',
-  healthy: 'Prefix cache verified',
-  degraded: 'Do not switch',
+  'no-data': 'Nothing measured yet',
+  warming: 'Still measuring',
+  healthy: 'Working as it should',
+  degraded: 'Reusing less than it should',
 }[promptCache.value.status] ?? promptCache.value.status));
 
-const cacheMetricCards = computed(() => {
-  const value = promptCache.value;
+/** `term` is the precise name of the figure, shown when the pointer rests on it. */
+const cacheMetricCards = computed<MetricCard[]>(() => {
+  const v = promptCache.value;
   return [
-    {
-      label: 'Weighted cache hit',
-      value: formatPct(value.cacheHitRatePct),
-      detail: `${formatCount(value.cachedTokens)} of ${formatCount(value.promptTokens)} prompt tokens`,
-    },
-    {
-      label: 'Reusable-prefix efficiency',
-      value: formatPct(value.reusablePrefixEfficiencyPct),
-      detail: `${formatCount(value.reusedPrefixTokens)} of ${formatCount(value.reusablePrefixTokens)} reusable · ${formatCount(value.reusablePrefixSamples)} comparisons`,
-    },
-    {
-      label: '99.7% raw target gap',
-      value: value.meetsCacheHitTarget ? 'Met' : formatCount(value.excessUncachedTokens),
-      detail: value.meetsCacheHitTarget
-        ? `${formatCount(value.uncachedTokens)} uncached within ${formatCount(value.targetUncachedTokenBudget)} allowance`
-        : `uncached tokens above the ${formatCount(value.targetUncachedTokenBudget)} allowance`,
-    },
-    {
-      label: 'Uncached prefill',
-      value: formatCount(value.uncachedTokens),
-      detail: `${formatCount(value.averageUncachedTokens)} average / request`,
-    },
-    {
-      label: 'Zero-hit requests',
-      value: formatPct(value.zeroHitRatePct),
-      detail: `${formatCount(value.zeroHitRequests)} of ${formatCount(value.measuredRequests)} measured`,
-    },
-    {
-      label: 'Continuation hit',
-      value: formatPct(value.continuationHitRatePct),
-      detail: `${formatCount(value.continuationRequests)} continuation turns`,
-    },
-    {
-      label: 'First-turn hit',
-      value: formatPct(value.firstTurnHitRatePct),
-      detail: `${formatCount(value.firstTurnRequests)} wake-opening turns`,
-    },
-    {
-      label: 'Provider stability',
-      value: formatPct(value.providerStabilityPct),
-      detail: `${formatCount(value.providerSwitches)} switches · ${formatPct(value.routedProviderCoveragePct)} route coverage`,
-    },
-    {
-      label: 'Telemetry coverage',
-      value: formatPct(value.telemetryCoveragePct),
-      detail: `${formatCount(value.measuredRequests)} of ${formatCount(value.requests)} eligible requests`,
-    },
-    {
-      label: 'Average latency',
-      value: formatCompactDuration(value.averageRequestDurationMs),
-      detail: value.latencyBreakdownRequests > 0
-        ? `${formatCompactDuration(value.averageQueueDurationMs)} queue · ${formatCompactDuration(value.averageProviderDurationMs)} provider · ${formatPct(value.latencyBreakdownCoveragePct)} split coverage`
-        : 'Queue/provider split awaiting fresh samples',
-    },
-    {
-      label: 'Cache writes',
-      value: formatCount(value.cacheWriteTokens),
-      detail: 'May be zero for automatic provider caches',
-    },
-    {
-      label: 'Compaction rate',
-      value: formatPct(value.compactionRatePct),
-      detail: `${formatCount(value.compactedRequests)} rewritten contexts`,
-    },
-    {
-      label: 'Response-cache hits',
-      value: formatCount(value.responseCacheHits),
-      detail: 'Must stay at zero during this test',
-    },
-    {
-      label: 'Measurement window',
-      value: value.measurementStartedAt ? formatDate(value.measurementStartedAt) : 'Not started',
-      detail: value.telemetryVersion,
-    },
+    { label: 'Reused', term: 'Weighted cache hit rate', value: formatPct(v.cacheHitRatePct), detail: `${formatCount(v.cachedTokens)} of ${formatCount(v.promptTokens)} tokens sent` },
+    { label: 'Of what could be reused', term: 'Reusable-prefix efficiency: the part that could be reused, against the call before it', value: formatPct(v.reusablePrefixEfficiencyPct), detail: `${formatCount(v.reusedPrefixTokens)} of ${formatCount(v.reusablePrefixTokens)}, over ${formatCount(v.reusablePrefixSamples)} comparisons` },
+    { label: `Short of the ${numeric(v.targetCacheHitRatePct) || 99.7}% goal by`, term: 'Raw cache-hit target gap, in uncached tokens', value: v.meetsCacheHitTarget ? 'Met' : formatCount(v.excessUncachedTokens), detail: v.meetsCacheHitTarget ? `${formatCount(v.uncachedTokens)} read fresh, ${formatCount(v.targetUncachedTokenBudget)} allowed` : `tokens above the ${formatCount(v.targetUncachedTokenBudget)} allowed` },
+    { label: 'Read fresh', term: 'Uncached prefill tokens', value: formatCount(v.uncachedTokens), detail: `${formatCount(v.averageUncachedTokens)} in a usual call` },
+    { label: 'Calls that reused nothing', term: 'Zero-hit requests', value: formatPct(v.zeroHitRatePct), detail: `${formatCount(v.zeroHitRequests)} of ${formatCount(v.measuredRequests)}` },
+    { label: 'Reused within a turn', term: 'Continuation hit rate', value: formatPct(v.continuationHitRatePct), detail: `${formatCount(v.continuationRequests)} calls` },
+    { label: 'Reused as a turn starts', term: 'First-turn hit rate', value: formatPct(v.firstTurnHitRatePct), detail: `${formatCount(v.firstTurnRequests)} calls` },
+    { label: 'Stayed with one provider', term: 'Provider stability, and how often the provider was reported at all', value: formatPct(v.providerStabilityPct), detail: `${formatCount(v.providerSwitches)} switches, known for ${formatPct(v.routedProviderCoveragePct)} of calls` },
+    { label: 'Calls measured', term: 'Telemetry coverage', value: formatPct(v.telemetryCoveragePct), detail: `${formatCount(v.measuredRequests)} of ${formatCount(v.requests)}` },
+    { label: 'Usual call', term: 'Average latency', value: formatCompactDuration(v.averageRequestDurationMs), detail: v.latencyBreakdownRequests > 0 ? `${formatCompactDuration(v.averageQueueDurationMs)} in our queue, ${formatCompactDuration(v.averageProviderDurationMs)} at the provider (split known for ${formatPct(v.latencyBreakdownCoveragePct)})` : 'queue and provider time not split yet' },
+    { label: 'Saved for reuse', term: 'Cache write tokens. Can be zero where the provider caches on its own.', value: formatCount(v.cacheWriteTokens), detail: 'tokens' },
+    { label: 'Contexts shortened', term: 'Compaction rate', value: formatPct(v.compactionRatePct), detail: `${formatCount(v.compactedRequests)} calls` },
+    { label: 'Whole answers reused', term: 'Response-cache hits. Must stay at zero.', value: formatCount(v.responseCacheHits), detail: 'should stay at zero' },
+    { label: 'Measured since', term: `Measurement window${v.telemetryVersion ? `, telemetry ${v.telemetryVersion}` : ''}`, value: v.measurementStartedAt ? formatDate(v.measurementStartedAt) : 'Not started', detail: '' },
+  ];
+});
+const cacheChecks = computed(() => {
+  const v = promptCache.value;
+  return [
+    { label: 'Enough calls to judge', met: v.measuredRequests >= 20 && v.promptTokens >= 1_000_000 && v.reusablePrefixSamples >= 10, value: `${formatCount(v.measuredRequests)} calls, ${formatCount(v.reusablePrefixSamples)} comparable`, title: 'Clean sample: 20 requests, 1M prompt tokens, 10 comparisons' },
+    { label: `Reuses at least ${formatPct(v.targetReusablePrefixEfficiencyPct)} of what it could`, met: v.meetsReusablePrefixTarget, value: formatPct(v.reusablePrefixEfficiencyPct), title: 'Reusable-prefix efficiency' },
+    { label: 'Provider known, and the same one, 95% of the time', met: v.routedProviderCoveragePct >= 95 && v.providerStabilityPct >= 95, value: `${formatPct(v.routedProviderCoveragePct)} and ${formatPct(v.providerStabilityPct)}`, title: 'Provider route coverage and stability' },
+    { label: 'At least 95% of calls measured', met: v.telemetryCoveragePct >= 95, value: formatPct(v.telemetryCoveragePct), title: 'Telemetry coverage' },
+    { label: 'No whole answers reused', met: v.responseCacheHits === 0, value: formatCount(v.responseCacheHits), title: 'Response-cache hits' },
+    { label: `Goal: ${formatPct(v.targetCacheHitRatePct)} of everything sent`, met: v.meetsCacheHitTarget, value: formatPct(v.cacheHitRatePct), title: 'Whole-prompt stretch target' },
   ];
 });
 const activeRangeLabel = computed(() =>
@@ -1265,10 +759,10 @@ const pauseSummaryDetail = computed(() => {
   const value = summary.value;
   const pauses = numeric(value.pauseCount);
   return [
-    `${formatLongDuration(value.rangeActiveDurationMs)} operating`,
+    `${formatLongDuration(value.rangeActiveDurationMs)} running`,
     `${formatLongDuration(value.rangePausedDurationMs)} paused`,
     numeric(value.rangeInactiveDurationMs) > 0
-      ? `${formatLongDuration(value.rangeInactiveDurationMs)} inactive`
+      ? `${formatLongDuration(value.rangeInactiveDurationMs)} not running`
       : '',
     `${formatCount(pauses)} ${pauses === 1 ? 'pause' : 'pauses'}`,
     value.currentPauseStartedAt
@@ -1276,187 +770,21 @@ const pauseSummaryDetail = computed(() => {
         ? `earliest current pause ${formatDateTime(value.currentPauseStartedAt)}`
         : `paused since ${formatDateTime(value.currentPauseStartedAt)}`
       : '',
-  ].filter(Boolean).join(' · ');
+  ].filter(Boolean).join(', ');
 });
 
 const emptyStateMessage = computed(() => {
-  const rangeLabel = analytics.value?.range.label || activeRangeLabel.value;
   if (hasPauseAccounting.value && numeric(summary.value.rangePausedDurationMs) > 0) {
     const entirelyPaused = numeric(summary.value.rangeActiveDurationMs) <= 0
       && numeric(summary.value.rangeInactiveDurationMs) <= 0;
     if (isAllStewards.value) {
-      return `There is no recorded execution activity for ${rangeLabel}. The fleet availability view below includes ${formatLongDuration(summary.value.rangePausedDurationMs)} of paused Steward-time.`;
+      return `No agent ran. Stewards were paused for ${formatLongDuration(summary.value.rangePausedDurationMs)} in total.`;
     }
     return entirelyPaused
-      ? `${rangeLabel} contains no execution activity because the Steward was paused for the tracked range. Its paused time is shown below.`
-      : `There is no recorded execution activity for ${rangeLabel}. This view includes ${formatLongDuration(summary.value.rangePausedDurationMs)} of paused time.`;
+      ? 'The Steward was paused the whole time.'
+      : `The Steward was paused for ${formatLongDuration(summary.value.rangePausedDurationMs)} of it.`;
   }
-  return `There is not enough recorded activity to draw activity charts for ${rangeLabel}. Try a longer range or return after the Steward has completed a wake.`;
-});
-
-const scopeSubtitle = computed(() => {
-  if (isAllStewards.value) return 'A single view of spend, throughput, reliability, and budget health across every Steward.';
-  const name = analytics.value?.steward?.name;
-  return name
-    ? `Spend, token usage, activity, and agent performance for ${name}.`
-    : 'Spend, token usage, activity, and agent performance for this Steward.';
-});
-
-const metricCards = computed<MetricCard[]>(() => {
-  const value = summary.value;
-  const forecast = analytics.value?.budget;
-  const rate = isAllStewards.value
-    ? forecast?.currentActiveDailySpendUsd ?? forecast?.averageDailySpendUsd
-    : forecast?.averageDailySpendUsd;
-  const calendarRate = forecast?.calendarAverageDailySpendUsd;
-  let runwayDetail = `${formatMoney(rate)} average / active day`;
-  if (isAllStewards.value && forecast?.currentlyActive === false) {
-    runwayDetail = forecast.currentlyPaused
-      ? 'Fleet burn paused · no Stewards currently running'
-      : 'No Stewards currently running';
-  } else if (!isAllStewards.value && forecast?.currentlyPaused) {
-    runwayDetail = `Calendar forecast on hold · ${formatMoney(rate)} / active day`;
-  } else if (!isAllStewards.value && forecast?.currentlyActive === false) {
-    runwayDetail = `Calendar forecast unavailable while inactive · ${formatMoney(rate)} / active day`;
-  } else if (forecast?.estimatedExhaustionAt) {
-    runwayDetail = `At active-time pace · ${formatDate(forecast.estimatedExhaustionAt)}`;
-  } else if (hasPauseAccounting.value && numeric(calendarRate) !== numeric(rate)) {
-    runwayDetail = `${formatMoney(rate)} / active day · ${formatMoney(calendarRate)} / calendar day`;
-  }
-
-  const shared: MetricCard[] = [
-    {
-      label: 'Token spend in range',
-      value: formatMoney(value.rangeSpendUsd),
-      detail: `${formatMoney(value.lifetimeSpendUsd)} lifetime token spend`,
-      tone: 'green',
-    },
-    {
-      label: 'Real-money spend',
-      value: formatMoney(value.lifetimeMoneySpendUsd),
-      detail: `${formatMoney(value.rangeMoneySpendUsd)} in range · ${formatMoney(value.remainingMoneyBudgetUsd)} remaining`,
-      tone: 'amber',
-    },
-    {
-      label: 'Tokens in range',
-      value: formatCount(value.rangeTokens),
-      detail: `${formatCount(value.lifetimeTokens)} lifetime`,
-      tone: 'blue',
-    },
-    {
-      label: 'Wake cycles',
-      value: formatCount(value.wakes),
-      detail: `${formatPct(value.successRate)} successful`,
-    },
-    {
-      label: 'Average cost / wake',
-      value: formatMoney(value.avgCostPerWake),
-      detail: formatDuration(value.avgWakeDurationMs),
-    },
-    {
-      label: 'Events',
-      value: formatCount(value.events),
-      detail: `${formatCount(value.activeDays)} event days`,
-    },
-    {
-      label: 'Tool calls',
-      value: formatCount(value.tools),
-      detail: `${formatCount(value.productiveActions)} productive actions`,
-      tone: 'purple',
-    },
-    {
-      label: 'Estimated active runway',
-      value: formatRunway(forecast?.estimatedDaysRemaining),
-      detail: runwayDetail,
-      tone: 'amber',
-    },
-  ];
-
-  if (hasPauseAccounting.value) {
-    shared.splice(6, 0, {
-      label: isAllStewards.value ? 'Fleet availability' : 'Range availability',
-      value: formatPct(value.rangeAvailabilityPct),
-      detail: `${formatLongDuration(value.rangePausedDurationMs)} paused · ${formatCount(value.pauseCount)} pauses`,
-      tone: numeric(value.rangeAvailabilityPct) < 100 || numeric(value.rangeInactiveDurationMs) > 0
-        ? 'amber'
-        : 'green',
-    });
-  }
-
-  if (isAllStewards.value) {
-    return [
-      ...shared,
-      {
-        label: 'Fleet budget',
-        value: formatMoney(value.totalBudgetUsd),
-        detail: `${formatPct(value.budgetUsedPct)} used`,
-        tone: 'amber',
-      },
-      {
-        label: 'Budget remaining',
-        value: formatMoney(value.remainingBudgetUsd),
-        detail: `${formatMoney(value.lifetimeSpendUsd)} spent`,
-      },
-      {
-        label: 'Demiurge',
-        value: formatCount(value.stewardCount),
-        detail: `${formatCount(value.activeStewards)} running · ${formatCount(value.pausedStewards)} paused`,
-        tone: 'green',
-      },
-      {
-        label: 'Running agents',
-        value: formatCount(value.activeAgents),
-        detail: `${formatCount(value.rosterAgents)} assigned across the fleet`,
-      },
-      {
-        label: 'Artifacts',
-        value: formatCount(value.artifacts),
-        detail: `${formatCount(value.councils)} councils`,
-      },
-      {
-        label: 'Council spend in range',
-        value: formatMoney(value.councilSpendUsd),
-        detail: 'Included in attributed range spend',
-      },
-    ];
-  }
-
-  return [
-    ...shared,
-    {
-      label: 'Token budget',
-      value: formatMoney(value.tokenBudgetUsd),
-      detail: `${formatPct(value.budgetUsedPct)} used`,
-      tone: 'amber',
-    },
-    {
-      label: 'Budget remaining',
-      value: formatMoney(value.remainingBudgetUsd),
-      detail: `${formatMoney(value.lifetimeSpendUsd)} spent`,
-    },
-    {
-      label: 'Running agents',
-      value: formatCount(value.activeAgents),
-      detail: `${formatCount(value.rosterAgents)} assigned · ${analytics.value?.agents.length ?? 0} attributed`,
-      tone: 'green',
-    },
-    {
-      label: 'Artifacts',
-      value: formatCount(value.artifacts),
-      detail: 'Recorded outputs',
-    },
-    {
-      label: 'Councils in range',
-      value: formatCount(value.councils),
-      detail: `${formatMoney(value.councilSpendUsd)} attributed spend`,
-    },
-    {
-      label: 'Completion tokens',
-      value: formatCount(value.rangeCompletionTokens),
-      detail: `${formatCount(value.rangePromptTokens)} prompt in range`,
-      tone: 'blue',
-    },
-  ];
+  return 'Try a longer time, or come back once an agent has finished a turn.';
 });
 
 const hasRangeActivity = computed(() => {
@@ -1480,7 +808,232 @@ const hasRangeActivity = computed(() => {
     || analytics.value.heatmap.some(item => numeric(item.count)));
 });
 
-const hasBudgetData = computed(() => numeric(summary.value.totalBudgetUsd) > 0);
+const metricCards = computed<MetricCard[]>(() => {
+  const v = summary.value;
+  const forecast = analytics.value?.budget;
+  const rate = isAllStewards.value
+    ? forecast?.currentActiveDailySpendUsd ?? forecast?.averageDailySpendUsd
+    : forecast?.averageDailySpendUsd;
+  const calendarRate = forecast?.calendarAverageDailySpendUsd;
+  const aDay = `${formatMoney(rate)} a working day`;
+  let runwayDetail = aDay;
+  if (isAllStewards.value && forecast?.currentlyActive === false) {
+    runwayDetail = forecast.currentlyPaused ? 'spending is paused, no Steward is running' : 'no Steward is running';
+  } else if (!isAllStewards.value && forecast?.currentlyPaused) {
+    runwayDetail = `on hold while paused, ${aDay}`;
+  } else if (!isAllStewards.value && forecast?.currentlyActive === false) {
+    runwayDetail = `on hold while not running, ${aDay}`;
+  } else if (forecast?.estimatedExhaustionAt) {
+    runwayDetail = `until about ${formatDate(forecast.estimatedExhaustionAt)} at this pace`;
+  } else if (hasPauseAccounting.value && numeric(calendarRate) !== numeric(rate)) {
+    runwayDetail = `${aDay}, ${formatMoney(calendarRate)} a calendar day`;
+  }
+
+  return [
+    { label: 'Spent on models', term: 'Token spend in range', value: formatMoney(v.rangeSpendUsd), detail: `${formatMoney(v.lifetimeSpendUsd)} since the start` },
+    { label: 'Real money spent, ever', term: 'Real-money spend, lifetime', value: formatMoney(v.lifetimeMoneySpendUsd), detail: `${formatMoney(v.rangeMoneySpendUsd)} in this time, ${formatMoney(v.remainingMoneyBudgetUsd)} left` },
+    { label: 'Tokens', term: 'Tokens in range', value: formatCount(v.rangeTokens), detail: `${formatCount(v.lifetimeTokens)} since the start` },
+    { label: 'Tokens written', term: 'Completion tokens', value: formatCount(v.rangeCompletionTokens), detail: `${formatCount(v.rangePromptTokens)} sent` },
+    { label: 'Agent turns', term: 'Wake cycles', value: formatCount(v.wakes), detail: `${formatPct(v.successRate)} finished` },
+    { label: 'A usual turn', term: 'Average cost and length of a wake', value: formatMoney(v.avgCostPerWake), detail: `takes ${formatCompactDuration(v.avgWakeDurationMs)}` },
+    { label: 'Things that happened', term: 'Events', value: formatCount(v.events), detail: `on ${countText(numeric(v.activeDays), 'day')}` },
+    { label: 'Actions', term: 'Tool calls', value: formatCount(v.tools), detail: `${formatCount(v.productiveActions)} moved work on` },
+    ...(hasPauseAccounting.value ? [{ label: 'Time running', term: isAllStewards.value ? 'Fleet availability' : 'Range availability', value: formatPct(v.rangeAvailabilityPct), detail: pauseSummaryDetail.value }] : []),
+    { label: 'Budget lasts about', term: 'Estimated active runway', value: formatRunway(forecast?.estimatedDaysRemaining), detail: runwayDetail },
+    { label: 'Budget', term: 'Token budget', value: budgetText(isAllStewards.value ? v.totalBudgetUsd : v.tokenBudgetUsd), detail: `${formatPct(v.budgetUsedPct)} used` },
+    { label: 'Budget left', term: 'Budget remaining', value: budgetText(v.remainingBudgetUsd), detail: `${formatMoney(v.lifetimeSpendUsd)} spent` },
+    ...(isAllStewards.value ? [{ label: 'Stewards', value: formatCount(v.stewardCount), detail: `${formatCount(v.activeStewards)} running, ${formatCount(v.pausedStewards)} paused` }] : []),
+    { label: 'Agents running', value: formatCount(v.activeAgents), detail: `of ${formatCount(v.rosterAgents)} on the team${isAllStewards.value ? 's' : `, ${analytics.value?.agents.length ?? 0} worked in this time`}` },
+    { label: 'Things made', term: 'Artifacts', value: formatCount(v.artifacts), detail: 'since the start' },
+    { label: 'Councils', term: 'Several agents argue a decision out', value: formatCount(v.councils), detail: `${formatMoney(v.councilSpendUsd)}, counted in the spending above` },
+  ];
+});
+
+// ───────────────────────────── the page ─────────────────────────────
+
+const inRange = computed(() => {
+  const label = analytics.value?.range.label || activeRangeLabel.value;
+  return /^last/i.test(label) ? `in the ${label.toLowerCase()}` : /^all/i.test(label) ? 'since the start' : 'in the chosen time';
+});
+const spentInRange = computed(() => numeric(summary.value.rangeSpendUsd) + numeric(summary.value.rangeMoneySpendUsd));
+/** One sentence for a page that shows a single Steward; the fleet page writes its own as its title. */
+const say = computed(() => {
+  const turns = numeric(summary.value.wakes), moved = analytics.value?.execution?.productiveRate;
+  if (!turns) return `Nothing ran ${inRange.value}`;
+  return `${dmUsd(spentInRange.value)} over ${countText(turns, 'agent turn')} ${inRange.value}${moved == null ? '' : `, ${Math.round(moved)}% moved work on`}`;
+});
+
+const figures = computed<DmFigure[]>(() => {
+  const v = summary.value, s = analytics.value?.series ?? [], money = numeric(v.rangeMoneySpendUsd), cache = promptCache.value;
+  const moved = analytics.value?.execution?.productiveRate, budget = numeric(isAllStewards.value ? v.totalBudgetUsd : v.tokenBudgetUsd), used = numeric(v.budgetUsedPct);
+  const out: DmFigure[] = [
+    { label: 'Spent', value: dmUsd(spentInRange.value), sub: money > 0 ? `${dmUsd(v.rangeSpendUsd)} models, ${dmUsd(money)} other` : 'all on models', trend: s.map(p => numeric(p.spendUsd) + numeric(p.moneySpendUsd)) },
+    { label: 'Agent turns', title: 'Wake cycles', value: formatCount(v.wakes), sub: numeric(v.successRate) ? `${Math.round(numeric(v.successRate))}% finished` : 'by every agent', trend: s.map(p => numeric(p.wakes)), bars: true },
+  ];
+  if (moved != null) out.push({ label: 'Moved work on', title: 'Productive wakes', value: `${Math.round(moved)}%`, sub: 'of measured turns', trend: s.map(p => numeric(p.execution?.productiveRate)) });
+  if (numeric(v.tools)) out.push({ label: 'Actions', title: 'Tool calls', value: formatCount(v.tools), sub: `${formatCount(v.productiveActions)} moved work on`, trend: s.map(p => numeric(p.toolCalls)), bars: true });
+  if (numeric(v.rangeTokens)) out.push({ label: 'Tokens', value: formatCount(v.rangeTokens), sub: cache.measuredRequests ? `${Math.round(numeric(cache.cacheHitRatePct))}% reused` : `${formatCount(v.lifetimeTokens)} so far`, trend: s.map(p => numeric(p.totalTokens)) });
+  if (hasPauseAccounting.value && numeric(v.rangeTrackedDurationMs)) out.push({ label: 'Time running', title: pauseSummaryDetail.value, value: `${Math.round(numeric(v.rangeAvailabilityPct))}%`, sub: `${formatLongDuration(v.rangePausedDurationMs)} paused`, share: numeric(v.rangeAvailabilityPct) });
+  if (budget > 0 && !isUnlimited(budget)) out.push({ label: 'Budget used', title: `Lasts about: ${formatRunway(analytics.value?.budget?.estimatedDaysRemaining)}`, value: `${Math.round(used)}%`, sub: `${dmUsd(v.remainingBudgetUsd)} left`, share: used, low: used >= 90 });
+  if (isAllStewards.value && numeric(v.stewardCount)) out.push({ label: 'Stewards', value: formatCount(v.stewardCount), sub: `${formatCount(v.activeStewards)} running`, share: 100 * numeric(v.activeStewards) / numeric(v.stewardCount) });
+  else if (numeric(v.rosterAgents)) out.push({ label: 'Agents', value: formatCount(v.rosterAgents), sub: `${formatCount(v.activeAgents)} running`, share: 100 * numeric(v.activeAgents) / numeric(v.rosterAgents) });
+  return out;
+});
+
+interface Row { label: string; value: string; color?: string; share?: number | null; title?: string }
+interface Panel { key: string; title: string; hint: string; now: string; aria: string; rows: Row[]; draw: (canvas: HTMLCanvasElement) => Chart }
+
+const seriesLabels = (points: { date: string }[]) => dchLabels(points.map(p => p.date), analytics.value?.range.bucket);
+const partOf = (value: number, total: number) => total > 0 ? 100 * value / total : 0;
+
+const spendPanel = computed<Panel>(() => {
+  const v = summary.value, s = analytics.value?.series ?? [], money = numeric(v.rangeMoneySpendUsd), models = numeric(v.rangeSpendUsd);
+  const sets: DchSet[] = [{ label: 'On models', color: DCH.main, values: s.map(p => numeric(p.spendUsd)), fill: true }];
+  if (money > 0) sets.push({ label: 'Real money', color: DCH.good, values: s.map(p => numeric(p.moneySpendUsd)) });
+  const forecast = analytics.value?.budget;
+  return {
+    key: 'spend', title: 'Money spent', hint: 'What the models cost, and any real money paid out, in each interval, UTC', now: dmUsd(models + money),
+    aria: `Spend over time for ${analytics.value?.range.label || activeRangeLabel.value}`,
+    rows: [
+      { label: 'On models', value: dmUsd(models), color: DCH.main, share: money > 0 ? partOf(models, models + money) : null },
+      ...(money > 0 ? [{ label: 'Real money', value: dmUsd(money), color: DCH.good, share: partOf(money, models + money), title: 'Paid out of the money budget, for example for a domain' }] : []),
+      ...(numeric(v.avgCostPerWake) ? [{ label: 'A usual turn', value: formatMoney(v.avgCostPerWake), title: `Average cost of a wake. It takes ${formatCompactDuration(v.avgWakeDurationMs)}.` }] : []),
+      ...(numeric(forecast?.averageDailySpendUsd) ? [{ label: 'A working day', value: dmUsd(forecast!.averageDailySpendUsd), title: 'Average over the days it was running' }] : []),
+      ...(numeric(v.councilSpendUsd) ? [{ label: 'On councils', value: dmUsd(v.councilSpendUsd), title: 'Several agents arguing a decision out. Already counted in the spending on models.' }] : []),
+      ...(numeric(v.lifetimeSpendUsd) ? [{ label: 'Since the start', value: dmUsd(numeric(v.lifetimeSpendUsd) + numeric(v.lifetimeMoneySpendUsd)) }] : []),
+      ...(numeric(forecast?.estimatedDaysRemaining) ? [{ label: 'Budget lasts about', value: formatRunway(forecast!.estimatedDaysRemaining), title: forecast!.estimatedExhaustionAt ? `Until about ${formatDate(forecast!.estimatedExhaustionAt)} at this pace` : undefined }] : []),
+    ],
+    draw: canvas => dchDraw(canvas, { type: 'line', labels: seriesLabels(s), sets, format: axisMoney }),
+  };
+});
+
+const panels = computed<Panel[]>(() => {
+  const a = analytics.value;
+  if (!a) return [];
+  const v = summary.value, s = a.series, range = a.range.label || activeRangeLabel.value, out: Panel[] = [], cache = promptCache.value;
+  if (hasRangeActivity.value && numeric(v.rangeTokens) > 0) {
+    const kinds = [
+      { label: 'Sent', color: DCH.main, field: 'promptTokens', total: numeric(v.rangePromptTokens), title: 'Prompt tokens: what the models read' },
+      { label: 'Written', color: DCH.good, field: 'completionTokens', total: numeric(v.rangeCompletionTokens), title: 'Completion tokens: what the models wrote' },
+      { label: 'Not split', color: DCH.quiet, field: 'unclassifiedTokens', total: numeric(v.rangeUnclassifiedTokens), title: 'Unclassified: older records do not say which kind' },
+    ] as const;
+    const shown = kinds.filter(k => k.total > 0 || s.some(p => numeric(p[k.field]) > 0));
+    out.push({ key: 'tokens', title: 'Tokens', hint: 'What the models read and wrote in each interval, UTC', now: formatCount(v.rangeTokens), aria: `Token mix for ${range}`,
+      rows: shown.map(k => ({ label: k.label, value: formatCount(k.total), color: k.color, share: partOf(k.total, numeric(v.rangeTokens)), title: k.title })),
+      draw: canvas => dchDraw(canvas, { type: 'bar', labels: seriesLabels(s), format: formatCount, sets: shown.map(k => ({ label: k.label, color: k.color, values: s.map(p => numeric(p[k.field])) })) }) });
+  }
+  if (hasRangeActivity.value && (numeric(v.events) > 0 || a.eventTypes.length)) {
+    const top = [...a.eventTypes].sort((x, y) => numeric(y.count) - numeric(x.count)).slice(0, 6), most = numeric(top[0]?.count);
+    out.push({ key: 'events', title: 'What happened', hint: 'Events: everything the Stewards recorded in each interval, UTC', now: formatCount(v.events), aria: `Events trend for ${range}`,
+      rows: top.map(e => ({ label: plainWords(e.label || e.key), value: formatCount(e.count), share: partOf(numeric(e.count), most) })),
+      draw: canvas => dchDraw(canvas, { type: 'bar', labels: seriesLabels(s), format: formatCount, whole: true, sets: [{ label: 'Things happened', color: DCH.main, values: s.map(p => numeric(p.events)) }],
+        note: i => [`${countText(numeric(s[i]?.wakes), 'agent turn')}, ${countText(numeric(s[i]?.toolCalls), 'action')}, ${formatCount(s[i]?.productiveActions)} moved work on`] }) });
+  }
+  if (hasPauseAccounting.value && numeric(v.rangeTrackedDurationMs) > 0) {
+    const all = numeric(v.rangeTrackedDurationMs);
+    const kinds = [
+      { label: 'Running', color: DCH.good, field: 'activeDurationMs', total: numeric(v.rangeActiveDurationMs) },
+      { label: 'Paused', color: DCH.main, field: 'pausedDurationMs', total: numeric(v.rangePausedDurationMs) },
+      { label: 'Not running', color: DCH.quiet, field: 'inactiveDurationMs', total: numeric(v.rangeInactiveDurationMs), title: 'Inactive: finished, blocked or on the shelf' },
+    ] as { label: string; color: string; field: 'activeDurationMs' | 'pausedDurationMs' | 'inactiveDurationMs'; total: number; title?: string }[];
+    out.push({ key: 'running', title: 'Running and paused', hint: pauseSummaryDetail.value, now: `${Math.round(numeric(v.rangeAvailabilityPct))}% of the time`, aria: `Operating, paused, and inactive time for ${range}`,
+      rows: [...kinds.map(k => ({ label: k.label, value: formatLongDuration(k.total), color: k.color, share: partOf(k.total, all), title: k.title })), { label: 'Pauses', value: formatCount(v.pauseCount), title: v.currentPauseStartedAt ? `Paused since ${formatDateTime(v.currentPauseStartedAt)}` : undefined }],
+      draw: canvas => dchDraw(canvas, { type: 'bar', labels: seriesLabels(s), format: x => `${Number(x.toFixed(1))} h`, sets: kinds.map(k => ({ label: k.label, color: k.color, values: s.map(p => numeric(p[k.field]) / 3_600_000) })),
+        note: i => [`${formatPct(s[i]?.availabilityPct)} of the time running`] }) });
+  }
+  if (cache.measuredRequests > 0 && cache.series.some(p => numeric(p.requests) > 0)) {
+    out.push({ key: 'reuse', title: 'Reused context', hint: 'Prompt-cache hit rate: how much of what was sent the provider already had, and charged less for', now: `${Math.round(numeric(cache.cacheHitRatePct))}%`, aria: 'OpenRouter prompt cache usage over time',
+      rows: [
+        { label: 'Reused', value: formatCount(cache.cachedTokens), color: DCH.main, share: partOf(cache.cachedTokens, cache.promptTokens), title: 'Cached tokens' },
+        { label: 'Read fresh', value: formatCount(cache.uncachedTokens), share: partOf(cache.uncachedTokens, cache.promptTokens), title: 'Uncached tokens' },
+        { label: 'Calls reusing nothing', value: formatCount(cache.zeroHitRequests), share: partOf(cache.zeroHitRequests, cache.measuredRequests), title: `Zero-hit requests, of ${formatCount(cache.measuredRequests)} measured` },
+      ],
+      draw: canvas => dchDraw(canvas, { type: 'line', labels: seriesLabels(cache.series), max: 100, format: x => `${Math.round(x * 10) / 10}%`,
+        sets: [{ label: 'Reused', color: DCH.main, fill: true, values: cache.series.map(p => numeric(p.requests) > 0 ? numeric(p.cacheHitRatePct) : null) }],
+        note: i => { const p = cache.series[i]; return p ? [`${formatCount(p.cachedTokens)} reused, ${formatCount(p.uncachedTokens)} read fresh`, `${countText(numeric(p.requests), 'call')}, ${formatCompactDuration(p.averageRequestDurationMs)} each`] : []; } }) });
+  }
+  return out;
+});
+
+// ───────────────────────────── who spent what ─────────────────────────────
+
+const { openMenu, openPageMenu, copyText } = useDmxMenu();
+const SHOWN = 10;
+const opened = reactive<Record<string, boolean>>({});
+interface Ranked { key: string; name: string; value: string; note: string; width: number; title: string; to?: string; state?: 'work' | 'need' | 'rest' | null; menu: (e: MouseEvent) => void }
+
+/** Thin bars, longest first. Where nothing cost anything the bars show tokens instead. */
+function rank<T>(items: T[], read: (item: T) => { key: string; name: string; cost: number; tokens: number; note: string; title: string; to?: string; state?: Ranked['state']; links?: DmxMenuItem[] }): { rows: Ranked[]; now: string } {
+  const list = items.map(read).filter(r => r.cost > 0 || r.tokens > 0), byCost = list.some(r => r.cost > 0), size = (r: { cost: number; tokens: number }) => byCost ? r.cost : r.tokens;
+  const most = Math.max(0, ...list.map(size)), total = list.reduce((sum, r) => sum + size(r), 0);
+  return {
+    now: byCost ? dmUsd(total) : `${formatCount(total)} tokens`,
+    rows: list.sort((a, b) => size(b) - size(a)).map(r => {
+      const value = byCost ? dmUsd(r.cost) : formatCount(r.tokens);
+      const figure = `${r.name}: ${value}${byCost ? '' : ' tokens'} ${inRange.value}, ${Math.round(partOf(size(r), total))}% of it`;
+      return { key: r.key, name: r.name, value, note: r.note, width: partOf(size(r), most), title: `${figure}. ${r.title}`, to: r.to, state: r.state,
+        menu: e => openMenu(e, r.name, [...(r.links ?? []), { label: 'Copy figure', icon: 'copy', gap: !!r.links?.length, run: () => copyText(figure) }]) };
+    }),
+  };
+}
+const rankings = computed(() => {
+  const a = analytics.value;
+  if (!a || !hasRangeActivity.value) return [];
+  const who = isAllStewards.value
+    ? rank(a.stewards, r => ({ key: r.stewardID, name: r.name || 'Untitled', cost: numeric(r.rangeSpendUsd), tokens: numeric(r.rangeTokens), to: `/demiurge/${r.stewardID}`,
+        state: r.status === 'Active' || r.status === 'Planning' ? 'work' as const : null, note: budgetNote(r.budgetUsedPct, r.budgetUsd), links: stewardLinks(r),
+        title: `${statusWord(r.status)}. ${countText(numeric(r.wakes), 'turn')}, ${formatCount(r.rangeTokens)} tokens. ${formatMoney(r.tokenSpendUsd)} of ${budgetText(r.budgetUsd)} used since the start.` }))
+    : rank(a.agents, r => ({ key: r.agentID, name: r.label || agentName(r.agentID), cost: numeric(r.costUsd), tokens: numeric(r.tokens), note: countText(numeric(r.wakes), 'turn'),
+        title: `${formatPct(r.successRate)} finished, ${formatCount(r.tokens)} tokens, ${countText(numeric(r.toolCalls), 'action')}.` }));
+  const models = rank(a.models, r => ({ key: r.key, name: modelName(r.label || r.key), cost: numeric(r.costUsd), tokens: numeric(r.tokens), note: `${formatCount(r.tokens)} tokens`,
+    title: `${r.key}. ${countText(numeric(r.wakes), 'turn')}, ${countText(numeric(r.calls), 'call')}.` }));
+  const mix = a.statuses.filter(x => numeric(x.count) > 0).map(x => `${formatCount(x.count)} ${statusWord(x.label || x.key).toLowerCase()}`).join(', ');
+  return [
+    { key: 'who', title: 'Who spent it', hint: isAllStewards.value ? 'Model spending of each Steward in this time' : 'Model spending of each agent in this time', faces: true, now: isAllStewards.value ? mix : who.now, rows: who.rows, open: !!opened.who },
+    { key: 'model', title: 'On which models', hint: 'Cost by model', faces: false, now: models.now, rows: models.rows, open: !!opened.model },
+  ].filter(g => g.rows.length);
+});
+
+const stewardLinks = (r: { stewardID: string; status: string }): DmxMenuItem[] => [
+  ...(r.status === 'Archived' ? [] : [{ label: 'Open its story', icon: 'eye', to: `/demiurge?steward=${r.stewardID}` }]),
+  { label: 'Open its workspace', icon: 'layers', to: `/demiurge/${r.stewardID}` },
+  { label: 'Its analytics', icon: 'chart', to: `/demiurge/${r.stewardID}?tab=analytics` },
+];
+function stewardMenu(e: MouseEvent, r: AnalyticsSteward) {
+  openMenu(e, r.name || 'Untitled', [...stewardLinks(r), { label: 'Copy figure', icon: 'copy', gap: true, run: () => copyText(`${r.name}: ${formatMoney(r.rangeSpendUsd)} ${inRange.value}`) }]);
+}
+function pageMenu(e: MouseEvent) {
+  openPageMenu(e, isAllStewards.value ? 'Analytics' : 'Its analytics', [
+    { label: 'Refresh now', icon: 'refresh', disabled: loading.value, run: () => loadAnalytics(true) },
+    ...(analytics.value ? [{ label: showAll.value ? 'Fold the figures away' : 'All the figures', icon: 'plan', run: () => { showAll.value = !showAll.value; } }] : []),
+    ...rangeOptions.map((o, i) => ({ label: o.label, icon: selectedRange.value === o.key ? 'check' : 'clock', disabled: loading.value, gap: i === 0, run: () => selectRange(o.key) })),
+  ]);
+}
+defineExpose({ pageMenu });
+
+// ───────────────────────────── plain words ─────────────────────────────
+
+const STATUS: Record<string, string> = { active: 'Active', planning: 'Planning', paused: 'Paused', budgetpaused: 'Out of budget', blocked: 'Blocked', completed: 'Finished', archived: 'Shelved' };
+const statusWord = (status: string) => STATUS[String(status ?? '').toLowerCase()] ?? (plainWords(status) || 'Not known');
+/** "commander-message" and "ToolCall" as words; the server's "wake" is an agent turn on every page. */
+const plainWords = (key: string) => String(key ?? '').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[-_.]+/g, ' ').trim().toLowerCase().replace(/\bwakes?\b/, 'turn').replace(/^./, c => c.toUpperCase());
+const modelName = (key: string) => String(key ?? '').split('/').pop() || 'Not told';
+function agentName(id: string) {
+  const known = analytics.value?.agents.find(a => a.agentID === id)?.label;
+  if (known) return known;
+  return /^commander/i.test(id ?? '') ? 'Commander' : 'An agent';
+}
+const sampleSteward = (id: string) => { const name = analytics.value?.stewards.find(r => r.stewardID === id)?.name; return name ? `${name}, ` : ''; };
+const sampleNotes = (x: PromptCacheSample) => [x.contextWasCompacted ? 'context shortened' : '', x.responseCacheStatus ? `whole answer: ${x.responseCacheStatus}` : '', numeric(x.routerAttempt) > 1 ? `try ${x.routerAttempt}` : ''].filter(Boolean).join(', ') || '—';
+const budgetText = (value: unknown) => isUnlimited(numeric(value)) ? 'No limit' : formatMoney(value);
+const budgetNote = (pct: unknown, budget: unknown) => numeric(budget) > 0 && !isUnlimited(numeric(budget)) ? `${Math.round(numeric(pct))}% of budget` : numeric(budget) > 0 ? 'no limit' : 'no budget';
+const axisMoney = (value: number) => value > 0 && value < 0.095 ? `$${value.toFixed(3)}` : dmUsd(value);
+const clockTime = (iso: string) => { const d = new Date(iso); return Number.isNaN(+d) ? '' : d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : formatDateTime(iso); };
+const updatedTitle = computed(() => [
+  analytics.value?.generatedAt ? formatDateTime(analytics.value.generatedAt) : '',
+  lastLoadMs.value > 0 ? `answered in ${formatCompactDuration(lastLoadMs.value)}` : '',
+  analytics.value?.buildDurationMs ? `put together in ${formatCompactDuration(analytics.value.buildDurationMs)}` : '',
+].filter(Boolean).join(', '));
 
 const coverageNote = computed(() => {
   const coverage = analytics.value?.coverage;
@@ -1561,23 +1114,24 @@ const stewardSortDirection = ref<SortDirection>('desc');
 const stewardRowsHavePauseAccounting = computed(() =>
   (analytics.value?.stewards ?? []).some(row =>
     Object.prototype.hasOwnProperty.call(row, 'rangeAvailabilityPct')));
-const stewardColumns = computed<Array<{ key: StewardSortKey; label: string; numeric?: boolean }>>(() => {
-  const columns: Array<{ key: StewardSortKey; label: string; numeric?: boolean }> = [
+const stewardColumns = computed<Array<{ key: StewardSortKey; label: string; title?: string; numeric?: boolean }>>(() => {
+  const columns: Array<{ key: StewardSortKey; label: string; title?: string; numeric?: boolean }> = [
     { key: 'name', label: 'Steward' },
     { key: 'status', label: 'Status' },
-    { key: 'rangeSpendUsd', label: 'Range spend', numeric: true },
-    { key: 'tokenSpendUsd', label: 'Lifetime spend', numeric: true },
-    { key: 'moneySpendUsd', label: 'Money spend', numeric: true },
-    { key: 'rangeTokens', label: 'Range tokens', numeric: true },
-    { key: 'wakes', label: 'Wakes', numeric: true },
-    { key: 'successRate', label: 'Success', numeric: true },
-    { key: 'activeAgents', label: 'Running agents', numeric: true },
+    { key: 'rangeSpendUsd', label: 'Spent', title: 'Model spending in this time', numeric: true },
+    { key: 'tokenSpendUsd', label: 'Since the start', title: 'Model spending since the start', numeric: true },
+    { key: 'moneySpendUsd', label: 'Real money', title: 'Real money paid out since the start', numeric: true },
+    { key: 'rangeTokens', label: 'Tokens', numeric: true },
+    { key: 'wakes', label: 'Turns', title: 'Agent turns (wakes)', numeric: true },
+    { key: 'successRate', label: 'Finished', title: 'Share of turns that ended normally', numeric: true },
+    { key: 'activeAgents', label: 'Agents running', numeric: true },
     { key: 'lastActivityAt', label: 'Last activity', numeric: true },
   ];
   if (stewardRowsHavePauseAccounting.value) {
     columns.splice(columns.length - 2, 0, {
       key: 'rangeAvailabilityPct',
-      label: 'Availability',
+      label: 'Time running',
+      title: 'Availability',
       numeric: true,
     });
   }
@@ -1648,13 +1202,13 @@ const heatmapMax = computed(() =>
   Math.max(0, ...(analytics.value?.heatmap ?? []).map(item => numeric(item.count))));
 
 function heatCellStyle(count: number) {
-  if (!count || heatmapMax.value <= 0) return { backgroundColor: 'rgba(255,255,255,0.035)' };
-  const intensity = 0.16 + (count / heatmapMax.value) * 0.84;
-  return { backgroundColor: `rgba(143, 128, 255, ${intensity.toFixed(3)})` };
+  if (!count || heatmapMax.value <= 0) return { backgroundColor: 'rgba(168, 176, 214, 0.05)' };
+  const intensity = 0.14 + (count / heatmapMax.value) * 0.72;
+  return { backgroundColor: `rgba(169, 157, 255, ${intensity.toFixed(3)})` };
 }
 
 function heatLegendStyle(level: number) {
-  return { backgroundColor: `rgba(143, 128, 255, ${(0.08 + level * 0.18).toFixed(2)})` };
+  return { backgroundColor: `rgba(169, 157, 255, ${(0.04 + level * 0.16).toFixed(2)})` };
 }
 
 function normalizeDay(value: string | number): number {
@@ -1719,7 +1273,7 @@ function selectRange(range: RangeKey) {
 
 async function loadAnalytics(forceRefresh = false) {
   if (!isAllStewards.value && !props.stewardId) {
-    error.value = 'A Steward identifier is required for Steward analytics.';
+    error.value = 'No Steward was chosen.';
     return;
   }
 
@@ -1789,7 +1343,7 @@ async function loadAnalytics(forceRefresh = false) {
     renderCharts();
   } catch (cause: any) {
     if (generation !== requestGeneration) return;
-    error.value = cause?.message ? String(cause.message) : 'The analytics service did not return a result.';
+    error.value = cause?.message ? String(cause.message) : 'The server did not send the figures.';
   } finally {
     if (generation === requestGeneration) {
       loading.value = false;
@@ -1803,584 +1357,13 @@ function destroyCharts() {
   charts = [];
 }
 
-function addChart(canvas: HTMLCanvasElement | null, config: any) {
-  if (!canvas) return;
-  charts.push(new Chart(canvas, config));
-}
-
 function renderCharts() {
   destroyCharts();
   if (!analytics.value) return;
-
-  const series = analytics.value.series;
-  const labels = series.map(point => formatSeriesDate(point.date));
-  const gridColor = 'rgba(168, 176, 214, 0.10)';
-  const tickColor = '#7e8399';
-  const legendColor = '#aeb3c6';
-
-  const cacheSeries = promptCache.value.series;
-  if (cacheSeries.some(point => numeric(point.requests) > 0)) {
-    addChart(promptCacheCanvas.value, {
-      type: 'bar',
-      data: {
-        labels: cacheSeries.map(point => formatSeriesDate(point.date)),
-        datasets: [
-          {
-            type: 'bar',
-            label: 'Cached prompt tokens',
-            data: cacheSeries.map(point => numeric(point.cachedTokens)),
-            backgroundColor: 'rgba(61, 220, 151, 0.72)',
-            borderColor: '#3ddc97',
-            borderWidth: 1,
-            borderRadius: 2,
-            stack: 'prompt',
-            yAxisID: 'y',
-          },
-          {
-            type: 'bar',
-            label: 'Uncached prompt tokens',
-            data: cacheSeries.map(point => numeric(point.uncachedTokens)),
-            backgroundColor: 'rgba(255, 100, 121, 0.68)',
-            borderColor: '#ff6479',
-            borderWidth: 1,
-            borderRadius: 2,
-            stack: 'prompt',
-            yAxisID: 'y',
-          },
-          {
-            type: 'line',
-            label: 'Cache hit rate',
-            data: cacheSeries.map(point => numeric(point.cacheHitRatePct)),
-            borderColor: '#5fb6ff',
-            backgroundColor: '#5fb6ff',
-            pointRadius: cacheSeries.length > 45 ? 0 : 2.5,
-            pointHoverRadius: 4,
-            borderWidth: 2,
-            tension: 0.24,
-            yAxisID: 'y1',
-          },
-        ],
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        interaction: { mode: 'index', intersect: false },
-        plugins: {
-          legend: { labels: { color: legendColor, usePointStyle: true, boxWidth: 8 } },
-          tooltip: {
-            callbacks: {
-              label: (context: any) => context.dataset.yAxisID === 'y1'
-                ? ` ${context.dataset.label}: ${formatPct(context.parsed.y)}`
-                : ` ${context.dataset.label}: ${formatCount(context.parsed.y)}`,
-            },
-          },
-        },
-        scales: {
-          x: { stacked: true, grid: { display: false }, ticks: { color: tickColor, maxTicksLimit: 9 } },
-          y: {
-            stacked: true,
-            beginAtZero: true,
-            grid: { color: gridColor },
-            ticks: { color: tickColor, callback: (value: any) => formatCount(value) },
-          },
-          y1: {
-            beginAtZero: true,
-            max: 100,
-            position: 'right',
-            grid: { drawOnChartArea: false },
-            ticks: { color: tickColor, callback: (value: any) => `${value}%` },
-          },
-        },
-      },
-    });
+  for (const p of [spendPanel.value, ...panels.value]) {
+    const canvas = canvases[p.key];
+    if (canvas) charts.push(p.draw(canvas));
   }
-
-  addChart(spendCanvas.value, {
-    type: 'line',
-    data: {
-      labels,
-      datasets: [
-        {
-          label: 'Model spend',
-          data: series.map(point => numeric(point.spendUsd)),
-          borderColor: '#3ddc97',
-          backgroundColor: 'rgba(143,128,255,0.16)',
-          pointBackgroundColor: '#3ddc97',
-          pointBorderWidth: 0,
-          pointRadius: series.length > 45 ? 0 : 2.5,
-          pointHoverRadius: 4,
-          borderWidth: 2,
-          tension: 0.28,
-          fill: true,
-        },
-        {
-          label: 'Real-money spend',
-          data: series.map(point => numeric(point.moneySpendUsd)),
-          borderColor: '#f3b54a',
-          backgroundColor: 'rgba(231,165,67,0.08)',
-          pointBackgroundColor: '#f3b54a',
-          pointBorderWidth: 0,
-          pointRadius: series.length > 45 ? 0 : 2.5,
-          pointHoverRadius: 4,
-          borderWidth: 2,
-          tension: 0.28,
-          fill: false,
-        },
-      ],
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      interaction: { mode: 'index', intersect: false },
-      plugins: {
-        legend: { labels: { color: legendColor, usePointStyle: true, boxWidth: 8 } },
-        tooltip: {
-          callbacks: {
-            label: (context: any) => ` ${context.dataset.label}: ${formatMoney(context.parsed.y)}`,
-          },
-        },
-      },
-      scales: {
-        x: { grid: { display: false }, ticks: { color: tickColor, maxTicksLimit: 9 } },
-        y: {
-          beginAtZero: true,
-          grid: { color: gridColor },
-          ticks: { color: tickColor, callback: (value: any) => formatMoney(value) },
-        },
-      },
-    },
-  });
-
-  addChart(tokenMixCanvas.value, {
-    type: 'doughnut',
-    data: {
-      labels: ['Prompt', 'Completion', 'Unclassified'],
-      datasets: [{
-        data: [
-          numeric(summary.value.rangePromptTokens),
-          numeric(summary.value.rangeCompletionTokens),
-          numeric(summary.value.rangeUnclassifiedTokens),
-        ],
-        backgroundColor: ['#8f80ff', '#5b8def', '#5d6175'],
-        borderColor: '#12141b',
-        borderWidth: 3,
-        hoverOffset: 5,
-      }],
-    },
-    options: doughnutOptions(legendColor, (value: number) => formatCount(value)),
-  });
-
-  addChart(activityCanvas.value, {
-    type: 'bar',
-    data: {
-      labels,
-      datasets: [
-        {
-          type: 'bar',
-          label: 'Events',
-          data: series.map(point => numeric(point.events)),
-          backgroundColor: 'rgba(143,128,255,0.55)',
-          borderColor: '#8f80ff',
-          borderWidth: 1,
-          borderRadius: 3,
-          yAxisID: 'y',
-        },
-        {
-          type: 'line',
-          label: 'Wakes',
-          data: series.map(point => numeric(point.wakes)),
-          borderColor: '#5fb6ff',
-          backgroundColor: '#5fb6ff',
-          pointRadius: series.length > 45 ? 0 : 2.5,
-          pointHoverRadius: 4,
-          borderWidth: 2,
-          tension: 0.25,
-          yAxisID: 'y1',
-        },
-      ],
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      interaction: { mode: 'index', intersect: false },
-      plugins: {
-        legend: { labels: { color: legendColor, usePointStyle: true, boxWidth: 8 } },
-      },
-      scales: {
-        x: { stacked: false, grid: { display: false }, ticks: { color: tickColor, maxTicksLimit: 9 } },
-        y: {
-          beginAtZero: true,
-          grid: { color: gridColor },
-          ticks: { color: tickColor, precision: 0 },
-          title: { display: true, text: 'Events', color: tickColor },
-        },
-        y1: {
-          beginAtZero: true,
-          position: 'right',
-          grid: { drawOnChartArea: false },
-          ticks: { color: tickColor, precision: 0 },
-          title: { display: true, text: 'Wakes', color: tickColor },
-        },
-      },
-    },
-  });
-
-  if (hasPauseAccounting.value) {
-    addChart(availabilityTimelineCanvas.value, {
-      type: 'bar',
-      data: {
-        labels,
-        datasets: [
-          {
-            type: 'bar',
-            label: 'Operating',
-            data: series.map(point => numeric(point.activeDurationMs)),
-            backgroundColor: 'rgba(143,128,255,0.72)',
-            borderColor: '#3ddc97',
-            borderWidth: 1,
-            borderRadius: 2,
-            stack: 'lifecycle',
-            yAxisID: 'y',
-          },
-          {
-            type: 'bar',
-            label: 'Paused',
-            data: series.map(point => numeric(point.pausedDurationMs)),
-            backgroundColor: 'rgba(217,184,114,0.76)',
-            borderColor: '#d9a441',
-            borderWidth: 1,
-            borderRadius: 2,
-            stack: 'lifecycle',
-            yAxisID: 'y',
-          },
-          {
-            type: 'bar',
-            label: 'Inactive',
-            data: series.map(point => numeric(point.inactiveDurationMs)),
-            backgroundColor: 'rgba(85,85,95,0.68)',
-            borderColor: '#7e8399',
-            borderWidth: 1,
-            borderRadius: 2,
-            stack: 'lifecycle',
-            yAxisID: 'y',
-          },
-          {
-            type: 'line',
-            label: 'Availability',
-            data: series.map(point => numeric(point.availabilityPct)),
-            borderColor: '#5fb6ff',
-            backgroundColor: '#5fb6ff',
-            pointRadius: series.length > 45 ? 0 : 2,
-            pointHoverRadius: 4,
-            borderWidth: 2,
-            tension: 0.24,
-            fill: false,
-            yAxisID: 'y1',
-          },
-        ],
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        interaction: { mode: 'index', intersect: false },
-        plugins: {
-          legend: { labels: { color: legendColor, usePointStyle: true, boxWidth: 8 } },
-          tooltip: {
-            callbacks: {
-              label: (context: any) => context.dataset.yAxisID === 'y1'
-                ? ` Availability: ${formatPct(context.parsed.y)}`
-                : ` ${context.dataset.label}: ${formatLongDuration(context.parsed.y)}`,
-            },
-          },
-        },
-        scales: {
-          x: {
-            stacked: true,
-            grid: { display: false },
-            ticks: { color: tickColor, maxTicksLimit: 9 },
-          },
-          y: {
-            stacked: true,
-            beginAtZero: true,
-            grid: { color: gridColor },
-            ticks: { color: tickColor, callback: (value: any) => formatDurationAxis(value) },
-            title: {
-              display: true,
-              text: isAllStewards.value ? 'Steward-time' : 'Tracked time',
-              color: tickColor,
-            },
-          },
-          y1: {
-            beginAtZero: true,
-            max: 100,
-            position: 'right',
-            grid: { drawOnChartArea: false },
-            ticks: { color: tickColor, callback: (value: any) => `${numeric(value)}%` },
-            title: { display: true, text: 'Availability', color: tickColor },
-          },
-        },
-      },
-    });
-
-    if (numeric(summary.value.rangeTrackedDurationMs) > 0) {
-      addChart(availabilityMixCanvas.value, {
-        type: 'doughnut',
-        data: {
-          labels: ['Operating', 'Paused', 'Inactive'],
-          datasets: [{
-            data: [
-              numeric(summary.value.rangeActiveDurationMs),
-              numeric(summary.value.rangePausedDurationMs),
-              numeric(summary.value.rangeInactiveDurationMs),
-            ],
-            backgroundColor: ['#8f80ff', '#d9a441', '#5d6175'],
-            borderColor: '#12141b',
-            borderWidth: 3,
-            hoverOffset: 5,
-          }],
-        },
-        options: doughnutOptions(legendColor, (value: number) => formatLongDuration(value)),
-      });
-    }
-  }
-
-  if (analytics.value.outcomes.length) {
-    addChart(outcomesCanvas.value, {
-      type: 'doughnut',
-      data: {
-        labels: analytics.value.outcomes.map(item => item.label || item.key),
-        datasets: [{
-          data: analytics.value.outcomes.map(item => numeric(item.count)),
-          backgroundColor: analytics.value.outcomes.map(item => ({
-            'wake-completed': '#3ddc97', 'wake-failed': '#ff6479',
-            'wake-deferred': '#f3b54a', 'wake-cancelled': '#b994ff',
-          }[item.key] ?? '#7e8399')),
-          borderColor: '#12141b',
-          borderWidth: 3,
-          hoverOffset: 5,
-        }],
-      },
-      options: doughnutOptions(legendColor, (value: number) => formatCount(value)),
-    });
-  }
-
-  if (analytics.value.models.length) {
-    const modelRows = [...analytics.value.models]
-      .sort((a, b) => numeric(b.costUsd) - numeric(a.costUsd))
-      .slice(0, 10);
-    addChart(modelsCanvas.value, {
-      type: 'bar',
-      data: {
-        labels: modelRows.map(item => item.label || item.key),
-        datasets: [{
-          label: 'Spend',
-          data: modelRows.map(item => numeric(item.costUsd)),
-          backgroundColor: modelRows.map((_, index) => palette(modelRows.length)[index]),
-          borderRadius: 4,
-        }],
-      },
-      options: {
-        indexAxis: 'y',
-        responsive: true,
-        maintainAspectRatio: false,
-        plugins: {
-          legend: { display: false },
-          tooltip: {
-            callbacks: {
-              label: (context: any) => {
-                const model = modelRows[context.dataIndex];
-                const attribution = [
-                  numeric(model.calls) > 0 ? `${formatCount(model.calls)} turns` : '',
-                  numeric(model.wakes) > 0 ? `${formatCount(model.wakes)} historical wakes` : '',
-                ].filter(Boolean).join(' · ');
-                return ` ${formatMoney(model.costUsd)} · ${formatCount(model.tokens)} tokens${attribution ? ` · ${attribution}` : ''}`;
-              },
-            },
-          },
-        },
-        scales: {
-          x: {
-            beginAtZero: true,
-            grid: { color: gridColor },
-            ticks: { color: tickColor, callback: (value: any) => formatMoney(value) },
-          },
-          y: { grid: { display: false }, ticks: { color: tickColor } },
-        },
-      },
-    });
-  }
-
-  if (analytics.value.eventTypes.length) {
-    const eventRows = [...analytics.value.eventTypes]
-      .sort((a, b) => numeric(b.count) - numeric(a.count))
-      .slice(0, 12);
-    addChart(eventTypesCanvas.value, {
-      type: 'bar',
-      data: {
-        labels: eventRows.map(item => item.label || item.key),
-        datasets: [{
-          label: 'Events',
-          data: eventRows.map(item => numeric(item.count)),
-          backgroundColor: 'rgba(127,176,217,0.68)',
-          borderColor: '#5fb6ff',
-          borderWidth: 1,
-          borderRadius: 4,
-        }],
-      },
-      options: {
-        indexAxis: 'y',
-        responsive: true,
-        maintainAspectRatio: false,
-        plugins: { legend: { display: false } },
-        scales: {
-          x: { beginAtZero: true, grid: { color: gridColor }, ticks: { color: tickColor, precision: 0 } },
-          y: { grid: { display: false }, ticks: { color: tickColor } },
-        },
-      },
-    });
-  }
-
-  if (!isAllStewards.value) return;
-
-  if (hasBudgetData.value) {
-    const budget = numeric(summary.value.totalBudgetUsd);
-    const spent = Math.min(budget, numeric(summary.value.lifetimeSpendUsd));
-    const overBudget = Math.max(0, numeric(summary.value.lifetimeSpendUsd) - budget);
-    const budgetLabels = overBudget > 0 ? ['Budget consumed', 'Over budget'] : ['Spent', 'Remaining'];
-    const budgetValues = overBudget > 0 ? [budget, overBudget] : [spent, Math.max(0, budget - spent)];
-    addChart(budgetCanvas.value, {
-      type: 'doughnut',
-      data: {
-        labels: budgetLabels,
-        datasets: [{
-          data: budgetValues,
-          backgroundColor: overBudget > 0 ? ['#ff8a5c', '#ff6479'] : ['#8f80ff', '#20242f'],
-          borderColor: '#12141b',
-          borderWidth: 3,
-          hoverOffset: 5,
-        }],
-      },
-      options: doughnutOptions(legendColor, (value: number) => formatMoney(value)),
-    });
-  }
-
-  if (analytics.value.stewards.length) {
-    const stewardRows = [...analytics.value.stewards]
-      .sort((a, b) => numeric(b.rangeSpendUsd) - numeric(a.rangeSpendUsd))
-      .slice(0, 12)
-      .reverse();
-    addChart(stewardSpendCanvas.value, {
-      type: 'bar',
-      data: {
-        labels: stewardRows.map(item => item.name || item.stewardID),
-        datasets: [
-          {
-            label: 'Range spend',
-            data: stewardRows.map(item => numeric(item.rangeSpendUsd)),
-            backgroundColor: 'rgba(143,128,255,0.72)',
-            borderColor: '#8f80ff',
-            borderWidth: 1,
-            borderRadius: 3,
-          },
-          {
-            label: 'Budget',
-            data: stewardRows.map(item => numeric(item.budgetUsd)),
-            backgroundColor: 'rgba(127,176,217,0.24)',
-            borderColor: '#5fb6ff',
-            borderWidth: 1,
-            borderRadius: 3,
-          },
-        ],
-      },
-      options: {
-        indexAxis: 'y',
-        responsive: true,
-        maintainAspectRatio: false,
-        plugins: {
-          legend: { labels: { color: legendColor, usePointStyle: true, boxWidth: 8 } },
-          tooltip: {
-            callbacks: { label: (context: any) => ` ${context.dataset.label}: ${formatMoney(context.parsed.x)}` },
-          },
-        },
-        scales: {
-          x: {
-            beginAtZero: true,
-            grid: { color: gridColor },
-            ticks: { color: tickColor, callback: (value: any) => formatMoney(value) },
-          },
-          y: { grid: { display: false }, ticks: { color: tickColor } },
-        },
-      },
-    });
-  }
-
-  if (analytics.value.statuses.length) {
-    addChart(statusesCanvas.value, {
-      type: 'doughnut',
-      data: {
-        labels: analytics.value.statuses.map(item => item.label || item.key),
-        datasets: [{
-          data: analytics.value.statuses.map(item => numeric(item.count)),
-          backgroundColor: statusPalette(analytics.value.statuses),
-          borderColor: '#12141b',
-          borderWidth: 3,
-          hoverOffset: 5,
-        }],
-      },
-      options: doughnutOptions(legendColor, (value: number) => formatCount(value)),
-    });
-  }
-}
-
-function doughnutOptions(legendColor: string, formatter: (value: number) => string) {
-  return {
-    responsive: true,
-    maintainAspectRatio: false,
-    cutout: '68%',
-    plugins: {
-      legend: {
-        position: 'bottom',
-        labels: { color: legendColor, usePointStyle: true, boxWidth: 8, padding: 14 },
-      },
-      tooltip: {
-        callbacks: {
-          label: (context: any) => ` ${context.label}: ${formatter(numeric(context.raw))}`,
-        },
-      },
-    },
-  };
-}
-
-function palette(count: number) {
-  const colors = ['#8f80ff', '#5b8def', '#d9a441', '#a99dff', '#ff6479', '#2bb6a3', '#5fb6ff', '#d9a441'];
-  return Array.from({ length: count }, (_, index) => colors[index % colors.length]);
-}
-
-function statusPalette(statuses: AnalyticsStatus[]) {
-  const colors: Record<string, string> = {
-    active: '#8f80ff',
-    planning: '#5fb6ff',
-    paused: '#d9a441',
-    budgetpaused: '#ff8a5c',
-    blocked: '#ff6479',
-    completed: '#5b8def',
-    archived: '#5d6175',
-  };
-  return statuses.map((status, index) => colors[String(status.key || status.label).toLowerCase()] ?? palette(statuses.length)[index]);
-}
-
-function statusClass(status: string) {
-  return `status-${String(status || 'unknown').toLowerCase().replace(/[^a-z0-9]+/g, '')}`;
-}
-
-function gateClass(passed: boolean) {
-  return passed ? 'gate-pass' : 'gate-pending';
-}
-
-function shortId(value: unknown) {
-  const id = String(value ?? '').trim();
-  if (!id) return '—';
-  return id.length <= 18 ? id : `${id.slice(0, 8)}…${id.slice(-7)}`;
 }
 
 function numeric(value: unknown) {
@@ -2400,7 +1383,7 @@ function dateValue(value: unknown) {
 function formatMoney(value: unknown) {
   const amount = numeric(value);
   const maximumFractionDigits = Math.abs(amount) > 0 && Math.abs(amount) < 1 ? 4 : 2;
-  return new Intl.NumberFormat('en-GB', {
+  return new Intl.NumberFormat('en-US', {
     style: 'currency',
     currency: 'USD',
     minimumFractionDigits: 2,
@@ -2418,14 +1401,6 @@ function formatCount(value: unknown) {
 
 function formatPct(value: unknown) {
   return `${numeric(value).toFixed(1)}%`;
-}
-
-function formatDuration(value: unknown) {
-  const milliseconds = numeric(value);
-  if (milliseconds <= 0) return '0 ms average';
-  if (milliseconds < 1000) return `${Math.round(milliseconds)} ms average`;
-  if (milliseconds < 60_000) return `${(milliseconds / 1000).toFixed(milliseconds < 10_000 ? 1 : 0)} s average`;
-  return `${(milliseconds / 60_000).toFixed(1)} min average`;
 }
 
 function formatCompactDuration(value: unknown) {
@@ -2448,15 +1423,6 @@ function formatLongDuration(value: unknown) {
   if (days < 60) return `${days.toFixed(days < 10 ? 1 : 0)} days`;
   if (days < 730) return `${(days / 30.44).toFixed(1)} months`;
   return `${(days / 365.25).toFixed(1)} years`;
-}
-
-function formatDurationAxis(value: unknown) {
-  const milliseconds = Math.max(0, numeric(value));
-  const hours = milliseconds / 3_600_000;
-  if (hours < 24) return `${hours.toFixed(hours < 10 ? 1 : 0)}h`;
-  const days = hours / 24;
-  if (days < 60) return `${days.toFixed(days < 10 ? 1 : 0)}d`;
-  return `${(days / 30.44).toFixed(1)}mo`;
 }
 
 function formatRunway(value: unknown) {
@@ -2490,30 +1456,6 @@ function formatDateTime(value: unknown) {
   });
 }
 
-function formatSeriesDate(value: string) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  const bucket = analytics.value?.range.bucket ?? 'day';
-  if (['minute', '5minute', '15minute', 'hour'].includes(bucket)) {
-    return date.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'UTC' });
-  }
-  if (bucket === 'month') {
-    return date.toLocaleDateString(undefined, {
-      month: 'short',
-      year: 'numeric',
-      timeZone: 'UTC',
-    });
-  }
-  const includeYear = selectedRange.value === '365d' || selectedRange.value === 'all';
-  const formatted = date.toLocaleDateString(undefined, {
-    day: 'numeric',
-    month: 'short',
-    year: includeYear ? '2-digit' : undefined,
-    timeZone: 'UTC',
-  });
-  return bucket === 'week' ? `Week of ${formatted}` : formatted;
-}
-
 function padHour(hour: number) {
   return String(hour).padStart(2, '0');
 }
@@ -2536,912 +1478,3 @@ onBeforeUnmount(() => {
   destroyCharts();
 });
 </script>
-
-<style scoped>
-/* Drawn in the Demiurge console's language (its --dmx-* tokens), with the ot-os tokens as fallbacks. */
-.analytics-dashboard {
-  --surface: var(--dmx-surface, var(--ot-surface));
-  --surface-raised: var(--dmx-inset, var(--ot-surface-2));
-  --surface-soft: var(--dmx-surface-2, var(--ot-surface-2));
-  --border: var(--dmx-line, var(--ot-line));
-  --muted: var(--dmx-ink-3, var(--ot-muted));
-  --text: var(--dmx-ink, var(--ot-text));
-  --green: var(--dmx-work, var(--ot-positive));
-  --green-bright: var(--dmx-accent, var(--ot-positive));
-  --card: linear-gradient(180deg, rgba(24, 27, 36, 0.92), rgba(18, 20, 27, 0.96));
-  color: var(--text);
-  min-width: 0;
-}
-
-.analytics-header {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 24px;
-  margin-bottom: 20px;
-}
-.analytics-header.compact { align-items: center; margin-bottom: 10px; }
-
-.fold-button {
-  margin-top: 10px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: #b9b0ff;
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-.fold-button:hover { text-decoration: underline; text-underline-offset: 3px; }
-
-.eyebrow {
-  color: var(--green-bright);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  margin-bottom: 5px;
-}
-
-.analytics-header h2 {
-  color: var(--text);
-  font-size: 22px;
-  line-height: 1.2;
-  margin: 0;
-}
-
-.analytics-subtitle {
-  color: var(--ot-muted);
-  font-size: 12px;
-  line-height: 1.5;
-  margin: 5px 0 0;
-  max-width: 760px;
-}
-
-.generated-at {
-  color: var(--ot-muted);
-  white-space: nowrap;
-}
-
-.generated-at::before {
-  content: " · ";
-}
-
-.analytics-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
-}
-
-.range-control {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  background: var(--dmx-inset, var(--ot-surface));
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 2px;
-}
-
-.range-button,
-.refresh-button,
-.retry-button {
-  border: 0;
-  border-radius: 5px;
-  cursor: pointer;
-  font-family: inherit;
-  line-height: 1;
-}
-
-.range-button {
-  background: transparent;
-  color: var(--ot-muted);
-  font-size: 11px;
-  font-weight: 700;
-  min-width: 38px;
-  padding: 8px 9px;
-}
-
-.range-button:hover:not(:disabled) {
-  color: var(--ot-text);
-  background: var(--ot-surface-2);
-}
-
-.range-button.active {
-  color: var(--text);
-  background: var(--dmx-surface-3, var(--ot-accent-soft));
-  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.35);
-}
-
-.range-button:focus-visible,
-.refresh-button:focus-visible,
-.retry-button:focus-visible,
-.sort-button:focus-visible,
-.steward-link:focus-visible {
-  outline: 2px solid var(--green-bright);
-  outline-offset: 2px;
-}
-
-.range-button:disabled,
-.refresh-button:disabled {
-  cursor: default;
-  opacity: 0.65;
-}
-
-.refresh-button,
-.retry-button {
-  background: var(--ot-surface-2);
-  color: var(--ot-text-2);
-  font-size: 12px;
-  padding: 10px 13px;
-}
-
-.refresh-button:hover:not(:disabled),
-.retry-button:hover {
-  background: var(--ot-surface-3);
-  color: var(--ot-text);
-}
-
-.state-card {
-  min-height: 150px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 14px;
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  color: var(--ot-text-2);
-  padding: 24px;
-  text-align: left;
-}
-
-.state-card strong {
-  color: var(--text);
-  display: block;
-  font-size: 14px;
-  margin-bottom: 4px;
-}
-
-.state-card p {
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.5;
-  margin: 0;
-}
-
-.loading-spinner {
-  width: 20px;
-  height: 20px;
-  border: 2px solid var(--ot-line-strong);
-  border-top-color: var(--green-bright);
-  border-radius: 50%;
-  animation: analytics-spin 0.8s linear infinite;
-  flex-shrink: 0;
-}
-
-@keyframes analytics-spin {
-  to { transform: rotate(360deg); }
-}
-
-.error-state {
-  justify-content: space-between;
-  border-color: var(--ot-negative);
-  background: var(--ot-negative-soft);
-}
-
-.empty-state {
-  min-height: 120px;
-  justify-content: flex-start;
-  margin-top: 16px;
-}
-
-.inline-error,
-.refresh-progress {
-  border-radius: 7px;
-  font-size: 12px;
-  margin-bottom: 12px;
-  padding: 9px 12px;
-}
-
-.inline-error {
-  color: var(--ot-negative);
-  background: var(--ot-negative-soft);
-  border: 1px solid var(--ot-negative);
-}
-
-.refresh-progress {
-  color: var(--ot-positive);
-  background: var(--ot-positive-soft);
-  border: 1px solid var(--ot-accent);
-}
-
-.metrics-section,
-.scope-section {
-  margin-bottom: 16px;
-}
-
-.section-heading,
-.card-heading {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-}
-
-.section-heading {
-  margin-bottom: 11px;
-}
-
-.section-heading h3,
-.card-heading h3 {
-  color: var(--ot-text);
-  font-size: 13px;
-  margin: 0;
-}
-
-.section-heading p,
-.card-heading p {
-  color: var(--ot-muted);
-  font-size: 11px;
-  line-height: 1.4;
-  margin: 3px 0 0;
-}
-
-.coverage-summary {
-  max-width: 58%;
-  text-align: right;
-}
-
-.coverage-note {
-  color: var(--ot-muted) !important;
-  font-size: 10px !important;
-  line-height: 1.4;
-  margin: 0 0 5px !important;
-}
-
-.coverage-badges {
-  display: flex;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.coverage-badge,
-.table-count {
-  color: var(--ot-muted);
-  background: var(--ot-positive-soft);
-  border: 1px solid var(--ot-accent);
-  border-radius: 999px;
-  font-size: 10px;
-  padding: 4px 9px;
-  white-space: nowrap;
-}
-
-.metric-grid {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(115px, 1fr));
-  gap: 9px;
-}
-
-.metric-card {
-  min-width: 0;
-  background: var(--surface-raised);
-  border: 1px solid var(--border);
-  border-radius: 11px;
-  padding: 12px;
-  box-shadow: inset 0 2px 0 transparent;
-}
-
-.metric-card.tone-green { box-shadow: inset 0 2px 0 rgba(143, 128, 255, 0.72); }
-.metric-card.tone-blue { box-shadow: inset 0 2px 0 rgba(95, 182, 255, 0.72); }
-.metric-card.tone-amber { box-shadow: inset 0 2px 0 rgba(243, 181, 74, 0.72); }
-.metric-card.tone-purple { box-shadow: inset 0 2px 0 rgba(185, 148, 255, 0.58); }
-
-.metric-label {
-  color: var(--ot-muted);
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.055em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  text-transform: uppercase;
-  white-space: nowrap;
-}
-
-.metric-value {
-  color: var(--ot-text);
-  font-size: clamp(17px, 1.45vw, 23px);
-  font-variant-numeric: tabular-nums;
-  font-weight: 700;
-  line-height: 1.2;
-  margin-top: 7px;
-}
-
-.metric-detail {
-  color: var(--ot-muted);
-  font-size: 10px;
-  line-height: 1.35;
-  margin-top: 4px;
-}
-
-.cache-verification {
-  min-width: 0;
-  margin-bottom: 16px;
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  padding: 14px;
-}
-
-.cache-section-heading {
-  margin-bottom: 10px;
-}
-
-.cache-title-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.cache-status {
-  border: 1px solid var(--ot-line-strong);
-  border-radius: 999px;
-  color: var(--ot-text-2);
-  font-size: 9px;
-  font-weight: 800;
-  letter-spacing: 0.045em;
-  padding: 3px 8px;
-  text-transform: uppercase;
-}
-
-.cache-status-healthy { color: var(--ot-positive); background: var(--ot-positive-soft); border-color: var(--ot-accent); }
-.cache-status-degraded { color: var(--ot-negative); background: var(--ot-negative-soft); border-color: var(--ot-negative); }
-.cache-status-warming { color: var(--ot-warning); background: var(--ot-warning-soft); border-color: var(--ot-warning); }
-.cache-status-no-data { color: var(--ot-text-2); background: var(--ot-surface-2); border-color: var(--ot-line-strong); }
-
-.cache-verdict {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  border: 1px solid var(--ot-line-strong);
-  border-radius: 7px;
-  background: rgba(17, 17, 20, 0.72);
-  color: var(--ot-muted);
-  font-size: 11px;
-  line-height: 1.45;
-  padding: 9px 11px;
-}
-
-.cache-verdict strong {
-  color: var(--ot-text);
-  flex-shrink: 0;
-}
-
-.cache-verdict-healthy { border-color: var(--dmx-work, var(--ot-positive)); background: rgba(61, 220, 151, 0.14); }
-.cache-verdict-degraded { border-color: var(--ot-negative); background: rgba(255, 100, 121, 0.58); }
-.cache-verdict-warming { border-color: var(--ot-warning); background: rgba(243, 181, 74, 0.48); }
-
-.cache-metric-grid {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(115px, 1fr));
-  gap: 8px;
-  margin-top: 10px;
-}
-
-.cache-metric {
-  min-width: 0;
-  border: 1px solid var(--ot-line);
-  border-radius: 7px;
-  background: rgba(21, 21, 25, 0.82);
-  padding: 10px;
-}
-
-.cache-metric span,
-.cache-metric small {
-  display: block;
-}
-
-.cache-metric span {
-  color: var(--ot-muted);
-  font-size: 8px;
-  font-weight: 800;
-  letter-spacing: 0.055em;
-  text-transform: uppercase;
-}
-
-.cache-metric strong {
-  display: block;
-  color: var(--ot-text);
-  font-size: 17px;
-  font-variant-numeric: tabular-nums;
-  margin-top: 5px;
-}
-
-.cache-metric small {
-  color: var(--ot-muted);
-  font-size: 9px;
-  line-height: 1.35;
-  margin-top: 3px;
-}
-
-.cache-content-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(270px, 0.8fr);
-  gap: 10px;
-  margin-top: 10px;
-}
-
-.cache-chart-card,
-.cache-gates-card,
-.cache-table-card {
-  min-width: 0;
-  background: rgba(18, 18, 21, 0.74);
-  border: 1px solid var(--ot-line);
-  border-radius: 8px;
-  padding: 12px;
-}
-
-.cache-gates {
-  list-style: none;
-  margin: 10px 0 0;
-  padding: 0;
-}
-
-.cache-gates li {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  border-top: 1px solid var(--ot-line);
-  color: var(--ot-muted);
-  font-size: 10px;
-  padding: 7px 0 7px 16px;
-  position: relative;
-}
-
-.cache-gates li:first-child { border-top: 0; }
-.cache-gates li::before {
-  position: absolute;
-  left: 0;
-  content: '○';
-  color: var(--ot-warning);
-}
-.cache-gates li.gate-pass::before { content: '✓'; color: var(--green-bright); }
-.cache-gates li.gate-pass strong { color: var(--ot-positive); }
-.cache-gates li.gate-pending strong { color: var(--ot-warning); }
-.cache-gates strong { font-variant-numeric: tabular-nums; text-align: right; }
-
-.cache-table-card {
-  margin-top: 10px;
-}
-
-.cache-table-scroll {
-  margin: 10px -12px -12px;
-}
-
-.cache-table {
-  min-width: 1200px;
-}
-
-.cache-samples-table {
-  min-width: 1500px;
-}
-
-.sample-flag {
-  display: inline-flex;
-  border: 1px solid var(--ot-line-strong);
-  border-radius: 999px;
-  color: var(--ot-muted);
-  font-size: 8px;
-  margin: 1px 2px 1px 0;
-  padding: 2px 5px;
-  white-space: nowrap;
-}
-
-.chart-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(260px, 0.9fr);
-  gap: 12px;
-  margin-bottom: 12px;
-}
-
-.chart-grid-even {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.chart-grid-three {
-  grid-template-columns: minmax(230px, 0.8fr) minmax(360px, 1.5fr) minmax(230px, 0.8fr);
-}
-
-.chart-card,
-.heatmap-card,
-.table-card {
-  min-width: 0;
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  padding: 14px;
-  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.02) inset, 0 10px 30px -18px rgba(0, 0, 0, 0.6);
-}
-
-.card-total {
-  color: var(--green-bright);
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-  font-weight: 700;
-  white-space: nowrap;
-}
-
-.chart-frame {
-  height: 230px;
-  margin-top: 10px;
-  min-width: 0;
-  position: relative;
-}
-
-.chart-frame-tall {
-  height: 260px;
-}
-
-.chart-empty {
-  min-height: 130px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--ot-muted);
-  font-size: 12px;
-  text-align: center;
-}
-
-.heatmap-card {
-  margin-bottom: 16px;
-}
-
-.heat-legend {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--ot-muted);
-  font-size: 9px;
-  white-space: nowrap;
-}
-
-.heat-legend i {
-  display: block;
-  width: 10px;
-  height: 10px;
-  border-radius: 2px;
-}
-
-.heatmap-scroll {
-  min-width: 0;
-  overflow-x: auto;
-  padding: 12px 0 3px;
-}
-
-.heatmap-head,
-.heatmap-row {
-  min-width: 680px;
-  display: grid;
-  grid-template-columns: 42px repeat(24, minmax(17px, 1fr));
-  gap: 4px;
-}
-
-.heatmap-head {
-  margin-bottom: 4px;
-}
-
-.heatmap-head span {
-  color: var(--ot-muted);
-  font-size: 8px;
-  text-align: center;
-}
-
-.heatmap-row + .heatmap-row {
-  margin-top: 4px;
-}
-
-.heat-day {
-  align-self: center;
-  color: var(--ot-muted);
-  font-size: 9px;
-  text-align: left;
-}
-
-.heat-cell {
-  aspect-ratio: 1.35;
-  border: 1px solid var(--ot-line);
-  border-radius: 2px;
-  min-height: 12px;
-}
-
-.heat-cell:focus-visible {
-  outline: 1px solid var(--ot-line-strong);
-}
-
-.scope-section {
-  margin-top: 2px;
-}
-
-.table-card {
-  margin-bottom: 12px;
-}
-
-.table-scroll {
-  overflow: auto;
-  margin: 12px -14px -14px;
-  border-top: 1px solid var(--border);
-}
-
-table {
-  width: 100%;
-  min-width: 940px;
-  border-collapse: collapse;
-  color: var(--ot-text-2);
-  font-size: 11px;
-}
-
-th,
-td {
-  border-bottom: 1px solid var(--ot-line);
-  padding: 10px 12px;
-  text-align: left;
-  vertical-align: middle;
-}
-
-th {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  background: var(--ot-surface-2);
-  color: var(--ot-muted);
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.045em;
-  text-transform: uppercase;
-  white-space: nowrap;
-}
-
-tbody tr:hover {
-  background: rgba(255, 255, 255, 0.018);
-}
-
-tbody tr:last-child td {
-  border-bottom: 0;
-}
-
-.numeric {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.sort-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 4px;
-  width: 100%;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-  font: inherit;
-  letter-spacing: inherit;
-  padding: 0;
-  text-transform: inherit;
-}
-
-th:first-child .sort-button,
-th:nth-child(2) .sort-button {
-  justify-content: flex-start;
-}
-
-.sort-button:hover {
-  color: var(--ot-text-2);
-}
-
-.sort-indicator {
-  width: 8px;
-  color: var(--green-bright);
-}
-
-.steward-link {
-  display: block;
-  width: fit-content;
-  color: var(--ot-text);
-  font-size: 12px;
-  font-weight: 600;
-  text-decoration: none;
-}
-
-.steward-link:hover {
-  color: var(--green-bright);
-}
-
-.steward-date,
-.cell-sub,
-.agent-id {
-  display: block;
-  color: var(--ot-muted);
-  font-size: 9px;
-  margin-top: 3px;
-}
-
-.agent-name {
-  color: var(--ot-text);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.status-chip {
-  display: inline-flex;
-  align-items: center;
-  border-radius: 999px;
-  background: var(--ot-surface-3);
-  color: var(--ot-text-2);
-  font-size: 10px;
-  padding: 3px 8px;
-  text-transform: capitalize;
-}
-
-.status-active { background: var(--ot-positive-soft); color: var(--ot-positive); }
-.status-planning { background: var(--ot-info-soft); color: var(--ot-info); }
-.status-paused,
-.status-budgetpaused { background: var(--ot-warning-soft); color: var(--ot-warning); }
-.status-blocked { background: var(--ot-negative-soft); color: var(--ot-negative); }
-.status-completed { background: var(--ot-info-soft); color: var(--ot-info); }
-.status-archived { background: var(--ot-surface-3); color: var(--ot-muted); }
-
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
-}
-
-@media (max-width: 1250px) {
-  .metric-grid {
-    grid-template-columns: repeat(4, minmax(120px, 1fr));
-  }
-
-  .cache-metric-grid {
-    grid-template-columns: repeat(4, minmax(120px, 1fr));
-  }
-
-  .chart-grid-three {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .chart-grid-three .chart-card-wide {
-    grid-column: 1 / -1;
-    grid-row: 1;
-  }
-}
-
-@media (max-width: 880px) {
-  .analytics-header {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-
-  .analytics-actions {
-    width: 100%;
-    justify-content: space-between;
-  }
-
-  .range-control {
-    overflow-x: auto;
-  }
-
-  .metric-grid {
-    grid-template-columns: repeat(3, minmax(110px, 1fr));
-  }
-
-  .chart-grid,
-  .chart-grid-even,
-  .chart-grid-three,
-  .cache-content-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .chart-grid-three .chart-card-wide {
-    grid-column: auto;
-    grid-row: auto;
-  }
-}
-
-@media (max-width: 560px) {
-  .analytics-actions {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .range-control {
-    justify-content: space-between;
-  }
-
-  .range-button {
-    flex: 1;
-    min-width: 34px;
-    padding-inline: 6px;
-  }
-
-  .metric-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .cache-metric-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .cache-verification {
-    padding: 12px;
-  }
-
-  .cache-verdict {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-
-  .chart-card,
-  .heatmap-card,
-  .table-card {
-    padding: 12px;
-  }
-
-  .chart-frame,
-  .chart-frame-tall {
-    height: 220px;
-  }
-
-  .section-heading,
-  .card-heading {
-    gap: 8px;
-  }
-
-  .section-heading {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-
-  .coverage-summary {
-    max-width: none;
-    text-align: left;
-  }
-
-  .coverage-badges {
-    justify-content: flex-start;
-  }
-
-  .generated-at {
-    display: block;
-  }
-
-  .generated-at::before {
-    content: "";
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .loading-spinner {
-    animation-duration: 1.8s;
-  }
-}
-
-.precision-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin: 14px 0 22px; }
-.precision-controls label { display: flex; flex-direction: column; gap: 6px; color: var(--ot-text-2); font-size: 12px; }
-.precision-controls input, .precision-controls select { background: var(--ot-surface-2); color: var(--ot-text); border: 1px solid var(--ot-line-strong); border-radius: 7px; padding: 8px 10px; color-scheme: dark; max-width: 100%; }
-.precision-controls span { color: var(--ot-muted); font-size: 12px; padding-bottom: 8px; }
-.range-control { flex-wrap: wrap; }
-.range-button { flex: 0 0 auto; min-width: max-content; letter-spacing: normal; }
-@media(max-width: 600px) { .precision-controls label { width: 100%; } }
-</style>

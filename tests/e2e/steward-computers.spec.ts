@@ -71,9 +71,9 @@ test('sleeping computers preserve their setup and resume explicitly', async ({ p
   const nav = page.getByRole('navigation', { name: 'Demiurge sections' });
   await expect(nav.getByRole('link', { name: 'Map', exact: true })).toHaveClass(/active/);
   await expect(nav.getByRole('link', { name: 'Computers', exact: true })).not.toHaveClass(/active/);
-  await expect(page.getByText('Sleeping — installed apps and files are preserved.')).toBeVisible();
+  await expect(page.getByText('Asleep. Its apps and files are kept.')).toBeVisible();
   await expect(page.locator('.live-desktop')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Resume computer' }).click();
+  await page.getByRole('button', { name: 'Resume Commander' }).click();
   await expect(page.locator('.live-desktop')).toHaveCount(1);
   expect(resumeCalls).toEqual([{ containerID: 'computer-1' }]);
 });
@@ -82,24 +82,67 @@ test('host outages have a diagnosis instead of an endless connecting screen', as
   const { resumeCalls } = await computers(page, { unavailable: true });
   await expect(page.getByText('Steward computers are unavailable')).toBeVisible();
   await expect(page.getByText('Docker engine is unreachable.')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Resume computer' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Resume Commander' })).toBeDisabled();
   await expect(page.locator('.live-desktop')).toHaveCount(0);
   expect(resumeCalls).toHaveLength(0);
 });
 
-test('a running computer shows its health and repairs without a restart', async ({ page }, testInfo) => {
+test('a running computer leads with its screen; its facts and repairs are inside', async ({ page }, testInfo) => {
   const { repairCalls } = await computers(page, { suspended: false });
   const card = page.locator('[data-container-id="computer-1"]');
-  await expect(card).toContainText('3 tabs');
-  await expect(card).toContainText('1480/2048 MB');
-  await expect(card).toContainText('1 OOM');
-  await expect(card).toContainText('The kernel killed a renderer for memory.');
+  await expect(card).toContainText('Commander');
+  await expect(card).toContainText('On · used 2 minutes ago');
+  await expect(card.locator('.live-desktop')).toHaveCount(1);
+  await expect(card.getByRole('img', { name: 'Memory: 1.4 GB of 2 GB' })).toBeVisible();
+  // Technical facts and ids stay off the card.
+  expect(await card.innerText()).not.toMatch(/computer-1|VNC|Daemon|OOM|MB/);
   await page.screenshot({ path: testInfo.outputPath('computers-tab.png'), fullPage: true });
 
-  await page.getByLabel('Repair Commander').selectOption('restart-browser');
+  await card.getByRole('button', { name: 'Look inside Commander' }).click();
+  const inside = page.getByRole('dialog', { name: 'Commander', exact: true });
+  await expect(inside).toContainText('3 tabs');
+  await expect(inside).toContainText('of 2 GB, ran out once');
+  await expect(inside).toContainText('Screen sharing');
+  await expect(inside).toContainText('The kernel killed a renderer for memory.');
+  await expect(inside).toContainText('Browser service');
+  expect(await inside.innerText()).not.toContain('computer-1');
+  await page.screenshot({ path: testInfo.outputPath('computer-inside.png') });
+  await inside.getByRole('button', { name: 'Restart browser' }).click();
   await expect.poll(() => repairCalls).toEqual([{ containerID: 'computer-1', action: 'restart-browser' }]);
   await expect(page.getByText('Commander: Browser restarted; sign-ins kept.')).toBeVisible();
 
-  await card.getByRole('button', { name: 'Diagnose' }).click();
-  await expect(page.getByRole('dialog', { name: /Commander/ })).toBeVisible();
+  // The picture inside is also the way to take control.
+  await inside.getByRole('button', { name: 'Take control of Commander' }).click();
+  await expect(inside).toHaveCount(0);
+  await expect(page.getByRole('dialog', { name: 'Control Commander' })).toBeVisible();
+});
+
+test('right-click offers everything a computer can do', async ({ page }) => {
+  const { repairCalls, resumeCalls } = await computers(page);
+  const card = page.locator('[data-container-id="computer-1"]');
+  const menu = page.getByTestId('menu'), item = (name: string) => menu.getByRole('menuitem', { name, exact: true });
+  await card.click({ button: 'right' });
+  await expect(menu).toContainText('Commander');
+  await expect(item('Take control')).toHaveCount(0);
+  await item('Resume').click();
+  await expect.poll(() => resumeCalls).toEqual([{ containerID: 'computer-1' }]);
+  await expect(card.locator('.live-desktop')).toHaveCount(1);
+
+  await card.click({ button: 'right' });
+  await expect(item('Resume')).toHaveCount(0);
+  for (const name of ['Look inside', 'Restart browser', 'Restart desktop', 'Restart computer', 'Refresh helpers']) await expect(item(name)).toBeEnabled();
+  expect(await menu.innerText()).not.toContain('computer-1');
+  await item('Restart desktop').click();
+  await expect.poll(() => repairCalls).toEqual([{ containerID: 'computer-1', action: 'restart-components' }]);
+  await card.click({ button: 'right' });
+  await item('Take control').click();
+  await expect(page.getByRole('dialog', { name: 'Control Commander' })).toBeVisible();
+});
+
+test('nothing on the right-click menu acts on a computer while its host is down', async ({ page }) => {
+  await computers(page, { unavailable: true });
+  await page.locator('[data-container-id="computer-1"]').click({ button: 'right', position: { x: 12, y: 12 } });
+  const menu = page.getByTestId('menu');
+  await expect(menu.getByRole('menuitem', { name: 'Resume', exact: true })).toBeDisabled();
+  await expect(menu.getByRole('menuitem', { name: 'Restart computer', exact: true })).toBeDisabled();
 });

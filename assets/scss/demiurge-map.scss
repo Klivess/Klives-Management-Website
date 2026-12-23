@@ -2,6 +2,8 @@
    The pictures carry the colour. Everything else is ink, hairlines and small marks, on the page itself
    rather than in boxes. Amber means "needs you" and nothing else is amber. */
 
+/* The map uses every pixel down to the bottom of the window, so its page is set tighter than the others. */
+.dmx-main:has(> .dmap-layout) { gap: 12px; }
 .dmap-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 24px; min-height: 48px; padding-top: 6px; }
 .dmap-head__text { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; min-width: 0; }
 .dmap-state { align-self: center; padding-top: 3px; }
@@ -11,23 +13,20 @@
 .dmap-head__actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .dmap-state { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; color: var(--dmx-ink-2); }
 
-/* Buttons on these two pages are quiet: an outline, no fills. */
-.dmx:has(.dmap-head) :is(.dmx-btn, .dmx-btn--primary, .dmx-btn--go, .dmx-btn--stop, .dmx-btn--danger) { background: none; border-color: var(--dmx-line-strong); color: var(--dmx-ink); font-weight: 550; }
-.dmx:has(.dmap-head) .dmx-btn:hover:not(:disabled) { background: rgba(168, 176, 214, 0.08); border-color: rgba(168, 176, 214, 0.34); }
-.dmx:has(.dmap-head) .dmx-btn--ghost { border-color: transparent; color: var(--dmx-ink-2); }
-.dmx:has(.dmap-head) .dmx-search { background: none; }
-.dmx:has(.dmap-head) .dmx-nav__link.active { background: none; }
-
 .dmap-layout { display: flex; flex-wrap: wrap; gap: 20px 36px; align-items: flex-start; }
 .dmap-side { flex: 1 1 320px; min-width: 0; max-width: 100%; display: flex; flex-direction: column; gap: 26px; }
 .dmx .dmap-side__title { font-size: 14px; font-weight: 600; color: var(--dmx-ink-2); }
 @media (max-width: 1100px) { .dmap-side[data-first] { order: -1; flex-basis: 100%; } }
-@media (min-width: 1101px) { .dmap-side { flex: 0 0 300px; padding-top: 14px; } .dmap-layout { flex-wrap: nowrap; } }
+@media (min-width: 1101px) { .dmap-side { flex: 0 0 clamp(300px, 21%, 420px); padding-top: 14px; } .dmap-layout { flex-wrap: nowrap; } }
+
+.dmap-fresh ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 18px; margin-top: 14px; }
+.dmap-fresh .dmade { color: var(--dmx-ink); font-size: 14px; }
+@media (max-width: 1100px) { .dmap-fresh { display: none; } }
 
 /* ── the map ── */
 .dmap { position: relative; flex: 999 1 640px; min-width: 0; }
 .dmap__spokes { position: absolute; left: 0; top: 0; animation: dmx-fade 0.4s; }
-.dmap__spokes path { stroke-width: 1; }
+.dmap__spokes path { stroke-width: 1; vector-effect: non-scaling-stroke; }
 .dmap__spokes path[data-asks] { stroke-width: 1.5; }
 .dmap__you {
   position: absolute; width: 92px; height: 92px; margin: -46px 0 0 -46px; border-radius: 50%; display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -37,8 +36,8 @@
 .dmap__you span { font-size: 12.5px; color: var(--dmx-ink-2); }
 .dmap__you[data-asks] span { color: var(--dmx-need); }
 
-.dmap-node { position: absolute; border-radius: 14px; color: var(--dmx-ink); --tone: var(--dmx-ink-3); }
-@media (prefers-reduced-motion: no-preference) { .dmap[data-settled] .dmap-node { transition: left 0.45s, top 0.45s, width 0.45s, height 0.45s; } }
+.dmap-node { position: absolute; transform-origin: 0 0; border-radius: 14px; color: var(--dmx-ink); --tone: var(--dmx-ink-3); }
+@media (prefers-reduced-motion: no-preference) { .dmap[data-settled] .dmap-node { transition: left 0.45s, top 0.45s, width 0.45s, height 0.45s, transform 0.45s; } }
 .dmap-node[data-tone='work'] { --tone: var(--dmx-work); }
 .dmap-node[data-tone='need'] { --tone: var(--dmx-need); }
 .dmap-node[data-tone='fault'] { --tone: var(--dmx-need); }
@@ -207,14 +206,14 @@
   display: flex; flex-direction: column; border-radius: 14px; background: #101118; overflow: hidden; outline: none; box-shadow: 0 0 0 1px var(--dmx-line-strong), 0 24px 80px rgba(0, 0, 0, 0.6);
 }
 .dmap-viewer__pic { min-height: 0; flex: 0 1 auto; display: flex; justify-content: center; }
-.dmap-viewer__pic img { width: auto; height: auto; max-width: 100%; max-height: calc(100vh - 170px); object-fit: contain; }
+.dmap-viewer__pic img { width: auto; height: auto; max-width: 100%; max-height: calc(100vh / var(--dmx-zoom) - 170px); object-fit: contain; }
 .dmap-viewer__text { display: flex; align-items: flex-start; gap: 10px; padding: 16px 18px; }
 .dmap-viewer__text > div { flex: 1; min-width: 0; font-size: 14px; display: flex; flex-direction: column; gap: 4px; color: var(--dmx-ink-2); }
 .dmap-viewer__text h2 { font-size: 17px; font-weight: 600; color: var(--dmx-ink); }
 
 /* ── figures ── */
 .dfig { display: grid; grid-template-columns: repeat(auto-fit, minmax(108px, 1fr)); gap: 22px 28px; }
-.dfig--fleet { padding: 6px 0 10px; max-width: 1000px; }
+.dfig--fleet { padding: 6px 0 10px; }
 .dfig dt { font-size: 12.5px; color: var(--dmx-ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dfig__value { font-family: var(--dmx-display); font-size: 21px; font-weight: 500; letter-spacing: -0.01em; line-height: 1.35; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .dfig__value small { margin-left: 7px; font-size: 12.5px; font-weight: 500; letter-spacing: 0; color: var(--dmx-ink-3); }

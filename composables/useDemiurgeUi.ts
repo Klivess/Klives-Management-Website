@@ -55,8 +55,8 @@ export function dmShortId(id: string | null | undefined, n = 12): string {
 
 export interface DemiurgeScheduleEntry {
   agentID: string; label: string;
-  /** working · waiting (for LLM capacity) · held (provider backoff) · sleeping · done */
-  state: 'working' | 'waiting' | 'held' | 'sleeping' | 'done';
+  /** working · waiting (for LLM capacity) · approval (needs your answer) · held (provider backoff) · sleeping · done */
+  state: 'working' | 'waiting' | 'approval' | 'held' | 'sleeping' | 'done';
   detail: string; nextWakeAt: string | null;
 }
 export interface DemiurgeSchedule {
@@ -68,6 +68,7 @@ export interface DemiurgeSchedule {
 export const DM_SCHEDULE_STATE: Record<string, { label: string; tone: string }> = {
   working: { label: 'Working', tone: 'ok' },
   waiting: { label: 'Waiting for LLM', tone: 'warn' },
+  approval: { label: 'Waiting for you', tone: 'warn' },
   held: { label: 'Held', tone: 'bad' },
   sleeping: { label: 'Asleep', tone: '' },
   done: { label: 'Idle', tone: '' },

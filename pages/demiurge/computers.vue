@@ -82,6 +82,8 @@
       </footer>
     </section>
 
+    <DemiurgeStartTimes />
+
     <Teleport to="body">
       <template v-if="control">
         <div class="dmx-layer dmx-scrim" @click="control = null"></div>
@@ -109,6 +111,7 @@ import DemiurgeShell from '~/components/Demiurge/Shell.vue';
 import DemiurgeIcon from '~/components/Demiurge/Icon.vue';
 import DemiurgeComputerCard from '~/components/Demiurge/ComputerCard.vue';
 import DemiurgeComputerDrawer from '~/components/Demiurge/ComputerDrawer.vue';
+import DemiurgeStartTimes from '~/components/Demiurge/StartTimes.vue';
 import DemiurgeContainerRemoteDesktop from '~/components/Demiurge/ContainerRemoteDesktop.vue';
 import { dmGet, dmPost, type DemiurgeComputer, type DemiurgeHostHealth } from '~/composables/useDemiurgeUi';
 import { useDmxPoll, useDmxToasts } from '~/composables/useDemiurgeConsole';

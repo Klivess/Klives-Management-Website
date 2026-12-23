@@ -205,7 +205,7 @@ const SCHEDULE_EVENTS = new Set(['commander-wake', 'agent-wake', 'wake-completed
 const { schedule, reload: loadSchedule } = useStewardSchedule(() => props.stewardId, 15000);
 const scheduleRows = computed<DemiurgeScheduleEntry[]>(() => (schedule.value?.agents ?? []).slice(0, 8));
 function stateOf(row: DemiurgeScheduleEntry) { return DM_SCHEDULE_STATE[row.state] ?? { label: row.state, tone: '' }; }
-function scheduleTone(state: string): DmTone { return state === 'working' ? 'work' : state === 'waiting' ? 'need' : state === 'held' ? 'fault' : 'rest'; }
+function scheduleTone(state: string): DmTone { return state === 'working' ? 'work' : state === 'waiting' || state === 'approval' ? 'need' : state === 'held' ? 'fault' : 'rest'; }
 const gates = ref<any[]>([]);
 const computers = ref<DemiurgeComputer[]>([]);
 const activity = ref<Record<string, any>>({});
@@ -246,6 +246,7 @@ const nextSteps = computed(() => {
 const liveAgents = computed(() => Object.values(activity.value)
   .filter((a: any) => now.value - new Date(a.updatedAt).getTime() < 10 * 60 * 1000));
 const nowSubtitle = computed(() => {
+  if (props.steward.status === 'Active' && schedule.value?.agents.find(a => a.agentID === 'commander')?.state === 'approval') return 'Commander is waiting for your answer';
   if (liveAgents.value.length) return `${liveAgents.value.length} ${liveAgents.value.length === 1 ? 'agent' : 'agents'} working right now`;
   const commander = schedule.value?.agents.find(a => a.agentID === 'commander');
   if (commander && commander.state !== 'working' && props.steward.status === 'Active')
@@ -270,7 +271,7 @@ const milestonePct = computed(() => milestones.value.length ? Math.round(100 * m
 const planSubtitle = computed(() => {
   const blocked = stepCounts.value.blocked ? ` · ${stepCounts.value.blocked} blocked` : '';
   if (props.grandPlan?.current) return `Grand Plan v${props.grandPlan.current.version} · ${stepCounts.value.done}/${stepCounts.value.total} steps done${blocked}`;
-  return props.steward.status === 'Planning' ? 'Awaiting your approval' : `${stepCounts.value.total} steps in the ledger${blocked}`;
+  return props.steward.status === 'Planning' ? 'Preparing a plan for your approval' : `${stepCounts.value.total} steps in the ledger${blocked}`;
 });
 function msTone(status: string): DmTone { return status === 'Done' ? 'work' : status === 'InProgress' ? 'info' : status === 'Blocked' ? 'fault' : 'rest'; }
 function msLabel(status: string) { return status === 'InProgress' ? 'In progress' : status || 'Pending'; }

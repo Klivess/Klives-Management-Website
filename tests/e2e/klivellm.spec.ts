@@ -227,6 +227,58 @@ test.describe('KliveLLM console', () => {
     await expect(page.getByTestId('router-groq').getByTestId('router-test-result')).toContainText('Reachable');
   });
 
+  test('changes a built-in router’s default model, and sends it only when changed', async ({ page }) => {
+    await page.setViewportSize({ width: 1600, height: 1000 });
+    const api = await openLlm(page);
+    const saves = () => api.posts.filter(p => p.path === '/klivellm/routers/save').map(p => p.body.router);
+    await page.getByTestId('tab-routers').click();
+    const card = page.getByTestId('router-airouter');
+    const dialog = page.getByTestId('llx-router-dialog');
+    await expect(card).toContainText('default model Qwen3.8');
+
+    await card.getByRole('button', { name: 'Edit' }).click();
+    const model = dialog.getByTestId('router-model');
+    await expect(model).toHaveValue('Qwen3.8');
+    await expect(model).toBeFocused();
+    // Suggestions come from the router's own list; a model outside it is allowed, with a warning.
+    await expect(dialog.locator('#llx-router-models option[value="google/gemini-3-flash"]')).toBeAttached();
+    await model.fill('DeepSeek-V9');
+    await expect(dialog.getByTestId('router-model-unlisted')).toContainText('AIRouter did not list this model');
+    await model.fill('');
+    await expect(dialog.getByTestId('router-save')).toBeDisabled();
+    await model.fill('google/gemini-3-flash');
+    await expect(dialog.getByTestId('router-model-unlisted')).toHaveCount(0);
+    await dialog.getByTestId('router-save').click();
+    await expect(dialog).toHaveCount(0);
+    await expect(card).toContainText('default model google/gemini-3-flash');
+    expect(saves()).toHaveLength(1);
+    expect(saves()[0]).toMatchObject({ id: 'airouter', builtIn: true, defaultModel: 'google/gemini-3-flash', monthlyFeeUsd: 20, enabled: true });
+
+    // A saved note, or a switch, leaves the model alone.
+    await card.getByRole('button', { name: 'Edit' }).click();
+    await dialog.getByPlaceholder('What it is for, its limits…').fill('shared key');
+    await dialog.getByTestId('router-save').click();
+    await expect(dialog).toHaveCount(0);
+    expect(saves()[1]).toMatchObject({ id: 'airouter', notes: 'shared key' });
+    expect(saves()[1]).not.toHaveProperty('defaultModel');
+    await page.getByTestId('router-huggingface').getByRole('button', { name: 'Switch off' }).click();
+    await page.getByTestId('llx-confirm-yes').click();
+    await expect.poll(() => saves().length).toBe(3);
+    expect(saves()[2]).toMatchObject({ id: 'huggingface', enabled: false });
+    expect(saves()[2]).not.toHaveProperty('defaultModel');
+
+    // A refused model keeps the dialog open; the local model has none to change.
+    await page.getByTestId('router-openrouter').getByRole('button', { name: 'Edit' }).click();
+    await model.fill('gpt-5');
+    await dialog.getByTestId('router-save').click();
+    await expect(dialog.locator('.llx-banner')).toContainText('was not saved');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.getByTestId('router-openrouter')).toContainText('default model openai/gpt-5-mini');
+    await page.getByTestId('router-local').getByRole('button', { name: 'Edit' }).click();
+    await expect(dialog).toBeVisible();
+    await expect(model).toHaveCount(0);
+  });
+
   test('opens a lane from Services and pauses it after asking', async ({ page }) => {
     await page.setViewportSize({ width: 1600, height: 1000 });
     const api = await openLlm(page);

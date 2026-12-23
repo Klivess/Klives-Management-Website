@@ -13,13 +13,7 @@
       </div>
     </section>
 
-    <div v-if="hostProblem" class="dmx-banner" data-tone="fault" role="alert">
-      <DemiurgeIcon name="octagon-x" />
-      <div class="dmx-banner__body"><b>The computer host is unavailable</b>{{ hostProblem }}<template v-if="health?.recoveryStatus"> {{ health.recoveryStatus }}</template></div>
-    </div>
-    <div v-else-if="health?.recoveryInProgress" class="dmx-banner" data-tone="need" role="status">
-      <DemiurgeIcon name="refresh" class="dmx-spin" /><div class="dmx-banner__body"><b>Bringing the computer host back</b>{{ health.recoveryStatus }}</div>
-    </div>
+    <DemiurgeHostTrouble :health="health" :now="now" :titled="false" @tried="load" />
 
     <section class="dfig dmpcs__figures" aria-label="Computer host summary">
       <div class="dfig__one" title="When every place is taken, the computer unused for longest sleeps to make room.">
@@ -79,7 +73,7 @@
         <DemiurgeComputerCard
           v-for="c in visible" :key="c.containerID"
           :computer="c" :label="labelFor(c)" :steward-name="stewardName(c.stewardID)"
-          :show-live="livePreviews" compact :host-down="!!hostProblem" :busy="busy === c.containerID"
+          :show-live="livePreviews" compact :host-down="!!trouble && !isAwake(c)" :busy="busy === c.containerID"
           @control="control = c" @inspect="inspecting = c" @resume="resume(c)" @repair="action => repair(c, action)"
         />
       </div>
@@ -116,7 +110,8 @@ import DemiurgeComputerCard, { computerName, isAwake, isBroken, megabytes } from
 import DemiurgeComputerDrawer from '~/components/Demiurge/ComputerDrawer.vue';
 import DemiurgeStartTimes from '~/components/Demiurge/StartTimes.vue';
 import DemiurgeContainerRemoteDesktop from '~/components/Demiurge/ContainerRemoteDesktop.vue';
-import { dmGet, dmPost, type DemiurgeComputer, type DemiurgeHostHealth } from '~/composables/useDemiurgeUi';
+import DemiurgeHostTrouble from '~/components/Demiurge/HostTrouble.vue';
+import { dmGet, dmHostTrouble, dmPost, type DemiurgeComputer, type DemiurgeHostHealth } from '~/composables/useDemiurgeUi';
 import { useDmxPoll, useDmxToasts } from '~/composables/useDemiurgeConsole';
 import { useDmxMenu, type DmxMenuItem } from '~/composables/useDemiurgeMenu';
 import { ageWords, countText, type DmTone } from '~/scripts/demiurgeConsole';
@@ -142,14 +137,13 @@ const filter = ref<'all' | 'running' | 'asleep' | 'problems'>('all');
 const stewardFilter = ref('');
 const now = ref(Date.now());
 
-const hostProblem = computed(() => health.value?.daemonProblem
-  || (health.value?.available === false ? health.value.reason : '')
-  || (health.value?.restartRequired ? 'Windows needs one restart to bring the computer host (WSL) back. Omnipotent never restarts the host itself.' : ''));
+const trouble = computed(() => dmHostTrouble(health.value, now.value));
+const broken = (c: DemiurgeComputer) => isBroken(c, !!trouble.value);
 
 const counts = computed(() => ({
   running: computers.value.filter(isAwake).length,
   asleep: computers.value.filter(c => c.state === 'asleep').length,
-  problems: computers.value.filter(isBroken).length,
+  problems: computers.value.filter(broken).length,
   daemon: computers.value.filter(c => c.daemon && c.daemon.protocol >= 2).length,
   oom: computers.value.reduce((n, c) => n + (c.daemon?.memory?.oomKills ?? 0), 0),
 }));
@@ -168,16 +162,19 @@ const filters = computed(() => [
 const stewardOptions = computed(() => [...new Set(computers.value.map(c => c.stewardID))]
   .map(id => ({ id, name: stewardName(id) })).sort((a, b) => a.name.localeCompare(b.name)));
 // The ones that need a look come first, then those awake, then the sleepers.
-const place = (c: DemiurgeComputer) => isBroken(c) ? 0 : c.state === 'asleep' ? 2 : 1;
+const place = (c: DemiurgeComputer) => broken(c) ? 0 : c.state === 'asleep' ? 2 : 1;
 const visible = computed(() => computers.value
   .filter(c => !stewardFilter.value || c.stewardID === stewardFilter.value)
-  .filter(c => filter.value === 'all' ? true : filter.value === 'running' ? isAwake(c) : filter.value === 'asleep' ? c.state === 'asleep' : isBroken(c))
+  .filter(c => filter.value === 'all' ? true : filter.value === 'running' ? isAwake(c) : filter.value === 'asleep' ? c.state === 'asleep' : broken(c))
   .sort((a, b) => place(a) - place(b) || stewardName(a.stewardID).localeCompare(stewardName(b.stewardID)) || labelFor(a).localeCompare(labelFor(b))));
 const inspected = computed(() => computers.value.find(c => c.containerID === inspecting.value?.containerID) ?? inspecting.value);
 
 const verdict = computed<{ tone: DmTone; headline: string; sub: string }>(() => {
   if (loading.value) return { tone: 'rest', headline: 'Looking at the computers…', sub: '' };
-  if (hostProblem.value) return { tone: 'fault', headline: 'The computer host is down', sub: 'Agents that need a computer wait for it. Nothing else stops.' };
+  if (trouble.value) return {
+    tone: trouble.value.tone, headline: trouble.value.headline,
+    sub: counts.value.running ? 'Computers that still answer go on working. Nothing else stops.' : 'Agents that need a computer wait for it. Nothing else stops.',
+  };
   const total = computers.value.length, { running, asleep, problems } = counts.value;
   if (!total) return { tone: 'rest', headline: 'No computers yet', sub: '' };
   const base = [running ? `${running} running` : '', asleep ? `${asleep} asleep` : ''].filter(Boolean).join(', ');

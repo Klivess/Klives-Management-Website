@@ -33,7 +33,7 @@
         <!-- Everything else keeps your defaults. It stays mounted while folded, so files go on uploading. -->
         <div class="dmx-new__more">
           <button type="button" class="dmx-new__fold" :aria-expanded="showMore" aria-controls="np-more" @click="showMore = !showMore">
-            <DemiurgeIcon name="chevron-right" /><b>More choices</b><span class="dmx-dim">exact amounts, team size, computers, files, models</span>
+            <DemiurgeIcon name="chevron-right" /><b>More choices</b><span class="dmx-dim">exact amounts, team size, computers, files</span>
           </button>
           <div v-show="showMore" id="np-more" class="dmx-new__rest">
             <div class="dmx-new__exact">
@@ -72,24 +72,6 @@
               hint="Briefs, research, brand kits or whole folders. They are there before it first wakes."
               @state="onUploadState"
             />
-
-            <div>
-              <button type="button" class="dmx-set__route" :aria-expanded="showModels" @click="showModels = !showModels">
-                <b>Models</b><span class="dmx-dim dmx-truncate" :title="settings.commanderRoutes?.[0]">{{ shortModel(settings.commanderRoutes?.[0]) || 'No model' }} leads</span><DemiurgeIcon name="chevron-down" />
-              </button>
-              <template v-if="showModels">
-                <ModelRouteList
-                  v-for="f in modelFields"
-                  :key="f.key"
-                  v-model="settings[f.key]"
-                  v-model:parameters="settings.routeParameters[f.route]"
-                  :label="f.label"
-                  :placeholder="f.placeholder"
-                  :show-parameters="!('parametersNote' in f)"
-                  :parameters-note="'parametersNote' in f ? f.parametersNote : ''"
-                />
-              </template>
-            </div>
           </div>
         </div>
       </div>
@@ -135,7 +117,6 @@ import { RequestGETFromKliveAPI, RequestPOSTFromKliveAPI } from '~/scripts/APIIn
 import { dmUsd } from '~/scripts/demiurgeConsole';
 import DemiurgeFace from '~/components/Demiurge/Face.vue';
 import DemiurgeFileUploader from '~/components/Demiurge/FileUploader.vue';
-import ModelRouteList from '~/components/Demiurge/ModelRouteList.vue';
 import DemiurgeShell from '~/components/Demiurge/Shell.vue';
 import DemiurgeIcon from '~/components/Demiurge/Icon.vue';
 
@@ -166,28 +147,11 @@ const form = reactive({
   subAgentCap: 5,
 });
 
-// `route` is the server-side RouteParameters key for the same route the `key` list configures.
-const modelFields = [
-  { key: 'commanderRoutes', route: 'commander', legacy: 'commanderModel', label: 'Commander', placeholder: 'anthropic/claude-sonnet-4.5' },
-  { key: 'utilityRoutes', route: 'utility', legacy: 'utilityModel', label: 'Reports', placeholder: 'openai/gpt-4.1-mini' },
-  { key: 'councilRoutes', route: 'council', legacy: 'councilModel', label: 'Second opinions', placeholder: 'anthropic/claude-sonnet-4.5' },
-  { key: 'tierTextRoutes', route: 'tierText', legacy: 'tierTextModel', label: 'Agents that read', placeholder: 'openai/gpt-4.1-mini' },
-  { key: 'tierTextImageRoutes', route: 'tierTextImage', legacy: 'tierTextImageModel', label: 'Agents that see pictures', placeholder: 'openai/gpt-4.1' },
-  { key: 'tierTextImageVideoRoutes', route: 'tierTextImageVideo', legacy: 'tierTextImageVideoModel', label: 'Agents that watch video', placeholder: 'anthropic/claude-sonnet-4.5' },
-  { key: 'tierTextImageVideoAudioRoutes', route: 'tierTextImageVideoAudio', legacy: 'tierTextImageVideoAudioModel', label: 'Agents that hear', placeholder: 'google/gemini-2.5-pro' },
-  { key: 'stimulusFreeRoutes', route: 'stimulusFree', legacy: 'stimulusFreeModel', label: 'Sorting what arrives', placeholder: 'openai/gpt-4.1-mini' },
-  {
-    key: 'stimulusFallbackRoutes', route: 'stimulusFallback', legacy: 'stimulusFallbackModel',
-    label: 'Sorting, in reserve', placeholder: 'openai/gpt-4.1-mini',
-    parametersNote: 'These stand in when “Sorting what arrives” fails, and share its fine-tuning.',
-  },
-] as const;
 const SWITCHES = [
   { key: 'containersEnabled', label: 'Desktop computers', help: 'Real desktops with a mouse, a keyboard and a browser.' },
   { key: 'visionEnabled', label: 'Vision', help: 'Agents see the screen after each thing they do.' },
   { key: 'planApprovalRequired', label: 'Approve the plan first', help: 'It only prepares until you say yes to its plan.' },
 ];
-const shortModel = (route: string | undefined) => String(route ?? '').trim().split('/').pop()!;
 
 const settings = reactive<Record<string, any>>({
   visionEnabled: true,
@@ -195,29 +159,21 @@ const settings = reactive<Record<string, any>>({
   containersEnabled: false,
   desktopImage: 'omnipotent/demiurge-desktop:latest',
   desktopAllocation: 'PerAgentContainers',
-  commanderRoutes: [''], utilityRoutes: [''], councilRoutes: [''],
-  tierTextRoutes: [''], tierTextImageRoutes: [''], tierTextImageVideoRoutes: [''], tierTextImageVideoAudioRoutes: [''],
-  stimulusFreeRoutes: [''], stimulusFallbackRoutes: [''],
-  // Per-route sampling parameters; every route gets a bag so v-model:parameters always has a target.
-  routeParameters: Object.fromEntries(modelFields.map(f => [f.route, {} as Record<string, any>])),
 });
 const defaults = ref<Record<string, any>>({});
 
 const showMore = ref(false);
-const showModels = ref(false);
 const deploying = ref(false);
 const error = ref('');
 const nameInput = ref<HTMLInputElement | null>(null);
 const initialUploader = ref<InstanceType<typeof DemiurgeFileUploader> | null>(null);
 const uploadState = ref({ sessionID: null as string | null, selected: 0, ready: true, busy: false });
 
-const routesValid = computed(() => modelFields.every(f => Array.isArray(settings[f.key]) && settings[f.key].length > 0 && settings[f.key].every((r: string) => !!r.trim())));
-const canDeploy = computed(() => !!form.name && !!form.goal && (form.tokenBudgetUsd || 0) > 0 && uploadState.value.ready && !uploadState.value.busy && routesValid.value);
+const canDeploy = computed(() => !!form.name && !!form.goal && (form.tokenBudgetUsd || 0) > 0 && uploadState.value.ready && !uploadState.value.busy);
 /** What still stands between this and Deploy, in one line. */
 const missing = computed(() => {
   const needs = [!form.name && 'a name', !form.goal && 'a goal', !((form.tokenBudgetUsd || 0) > 0) && 'an AI budget'].filter(Boolean) as string[];
   if (needs.length) return `Still needs ${needs.length > 1 ? `${needs.slice(0, -1).join(', ')} and ` : ''}${needs[needs.length - 1]}`;
-  if (!routesValid.value) return 'A model line is empty, under More choices';
   return uploadState.value.ready ? '' : uploadState.value.busy ? 'Files are still uploading' : 'Some files did not upload';
 });
 /** The team it may grow to, as places around it: the Commander first, from the left round underneath. */
@@ -230,7 +186,7 @@ const seats = computed(() => {
 });
 function onUploadState(value: typeof uploadState.value) { uploadState.value = value; }
 
-// Prefill model routing + behaviour from the system defaults so the page shows the
+// Prefill behaviour from the system defaults so the page shows the
 // inherited values Klives can override, rather than empty boxes.
 async function loadDefaults() {
   try {
@@ -239,9 +195,6 @@ async function loadDefaults() {
     const d = await res.json();
     defaults.value = { ...d, planApprovalRequired: d.planApprovalRequired ?? false };
     settings.planApprovalRequired = defaults.value.planApprovalRequired;
-    for (const f of modelFields) settings[f.key] = cleanRoutes(d[f.key] ?? [d[f.legacy] ?? f.placeholder]);
-    settings.routeParameters = Object.fromEntries(
-      modelFields.map(f => [f.route, { ...((d.routeParameters ?? {})[f.route] ?? {}) }]));
     settings.visionEnabled = d.visionEnabled ?? true;
     settings.containersEnabled = d.containersEnabled ?? false;
     settings.desktopImage = d.desktopImage ?? 'omnipotent/demiurge-desktop:latest';
@@ -250,32 +203,11 @@ async function loadDefaults() {
 
 // Only send settings that differ from the inherited defaults — an unchanged Steward
 // simply inherits, keeping the create payload minimal and future-proof.
-function cleanRoutes(value: any): string[] {
-  const seen = new Set<string>();
-  return (Array.isArray(value) ? value : [value]).map(v => String(v ?? '').trim()).filter(v => {
-    const key = v.toLowerCase();
-    return !!v && !seen.has(key) && !!seen.add(key);
-  });
-}
-
-// Routes with no pinned parameters are dropped rather than sent as empty objects, so the payload
-// carries only what Klives actually configured (and matches what the server stores back).
-function prunedRouteParameters(source: Record<string, any>): Record<string, any> {
-  return Object.fromEntries(Object.entries(source ?? {})
-    .filter(([, values]) => values && Object.keys(values).length > 0));
-}
-
 function changedSettings(): Record<string, any> {
   const patch: Record<string, any> = {};
-  const keys = [...modelFields.map(f => f.key), 'routeParameters', 'visionEnabled', 'planApprovalRequired', 'containersEnabled', 'desktopImage', 'desktopAllocation'];
-  for (const k of keys) {
-    const cur = k === 'routeParameters' ? prunedRouteParameters(settings[k]) : settings[k];
-    const base = k === 'routeParameters' ? prunedRouteParameters(defaults.value[k]) : defaults.value[k];
-    if (k === 'routeParameters' && Object.keys(cur).length === 0 && Object.keys(base).length === 0) continue;
-    if (base === undefined || JSON.stringify(cur) !== JSON.stringify(base)) {
-      if (k.endsWith('Routes')) patch[k] = cleanRoutes(cur);
-      else if (cur !== '' && cur !== undefined && cur !== null) patch[k] = cur;
-    }
+  for (const k of ['visionEnabled', 'planApprovalRequired', 'containersEnabled', 'desktopImage', 'desktopAllocation']) {
+    const cur = settings[k], base = defaults.value[k];
+    if (cur !== base && cur !== '' && cur !== undefined && cur !== null) patch[k] = cur;
   }
   return patch;
 }

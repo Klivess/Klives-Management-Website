@@ -1,13 +1,8 @@
 <template>
   <div class="dmx-stack">
-    <div v-if="hostProblem" class="dmx-banner" data-tone="fault" role="status">
-      <DemiurgeIcon name="octagon-x" />
-      <div class="dmx-banner__body">
-        <b>Steward computers are unavailable</b>{{ hostProblem }}
-        <details v-if="health?.recoveryStatus" class="dmx-cpanel__details"><summary>Recovery details</summary>{{ health.recoveryStatus }}</details>
-      </div>
-      <div class="dmx-banner__actions"><NuxtLink to="/demiurge/computers" class="dmx-btn dmx-btn--sm">Host status</NuxtLink></div>
-    </div>
+    <DemiurgeHostTrouble :health="health" :now="now" @tried="load">
+      <NuxtLink to="/demiurge/computers" class="dmx-btn dmx-btn--ghost dmx-btn--sm">Host status</NuxtLink>
+    </DemiurgeHostTrouble>
 
     <DemiurgeCard title="Computers" icon="monitor" :meta="meta" flush>
       <template #tools><NuxtLink to="/demiurge/computers" class="dmx-btn dmx-btn--ghost dmx-btn--sm">Every Steward's computers<DemiurgeIcon name="arrow-right" /></NuxtLink></template>
@@ -20,7 +15,7 @@
         <div class="dmx-computers dmx-computers--large" :data-single="computers.length === 1 || undefined">
           <DemiurgeComputerCard
             v-for="c in computers" :key="c.containerID"
-            :computer="c" :label="labelFor(c)" show-live :host-down="!!hostProblem"
+            :computer="c" :label="labelFor(c)" show-live :host-down="hostDown && !isAwake(c)"
             :busy="busy === c.containerID"
             @control="control = c" @inspect="inspecting = c" @resume="resume(c)" @repair="action => repair(c, action)"
           />
@@ -58,7 +53,8 @@ import DemiurgeComputerCard, { computerName, isAwake, isBroken } from '~/compone
 import DemiurgeComputerDrawer from '~/components/Demiurge/ComputerDrawer.vue';
 import DemiurgeContainerRemoteDesktop from '~/components/Demiurge/ContainerRemoteDesktop.vue';
 import { useDmxToasts } from '~/composables/useDemiurgeConsole';
-import { dmGet, dmPost, type DemiurgeComputer, type DemiurgeHostHealth } from '~/composables/useDemiurgeUi';
+import DemiurgeHostTrouble from '~/components/Demiurge/HostTrouble.vue';
+import { dmGet, dmHostTrouble, dmPost, type DemiurgeComputer, type DemiurgeHostHealth } from '~/composables/useDemiurgeUi';
 
 const props = defineProps<{ stewardId: string }>();
 
@@ -74,13 +70,12 @@ const drawer = ref<{ reload: () => void } | null>(null);
 const { toast } = useDmxToasts();
 let poll: ReturnType<typeof setInterval> | null = null;
 
-const hostProblem = computed(() => health.value?.daemonProblem
-  || (health.value?.available === false ? health.value.reason : '')
-  || (health.value?.restartRequired ? 'Windows needs one restart to bring the computer host (WSL) back.' : ''));
+const now = ref(Date.now());
+const hostDown = computed(() => !!dmHostTrouble(health.value, now.value));
 const meta = computed(() => {
   if (loading.value || !computers.value.length) return '';
   const count = (test: (c: DemiurgeComputer) => boolean, words: string) => { const n = computers.value.filter(test).length; return n ? `${n} ${words}` : ''; };
-  return [count(isAwake, 'running'), count(c => c.state === 'asleep', 'asleep'), count(isBroken, 'need a look')].filter(Boolean).join(', ');
+  return [count(isAwake, 'running'), count(c => c.state === 'asleep', 'asleep'), count(c => isBroken(c, hostDown.value), 'need a look')].filter(Boolean).join(', ');
 });
 const inspected = computed(() => computers.value.find(c => c.containerID === inspecting.value?.containerID) ?? inspecting.value);
 
@@ -109,6 +104,7 @@ async function load() {
   if (Array.isArray(roster)) { agents.value = roster; rosterKnown.value = true; }
   if (host) health.value = host;
   loading.value = false;
+  now.value = Date.now();
 }
 
 async function resume(c: DemiurgeComputer) {

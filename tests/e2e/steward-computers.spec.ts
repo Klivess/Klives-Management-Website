@@ -34,7 +34,6 @@ async function computers(page: Page, options: { unavailable?: boolean; suspended
       createdAt: '2026-09-18T12:00:00Z', tokenBudgetUsd: 10, moneyBudgetUsd: 0, subAgentCap: 1,
     });
     if (url.pathname === '/demiurge/computers/health') return json({
-      available: !options.unavailable,
       daemonProblem: options.unavailable ? 'Docker engine is unreachable.' : null,
       recoveryStatus: 'Checking host dependencies; computer data is preserved.',
     });
@@ -80,7 +79,7 @@ test('sleeping computers preserve their setup and resume explicitly', async ({ p
 
 test('host outages have a diagnosis instead of an endless connecting screen', async ({ page }) => {
   const { resumeCalls } = await computers(page, { unavailable: true });
-  await expect(page.getByText('Steward computers are unavailable')).toBeVisible();
+  await expect(page.getByText('The computer host is down')).toBeVisible();
   await expect(page.getByText('Docker engine is unreachable.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Resume Commander' })).toBeDisabled();
   await expect(page.locator('.live-desktop')).toHaveCount(0);

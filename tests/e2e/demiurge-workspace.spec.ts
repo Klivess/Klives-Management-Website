@@ -44,10 +44,7 @@ async function workspace(page: Page, extra: (path: string, url: URL) => any = ()
       { domain: 'tiktok.com', summary: 'Posting short videos.', steps: ['Upload from /project/outputs'], pitfalls: [], urls: [], updatedBy: 'klives', updatedAt: iso(86_400_000), verifiedAt: null, revisions: 1 },
     ] as any[],
     settings: {
-      commanderRoutes: ['anthropic/claude-sonnet-4.5'], utilityRoutes: ['openai/gpt-4.1-mini'], councilRoutes: ['anthropic/claude-sonnet-4.5'],
-      tierTextRoutes: ['openai/gpt-4.1-mini'], tierTextImageRoutes: ['openai/gpt-4.1'], tierTextImageVideoRoutes: ['anthropic/claude-sonnet-4.5'],
-      tierTextImageVideoAudioRoutes: ['google/gemini-2.5-pro'], stimulusFreeRoutes: ['openai/gpt-4.1-mini'], stimulusFallbackRoutes: ['openai/gpt-4.1-mini'],
-      routeParameters: {}, visionEnabled: true, containersEnabled: true, liveActivityStreaming: true, desktopImage: 'omnipotent/demiurge-desktop:latest',
+      visionEnabled: true, containersEnabled: true, liveActivityStreaming: true, desktopImage: 'omnipotent/demiurge-desktop:latest',
       blockedDomains: ['facebook.com'], askFirstDomains: [], allowHostShell: true, allowOutboundEmail: true, allowAccountCreation: true,
     } as Record<string, any>,
   };
@@ -162,6 +159,64 @@ test('the Steward overview puts decisions first and summarises the work', async 
   await expect.poll(() => state.mutations.find(m => m.path === '/demiurge/message')?.body)
     .toEqual({ stewardID: 'storefront', text: 'Prioritise the mugs' });
   expect(errors).toEqual([]);
+});
+
+test('a message he sends from the overview shows once, and sending the same words twice shows two', async ({ page }) => {
+  await workspace(page);
+  // The server sends every message back over the live connection; the first time it arrives before the reply to the send, then after.
+  let push: (e: any) => void = () => {};
+  await page.routeWebSocket('wss://klive.dev/demiurge/**', ws => { push = event => ws.send(JSON.stringify({ kind: 'event', event })); });
+  await page.goto('/demiurge/storefront');
+  const box = page.getByRole('textbox', { name: 'Message the Commander' }), mine = page.locator('.po-messages').getByText('send me a link to the page', { exact: true });
+  const echo = (sequence: number) => push({ sequence, eventID: `e${sequence}`, type: 'klives-message', author: 'klives', agentID: 'commander', text: 'send me a link to the page', timestamp: new Date().toISOString() });
+  await expect(box).toBeVisible();
+
+  await box.fill('send me a link to the page');
+  await box.press('Enter');
+  await expect(box).toHaveValue('');
+  await expect(mine).toHaveCount(1);
+  echo(20);
+  await page.waitForTimeout(300);
+  await expect(mine).toHaveCount(1);
+
+  await box.fill('send me a link to the page');
+  await page.route('https://klive.dev/demiurge/message', async route => { echo(21); await new Promise(r => setTimeout(r, 300)); await route.fallback(); });
+  await box.press('Enter');
+  await expect(box).toHaveValue('');
+  await page.waitForTimeout(300);
+  await expect(mine).toHaveCount(2);
+});
+
+const OLD_TITLE = "72h re-measure of the first ORIGINAL post (video 7698489597700885782, 'me at 2am') and make the pivot decision: if it has ANY real distribution/engagement (vs the 42-day scraped baseline of 0) → origi…";
+const OLD_NOTE = 'BLOCKED on Docker daemon wedge (2026-10-30 22:24Z: docker ps timed out 90s, host shell alive — known wedge pattern; directive 0d8ad427 = Klives is fixing it, do not touch). o1 re-measure already done (11d flat, recorded 19:36Z). NEXT ON DOCKER RECOVERY (900s docker-up-detect hook bd6f0a6601814a8a961bf04c238cc1c9 will fire): wake desktop, clean any stale lock in /ho…';
+const withStep = (step: any) => (path: string) => path === '/demiurge/steps' ? { steps: [{ stepID: 's1', status: 'Active', ...step }] } : undefined;
+
+test('"Right now" is a short thought, and an old "blocked" note is not shown as the present', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1750, height: 1000 });
+  await workspace(page, withStep({ title: OLD_TITLE, nextConcreteAction: OLD_NOTE, updatedAt: new Date().toISOString() }));
+  await page.goto('/demiurge/storefront');
+  const card = page.getByRole('region', { name: 'Right now' });
+  await expect(card.locator('.dov__doing')).toHaveText(/^72h re-measure of the first ORIGINAL post and make the pivot decision: /);
+  await expect(card).not.toContainText('7698489597700885782');
+  await expect(card.locator('.dov__doing')).not.toContainText('…');
+  await expect(card).not.toContainText(/blocked|held up|docker/i);
+  await page.screenshot({ path: testInfo.outputPath('right-now.png') });
+});
+
+test('a hold-up from today is still said, and a step nobody has touched for days is not called "right now"', async ({ page }) => {
+  await workspace(page, withStep({ title: 'Publish the shop', nextConcreteAction: 'BLOCKED on the payment account (directive 0d8ad427). Ask again tomorrow.', updatedAt: new Date().toISOString() }));
+  await page.goto('/demiurge/storefront');
+  const card = page.getByRole('region', { name: 'Right now' });
+  await expect(card.locator('.dov__next')).toHaveText('Held up: the payment account');
+  await expect(card.getByRole('heading')).toContainText('Right now');
+});
+
+test('a step last touched days ago says so', async ({ page }) => {
+  await workspace(page, withStep({ title: 'Publish the shop', nextConcreteAction: 'Upload the photos', updatedAt: iso(4 * 86_400_000) }));
+  await page.goto('/demiurge/storefront');
+  const card = page.getByRole('region', { name: 'Right now' });
+  await expect(card.getByRole('heading')).toContainText('Last worked on, 4 days ago');
+  await expect(card.locator('.dov__next')).toHaveCount(0);
 });
 
 test('he never picks a kind of message: a plain question is marked, everything else is left to the server', async ({ page }) => {
@@ -357,6 +412,22 @@ test('autonomy limits save as hard rules the server enforces', async ({ page }) 
     stewardID: 'storefront', blockedDomains: ['facebook.com', 'instagram.com'], askFirstDomains: ['paypal.com'], allowOutboundEmail: false,
   });
   await expect(page.getByRole('button', { name: 'Saved' })).toBeDisabled();
+});
+
+test('settings pick no model: they lead to the routing in KliveLLM', async ({ page }) => {
+  const state = await workspace(page);
+  // A server from before the change still sends its lists. They are not shown and never sent back.
+  Object.assign(state.settings, { commanderRoutes: ['Qwen3.8'], tierTextRoutes: [], routeParameters: { commander: { temperature: 0.4 } } });
+  await page.goto('/demiurge/storefront?tab=settings');
+  const models = page.getByRole('region', { name: 'Models' });
+  await expect(models).toContainText('the router and model set for Demiurge in KliveLLM');
+  await expect(models.getByRole('textbox')).toHaveCount(0);
+  await expect(page.getByText('Qwen3.8')).toHaveCount(0);
+  await page.getByLabel('Send email').uncheck();
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect.poll(() => state.mutations.find(m => m.path === '/demiurge/settings/update')?.body).toEqual({ stewardID: 'storefront', allowOutboundEmail: false });
+  await models.getByRole('link', { name: 'Open KliveLLM routing' }).click();
+  await expect(page).toHaveURL(/\/klivellm\?tab=routing/);
 });
 
 test('workers get the host shell only from a switch of their own, which an older server does not have', async ({ page }) => {

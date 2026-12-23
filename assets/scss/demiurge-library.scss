@@ -8,6 +8,12 @@
 .dmx-computers[data-single] { grid-template-columns: minmax(0, min(900px, 100%)); }
 .dmx .dmx-cpanel__hint { margin-top: 18px; font-size: 12.5px; }
 .dmx-cpanel__details { margin-top: 4px; font-size: 13px; }
+.dmx-cpanel__details summary { cursor: pointer; width: fit-content; }
+.dmx .dmhost__facts { margin-top: 3px; color: var(--dmx-ink); font-variant-numeric: tabular-nums; }
+.dmx .dmhost__tries { margin: 8px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.dmhost__tries li { display: grid; grid-template-columns: 9.5em minmax(0, 1fr) minmax(0, 1.5fr); gap: 4px 16px; }
+.dmx .dmhost__technical { margin-top: 10px; font-size: 12px; color: var(--dmx-ink-3); overflow-wrap: anywhere; }
+@media (max-width: 760px) { .dmhost__tries li { grid-template-columns: 1fr; gap: 0; } }
 .dmx-layer.dmx-dialog.dmx-control { top: calc(3vh / var(--dmx-zoom)); width: min(1440px, 96vw / var(--dmx-zoom)); height: calc(94vh / var(--dmx-zoom)); }
 .dmx-control__body { display: flex; min-height: 0; flex: 1; overflow: hidden; border-radius: 0 0 16px 16px; }
 .dmx-control__body > * { flex: 1; min-height: 0; }

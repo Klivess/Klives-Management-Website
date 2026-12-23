@@ -308,3 +308,54 @@ export function messageBody(stewardID: string, text: string): { stewardID: strin
   const asked = text.trim().endsWith('?') && QUESTION.test(text.trim()) && !REQUEST.test(text.trim());
   return asked ? { stewardID, text, kind: 'steering' } : { stewardID, text };
 }
+
+// ───────────────────────────── an agent's working notes ─────────────────────────────
+
+const DAY = 86_400_000;
+const CODE = /\d{6,}|(?=[0-9a-f]*\d)[0-9a-f]{8,}|\d{4}-\d\d-\d\d|\d\d:\d\d|https?:|[/\\_=]/i;
+/** A full stop after one of these does not end a sentence: "approx. 40", "e.g. mugs". */
+const SHORT = /(?:^|[\s(])(?:approx|vs|no|ca|incl|max|min|est|etc|\w|[\w.]+\.\w)$/i;
+
+/**
+ * One short thought from a note an agent wrote for itself: without its ids, times and asides, and
+ * ending where a thought ends rather than in the middle of a word. The Plan tab keeps the whole note.
+ */
+export function plainNote(note: string | null | undefined, max = 120): string {
+  let t = (note ?? '').replace(/\s+/g, ' ').trim();
+  const cut = /(…|\.\.\.)$/.test(t);
+  t = t.replace(/\s*\([^()]*\)/g, aside => (aside.length > 40 || CODE.test(aside) ? '' : aside)).replace(/\s*\([^()]*$/, '')
+    .replace(/https?:\/\/\S+/g, '').replace(/\b(?=[0-9a-f]*\d)[0-9a-f]{8,}\b/gi, '').replace(/\s+([.,;:!?])/g, '$1').replace(/\s+/g, ' ').trim();
+  const stop = [...t.matchAll(/[.!?](?=\s)/g)].find(m => m.index! >= 8 && !SHORT.test(t.slice(0, m.index!)));
+  if (stop) t = t.slice(0, stop.index!);
+  if (t.length > max || (cut && /(…|\.\.\.)$/.test(t))) {
+    const room = t.slice(0, max + 1), ends = [...room.matchAll(/[:;](?=\s)|\s[—–→|](?=\s)/g)].map(m => m.index!).filter(i => i >= 24);
+    const end = ends.at(-1) ?? room.lastIndexOf(' ');
+    t = end > 0 ? t.slice(0, end) : room;
+  }
+  return t.replace(/[\s.,;:—–→|…-]+$/, '');
+}
+
+const HELD = /^(blocked|waiting|stuck|held up|on hold)\b\s*(on|by|for|:|—|-)?\s*/i;
+/** What a note says it is held up by, or nothing. */
+export function heldUpBy(note: string | null | undefined): string {
+  const text = (note ?? '').trim();
+  return HELD.test(text) ? plainNote(text.replace(HELD, '')) : '';
+}
+/** When a note was true: when it was last written, or the day it names when it says it is held up. */
+export function noteAt(note: string | null | undefined, writtenAt: string | null | undefined, now: number): number | null {
+  const written = writtenAt ? Date.parse(writtenAt) : NaN;
+  const named = heldUpBy(note) ? [...(note ?? '').matchAll(/\d{4}-\d\d-\d\d/g)].map(m => Date.parse(m[0])).filter(d => d <= now) : [];
+  const at = Math.min(...[written, ...(named.length ? [Math.max(...named)] : [])].filter(Number.isFinite));
+  return Number.isFinite(at) ? at : null;
+}
+/** A note nobody has touched for a day is history, not what is happening now. */
+export const isOldNote = (note: string | null | undefined, writtenAt: string | null | undefined, now: number) => now - (noteAt(note, writtenAt, now) ?? now) > DAY;
+
+/** What a Steward is doing, for a list row: its blocker, else its note, unless that says it was held up long ago. */
+export function workWords(p: OverviewSteward, now: number): string {
+  if (p.blocker) return plainNote(p.blocker);
+  const held = heldUpBy(p.currentWork);
+  if (!held) return plainNote(p.currentWork) || 'Nothing yet';
+  if (!isOldNote(p.currentWork, p.currentWorkAt, now)) return `Held up: ${held}`;
+  return `Nothing new since ${new Date(noteAt(p.currentWork, p.currentWorkAt, now)!).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}`;
+}

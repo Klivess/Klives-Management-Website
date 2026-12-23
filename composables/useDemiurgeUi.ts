@@ -1,5 +1,6 @@
 import { ref, onMounted, onBeforeUnmount } from 'vue';
 import { RequestGETFromKliveAPI, RequestPOSTFromKliveAPI } from '~/scripts/APIInterface';
+import { ageWords } from '~/scripts/demiurgeConsole';
 
 /*
  * Shared helpers for the Demiurge pages (ot-os). Names carry a `pj` prefix because Nuxt auto-imports
@@ -157,12 +158,58 @@ export async function dmGet<T = any>(path: string): Promise<T | null> {
   } catch { return null; }
 }
 
+/** What the server is doing about a computer host (Docker) that does not answer. */
+export interface DemiurgeHostRecovery {
+  state: 'up' | 'watching' | 'repairing' | 'waiting' | 'needs-restart' | 'elsewhere';
+  downSinceUtc: string | null; doing: string; doingSinceUtc: string | null; nextAttemptUtc: string | null; cause: string | null;
+  attempts: { atUtc: string; what: string; seconds: number; worked: boolean; outcome: string | null }[];
+}
+
 /** Host-level computer health (Docker daemon, capacity), polled for the shell and computer pages. */
 export interface DemiurgeHostHealth {
+  recovery?: DemiurgeHostRecovery | null; diagnostics?: string;
   available?: boolean; reason?: string;
   endpoint?: string; daemonProblem?: string | null; recoveryInProgress?: boolean; recoveryStatus?: string;
   restartRequired?: boolean; lastAttemptUtc?: string | null; lastSupervisionUtc?: string | null;
   capacity?: { daemonMemoryGB: number; desktopMemoryLimitGB: number; maxRunningDesktops: number; running: number; stopped: number; idleSuspendMinutes: number };
+}
+
+export interface DemiurgeHostTrouble {
+  tone: 'work' | 'need' | 'fault'; busy: boolean; headline: string; detail: string; facts: string[];
+  /** Whether "Try now" does anything. */
+  canTry: boolean;
+}
+
+/** The computer host's trouble in words, or null while it works. */
+export function dmHostTrouble(health: DemiurgeHostHealth | null, now: number): DemiurgeHostTrouble | null {
+  if (!health) return null;
+  if (health.available === false) return { tone: 'fault', busy: false, headline: 'Agent computers are switched off', detail: health.reason ?? '', facts: [], canTry: false };
+  const r = health.recovery;
+  if (!r || r.state === 'up') { // also a server from before it said what it was doing
+    if (!health.daemonProblem && !health.restartRequired) return null;
+    return {
+      tone: 'fault', busy: !!health.recoveryInProgress, headline: 'The computer host is down', canTry: false, facts: [],
+      detail: [health.daemonProblem, health.recoveryStatus].filter(Boolean).join(' ')
+        || 'Windows needs one restart to bring the computer host back. Omnipotent never restarts Windows itself.',
+    };
+  }
+  const down = r.downSinceUtc ? Date.parse(r.downSinceUtc) : NaN;
+  const tries = r.attempts.filter(a => Date.parse(a.atUtc) >= down).length;
+  const wait = r.nextAttemptUtc ? Math.ceil((Date.parse(r.nextAttemptUtc) - now) / 60_000) : null;
+  const next = r.state === 'repairing' || r.state === 'watching' || wait == null ? ''
+    : wait <= 1 ? 'next try within a minute' : `next try in ${wait} minutes`;
+  const facts = [down ? `down for ${ageWords(r.downSinceUtc, now)}` : '', tries ? `${tries} ${tries === 1 ? 'repair' : 'repairs'} tried` : '', next].filter(Boolean);
+  const last = tries ? r.attempts[0]!.what : '';
+  switch (r.state) {
+    case 'watching': return { tone: 'work', busy: true, headline: 'The computer host is not answering', detail: r.doing, facts, canTry: true };
+    case 'repairing': return { tone: 'work', busy: true, headline: 'Bringing the computer host back', detail: r.doing, facts, canTry: false };
+    case 'needs-restart': return {
+      tone: 'need', busy: false, headline: 'Windows needs one restart', facts, canTry: true,
+      detail: `${r.cause ? `${r.cause} ` : ''}Omnipotent never restarts Windows itself; it keeps trying meanwhile.`,
+    };
+    case 'elsewhere': return { tone: 'fault', busy: false, headline: 'The computer host is down', detail: r.doing, facts, canTry: false };
+    default: return { tone: 'fault', busy: false, headline: 'The computer host is down', detail: r.cause || (last ? `The last repair (${last.charAt(0).toLowerCase()}${last.slice(1)}) did not work.` : 'Docker does not answer.'), facts, canTry: true };
+  }
 }
 
 export interface DemiurgeComputer {

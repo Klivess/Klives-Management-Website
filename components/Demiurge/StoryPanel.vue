@@ -22,7 +22,7 @@
             <DemiurgePicture :steward-id="story.stewardID" :artifact-id="story.now.artifactID" alt="Latest screen"><span class="dmade__none"><DemiurgeIcon name="monitor" /></span></DemiurgePicture>
           </button>
           <p v-if="story.now.artifactID && story.now.pictureAt" class="dstory__age">Screen from {{ ageWords(story.now.pictureAt, now) }} ago</p>
-          <p class="dstory__doing">{{ story.now.text || 'Resting between pieces of work.' }}</p>
+          <p class="dstory__doing">{{ plainNote(story.now.text, 160) || 'Resting between pieces of work.' }}</p>
           <template v-if="story.progress">
             <div v-if="story.progress.percent != null" class="dstory__bar" role="progressbar" :aria-valuenow="Math.round(story.progress.percent)" aria-valuemin="0" aria-valuemax="100" :aria-label="story.progress.name"><span :style="{ width: `${story.progress.percent}%` }"></span></div>
             <p class="dstory__count">{{ progressText(story.progress) }}<template v-if="story.progress.stale && story.progress.observedAt"> · {{ ageWords(story.progress.observedAt, now) }} old</template></p>
@@ -44,7 +44,7 @@ import { computed, ref } from 'vue';
 import type { OverviewSteward } from '~/composables/useDemiurgeOverview';
 import type { StoryState } from '~/composables/useDemiurgeStory';
 import { useDmxMenu } from '~/composables/useDemiurgeMenu';
-import { ageWords } from '~/scripts/demiurgeConsole';
+import { ageWords, plainNote } from '~/scripts/demiurgeConsole';
 import { latestScreen, progressText, type StoryView } from '~/scripts/demiurgeMap';
 import DemiurgeIcon from '~/components/Demiurge/Icon.vue';
 import DemiurgePicture from '~/components/Demiurge/Picture.vue';
@@ -55,7 +55,7 @@ const props = defineProps<{ story: StoryView | null; state: StoryState; row: Ove
 defineEmits<{ (e: 'select', index: number): void; (e: 'reload'): void }>();
 const { openMenu, copyText } = useDmxMenu();
 
-const summary = computed(() => props.story?.summary || props.row?.summary || props.row?.currentWork || '');
+const summary = computed(() => props.story?.summary || props.row?.summary || plainNote(props.row?.currentWork, 160));
 const waitingText = computed(() => ({
   loading: 'Loading the story…', idle: '', ready: '',
   denied: 'Your profile can see the fleet but not the details of a Steward.',

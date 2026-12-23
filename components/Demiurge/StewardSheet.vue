@@ -25,7 +25,7 @@
 
           <section aria-label="Current work">
             <h3 class="dmx-h3">Doing now</h3>
-            <p class="dsheet-work">{{ p.currentWork || 'Nothing yet' }}</p>
+            <p class="dsheet-work">{{ workWords(p, now) }}</p>
             <template v-if="p.milestones?.length"><DemiurgeRoad :stones="p.milestones" /><small class="dmx-dim">{{ doneCount(p.milestones) }} of {{ p.milestones.length }} milestones done</small></template>
           </section>
 
@@ -65,7 +65,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
 import type { OverviewSteward } from '~/composables/useDemiurgeOverview';
-import { ageWords, isRunnable, resultValue, stewardState } from '~/scripts/demiurgeConsole';
+import { ageWords, isRunnable, resultValue, stewardState, workWords } from '~/scripts/demiurgeConsole';
 import { doneCount, isImageFile, rangeWords, stewardFigures } from '~/scripts/demiurgeMap';
 import DemiurgeFace from '~/components/Demiurge/Face.vue';
 import DemiurgeRoad from '~/components/Demiurge/Road.vue';

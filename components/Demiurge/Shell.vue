@@ -132,7 +132,8 @@ const section = computed(() => SECTIONS[route.path.split('/').filter(Boolean)[1]
 const access = useAccess();
 const canOverview = computed(() => access.can('demiurge.overview.view'));
 const host = ref<any>(null);
-const hostProblem = computed(() => !!(host.value?.daemonProblem || host.value?.available === false || host.value?.restartRequired));
+// Only what a person should know of: a repair under way is on the Computers page, not on every page.
+const hostProblem = computed(() => (dmHostTrouble(host.value, Date.now())?.tone ?? 'work') !== 'work');
 useDmxPoll(async () => {
   if (!canOverview.value) return;
   const r = await dmxGet('/demiurge/computers/health');

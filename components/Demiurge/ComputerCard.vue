@@ -36,13 +36,15 @@ export function computerName(c: DemiurgeComputer, agents?: { agentID: string; ro
   return role ? role.charAt(0).toUpperCase() + role.slice(1) : agents ? 'Former worker' : 'Worker';
 }
 export const isAwake = (c: DemiurgeComputer) => c.state === 'running' || c.state === 'degraded';
-export const isBroken = (c: DemiurgeComputer) => c.state === 'missing' || c.state === 'unreachable' || c.state === 'degraded';
+/** Needs a look of its own. One that only does not answer because its host is down does not. */
+export const isBroken = (c: DemiurgeComputer, hostDown = false) =>
+  c.state === 'missing' || c.state === 'degraded' || (c.state === 'unreachable' && !hostDown);
 
 /** One line on what a computer is doing. Amber is for the ones that need a look. */
-export function computerState(c: DemiurgeComputer, now: number): { words: string; tone: 'work' | 'need' | 'rest'; live: boolean } {
+export function computerState(c: DemiurgeComputer, now: number, hostDown = false): { words: string; tone: 'work' | 'need' | 'rest'; live: boolean } {
   const used = c.lastUsedAt ? ` · used ${ageWords(c.lastUsedAt, now)} ago` : '';
   if (c.state === 'missing') return { words: 'Gone from the host', tone: 'need', live: false };
-  if (c.state === 'unreachable') return { words: 'Not answering', tone: 'need', live: false };
+  if (c.state === 'unreachable') return hostDown ? { words: 'Waiting for its host', tone: 'rest', live: false } : { words: 'Not answering', tone: 'need', live: false };
   if (c.state === 'degraded') return { words: 'Partly working', tone: 'need', live: false };
   if (c.state === 'asleep') return { words: `Asleep${used}`, tone: 'rest', live: false };
   if (c.actionInFlight) return { words: 'Working now', tone: 'work', live: true };
@@ -87,7 +89,7 @@ const { openMenu } = useDmxMenu();
 // The Overview shows a small card whose every action opens the Computers tab.
 const glance = computed(() => !!props.compact && !props.stewardName);
 const live = computed(() => isAwake(props.computer));
-const state = computed(() => computerState(props.computer, now.value));
+const state = computed(() => computerState(props.computer, now.value, props.hostDown));
 const memory = computed(() => live.value ? computerMemory(props.computer.daemon?.memory) : null);
 const restingText = computed(() => props.hostDown ? 'Waiting for the computer host to come back.'
   : props.computer.state === 'missing' ? 'This computer is no longer on the host.'

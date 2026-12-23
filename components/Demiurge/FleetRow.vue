@@ -20,7 +20,7 @@
     </div>
 
     <div class="dmx-row__work">
-      <span class="dmx-row__work-text" :title="p.blocker || p.currentWork">{{ shelved ? 'On the shelf' : p.blocker || p.currentWork || 'Nothing yet' }}</span>
+      <span class="dmx-row__work-text" :title="workWords(p, now)">{{ shelved ? 'On the shelf' : workWords(p, now) }}</span>
       <small v-if="workNote">{{ workNote }}</small>
     </div>
 
@@ -63,7 +63,7 @@
 import { computed } from 'vue';
 import type { OverviewSteward } from '~/composables/useDemiurgeOverview';
 import { fmtInt } from '~/scripts/adminConsole';
-import { ageShort, budgetPct, dmUsd, isRunnable, isUnlimited, needsYou, outcomeTotals, resultTone, resultValue, spendInRange, stewardState } from '~/scripts/demiurgeConsole';
+import { ageShort, budgetPct, dmUsd, isRunnable, isUnlimited, needsYou, outcomeTotals, resultTone, resultValue, spendInRange, stewardState, workWords } from '~/scripts/demiurgeConsole';
 import { doneCount, isImageFile, shortDate, turnTrend } from '~/scripts/demiurgeMap';
 import DemiurgeFace from '~/components/Demiurge/Face.vue';
 import DemiurgeRoad from '~/components/Demiurge/Road.vue';

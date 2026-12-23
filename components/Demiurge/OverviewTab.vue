@@ -10,9 +10,9 @@
 
     <div class="dov__top">
       <section aria-label="Right now" @contextmenu="textMenu($event, 'Right now', doing, 'plan')">
-        <h2 class="dmx-h2">Right now</h2>
+        <h2 class="dmx-h2">{{ doingAge ? `Last worked on, ${doingAge} ago` : 'Right now' }} <button class="dov__more" @click="$emit('navigate', 'plan')">Open the plan</button></h2>
         <p class="dov__doing">{{ doing }}</p>
-        <p v-if="activeStep?.nextConcreteAction" class="dov__next">Next: {{ activeStep.nextConcreteAction }}</p>
+        <p v-if="next" class="dov__next" :data-held="next.held || undefined">{{ next.held ? 'Held up:' : 'Next:' }} {{ next.text }}</p>
         <div v-if="computers.length" class="dov__screens" :data-one="computers.length === 1 || undefined">
           <DemiurgeComputerCard v-for="c in computers.slice(0, 2)" :key="c.containerID" :computer="c" :label="computerLabel(c)"
             show-live compact @control="$emit('navigate', 'computers')" @inspect="$emit('navigate', 'computers')"
@@ -82,7 +82,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import DemiurgeComputerCard from '~/components/Demiurge/ComputerCard.vue';
 import DemiurgeNeedCard from '~/components/Demiurge/NeedCard.vue';
 import DemiurgeComposer from '~/components/Demiurge/Composer.vue';
@@ -96,7 +96,7 @@ import { useAccess } from '~/composables/useAccess';
 import { dmxPost, useDmxPoll, useDmxToasts } from '~/composables/useDemiurgeConsole';
 import { useDmxMenu } from '~/composables/useDemiurgeMenu';
 import { DM_SCHEDULE_STATE, dmAgo, dmGet, dmNextRun, useStewardSchedule, type DemiurgeComputer } from '~/composables/useDemiurgeUi';
-import { messageBody, observableSeries, type DmNeed } from '~/scripts/demiurgeConsole';
+import { ageWords, heldUpBy, isOldNote, messageBody, observableSeries, plainNote, type DmNeed } from '~/scripts/demiurgeConsole';
 import type { StoryMilestone, StoryStone, StoryView } from '~/scripts/demiurgeMap';
 
 const props = defineProps<{
@@ -145,10 +145,21 @@ const needs = computed<DmNeed[]>(() => [...gates.value]
 
 const activeStep = computed(() => steps.value.find(s => s.status === 'Active') ?? null);
 const stepsDone = computed(() => steps.value.filter(s => s.status === 'Done').length);
-const doing = computed(() => activeStep.value?.title || props.story?.now.text || props.digest.currentFocus || (props.steward.status === 'Active' ? 'Resting between pieces of work.' : 'Not working at the moment.'));
+const live = computed(() => Object.values(activity.value).some((a: any) => now.value - Date.parse(a.updatedAt) < 10 * 60_000));
+/** Set when nobody is working and the step was last touched over a day ago: then it is not "right now". */
+const doingAge = computed(() => {
+  const at = activeStep.value ? activeStep.value.updatedAt : props.story?.now.text ? null : props.digest.updatedAt;
+  return !live.value && at && isOldNote(null, at, now.value) ? ageWords(at, now.value) : '';
+});
+/** The next move, unless the note is old: "held up" from last month says nothing about today. */
+const next = computed(() => {
+  const s = activeStep.value, held = heldUpBy(s?.nextConcreteAction), text = held || plainNote(s?.nextConcreteAction, 160);
+  return text && !isOldNote(s.nextConcreteAction, s.updatedAt, now.value) ? { held: !!held, text } : null;
+});
+const doing = computed(() => plainNote(activeStep.value?.title, 160) || plainNote(props.story?.now.text, 160) || plainNote(props.digest.currentFocus, 160) || (props.steward.status === 'Active' ? 'Resting between pieces of work.' : 'Not working at the moment.'));
 const nextSteps = computed(() => {
-  const queued = steps.value.filter(s => s.status === 'Queued').sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).slice(0, 5).map(s => ({ key: s.stepID, text: s.title as string }));
-  return queued.length ? queued : (props.digest.nextSteps ?? []).slice(0, 5).map((text: string, i: number) => ({ key: `d${i}`, text }));
+  const queued = steps.value.filter(s => s.status === 'Queued').sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).slice(0, 5).map(s => ({ key: s.stepID, text: plainNote(s.title) }));
+  return queued.length ? queued : (props.digest.nextSteps ?? []).slice(0, 5).map((text: string, i: number) => ({ key: `d${i}`, text: plainNote(text) }));
 });
 /** The dated milestones, or the plan's own list when the server has no story for this Steward. */
 const road = computed<StoryMilestone[]>(() => props.story?.milestones.length ? props.story.milestones : props.stones.map((s, i) => ({
@@ -176,10 +187,26 @@ const queue = computed(() => {
   return r && r.waiting > 0 ? `The models are busy: ${r.inFlight} of ${r.slots} in use, ${r.waiting} waiting.` : '';
 });
 
-const messages = computed(() => {
+const keyOf = (e: any) => String(e.sequence ?? e.eventID ?? e.timestamp);
+const received = computed(() => {
   const merged = [...props.events.filter(e => e.type === 'commander-message' || e.type === 'klives-message'), ...recent.value];
   const seen = new Set<string>();
-  return merged.filter(e => { const k = String(e.sequence ?? e.eventID ?? e.timestamp); if (seen.has(k)) return false; seen.add(k); return true; })
+  return merged.filter(e => { const k = keyOf(e); if (seen.has(k)) return false; seen.add(k); return true; });
+});
+// What Klives has just sent stands in the list until the server's own copy of it arrives, in whichever order they come.
+const sent = ref<{ eventID: string; type: string; author: string; text: string; timestamp: string; had: Set<string> }[]>([]);
+const copiesOf = (text: string) => received.value.filter(e => e.type === 'klives-message' && String(e.text ?? '').trim() === text.trim()).map(keyOf);
+watch(received, () => {
+  if (!sent.value.length) return;
+  const used = new Set<string>();
+  sent.value = sent.value.filter(m => {
+    const copy = copiesOf(m.text).find(k => !m.had.has(k) && !used.has(k));
+    if (copy) used.add(copy);
+    return !copy;
+  });
+});
+const messages = computed(() => {
+  return [...received.value, ...sent.value]
     .sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime())
     .slice(-4);
 });
@@ -243,11 +270,12 @@ const draft = ref('');
 const sending = ref(false);
 async function sendMessage(text: string) {
   sending.value = true;
+  const had = new Set([...copiesOf(text), ...sent.value.flatMap(m => [...m.had])]);
   const r = await dmxPost<any>('/demiurge/message', messageBody(props.stewardId, text));
   sending.value = false;
   if (!r.ok) { toast(r.error, 'fault', 6000); return; }
   draft.value = '';
-  recent.value = [...recent.value, { eventID: `local-${Date.now()}`, type: 'klives-message', author: 'klives', text, timestamp: new Date().toISOString() }].slice(-12);
+  if (!copiesOf(text).some(k => !had.has(k))) sent.value = [...sent.value, { eventID: `local-${Date.now()}`, type: 'klives-message', author: 'klives', text, timestamp: new Date().toISOString(), had }];
   toast(r.pending ? 'The Commander reads it when it wakes.' : r.body?.receipt?.promotedToRule ? 'Sent, and kept as a standing rule.' : 'Sent to the Commander.', 'work');
 }
 

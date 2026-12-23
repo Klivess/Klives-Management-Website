@@ -3,7 +3,7 @@
  * progress read. No Vue and no fetches, so every rule is testable.
  */
 import { fmtInt } from '~/scripts/adminConsole';
-import { dmUsd, isUnlimited, resultTone, resultValue, stewardState, type DmTone } from '~/scripts/demiurgeConsole';
+import { dmUsd, isUnlimited, plainNote, resultTone, resultValue, stewardState, type DmTone } from '~/scripts/demiurgeConsole';
 import type { OverviewPoint, OverviewSnapshot, OverviewSteward } from '~/composables/useDemiurgeOverview';
 
 export interface StoryProgress {
@@ -182,7 +182,7 @@ export function mapBrief(p: OverviewSteward, asks = false): string {
 
 /** The line under a Steward's name on the map: what it needs, else its count, else its result, else its milestones. */
 export function mapLine(p: OverviewSteward, asks = false): string {
-  if (asks) return p.blocker || ((p.pendingApprovals ?? 0) > 0 ? 'Waiting for your decision' : stewardState(p).label);
+  if (asks) return plainNote(p.blocker) || ((p.pendingApprovals ?? 0) > 0 ? 'Waiting for your decision' : stewardState(p).label);
   if (p.progress) return progressText(p.progress);
   if (p.result && p.result.value != null && p.result.selection !== 'fallback') return `${resultValue(p.result)} ${lowerFirst(p.result.name)}`;
   const stones = p.milestones ?? [];

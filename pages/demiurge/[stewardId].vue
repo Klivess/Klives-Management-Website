@@ -102,11 +102,11 @@
           <aside v-if="wide && tab === 'conversation'" class="dws-beside" aria-label="Beside the chat">
             <section v-if="story?.now.text">
               <h2 class="dmx-h2">Right now</h2>
-              <p class="dov__doing">{{ story.now.text }}</p>
+              <p class="dov__doing">{{ plainNote(story.now.text, 160) }}</p>
             </section>
             <section v-if="story?.now.next.length">
               <h2 class="dmx-h2">Up next</h2>
-              <ol class="dov__path"><li v-for="(text, i) in story.now.next.slice(0, 4)" :key="i">{{ text }}</li></ol>
+              <ol class="dov__path"><li v-for="(text, i) in story.now.next.slice(0, 4)" :key="i">{{ plainNote(text) }}</li></ol>
             </section>
             <section v-if="roster.length">
               <h2 class="dmx-h2">Team</h2>
@@ -177,7 +177,7 @@ import { useAccess } from '~/composables/useAccess';
 import { dmxPost, dmxZoom, useDmxToasts } from '~/composables/useDemiurgeConsole';
 import { useDmxMenu, type DmxMenuItem } from '~/composables/useDemiurgeMenu';
 import { useDemiurgeStory } from '~/composables/useDemiurgeStory';
-import { ageWords, budgetPct, isUnlimited, observableSeries, dmUsd, stewardState, type DmCommand } from '~/scripts/demiurgeConsole';
+import { ageWords, budgetPct, isUnlimited, observableSeries, plainNote, dmUsd, stewardState, type DmCommand } from '~/scripts/demiurgeConsole';
 import { doneCount, galleryOrder, hasPicture, type StoryStone } from '~/scripts/demiurgeMap';
 import DemiurgeShell from '~/components/Demiurge/Shell.vue';
 import DemiurgeIcon from '~/components/Demiurge/Icon.vue';

@@ -1,5 +1,5 @@
 <template>
-  <div class="artifact">
+  <div ref="root" class="artifact">
     <!-- The skeleton reserves the thumbnail's footprint: a placeholder that grew from one line to
          180px on load is what shoved the conversation out from under the reader. -->
     <div v-if="loading" class="art-skeleton" :class="{ 'art-skeleton-thumb': thumb }"><DemiurgeIcon name="refresh" class="dmx-spin" /><span class="art-sr">Loading the picture</span></div>
@@ -13,7 +13,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch, onBeforeUnmount } from 'vue';
+import { ref, watch, onMounted, onBeforeUnmount } from 'vue';
 import DemiurgeIcon from '~/components/Demiurge/Icon.vue';
 import { useDmxMenu } from '~/composables/useDemiurgeMenu';
 import { RequestGETFromKliveAPI } from '~/scripts/APIInterface';
@@ -30,8 +30,11 @@ const error = ref(false);
 const degraded = ref(false);
 const description = ref('');
 let objectUrl = '';
+let turn = 0;
 
 async function load() {
+  const mine = ++turn;
+  asked = true;
   cleanup();
   loading.value = true;
   error.value = false;
@@ -39,18 +42,20 @@ async function load() {
   try {
     const res = await RequestGETFromKliveAPI(
       `/demiurge/artifacts/get?stewardID=${props.stewardId}&artifactID=${props.artifactId}`, false, false);
+    if (mine !== turn) return;
     if (res.status === 410) {
       // Past 48h raw retention — the JSON body carries the permanent description.
-      try { const j = await res.json(); description.value = j.description || ''; } catch { /* ignore */ }
-      degraded.value = true;
+      try { const j = await res.json(); if (mine === turn) description.value = j.description || ''; } catch { /* ignore */ }
+      if (mine === turn) degraded.value = true;
       return;
     }
     if (!res.ok) { error.value = true; return; }
     const blob = await res.blob();
+    if (mine !== turn) return;
     objectUrl = URL.createObjectURL(blob);
     src.value = objectUrl;
-  } catch { error.value = true; }
-  finally { loading.value = false; }
+  } catch { if (mine === turn) error.value = true; }
+  finally { if (mine === turn) loading.value = false; }
 }
 
 function cleanup() { if (objectUrl) { URL.revokeObjectURL(objectUrl); objectUrl = ''; } src.value = ''; }
@@ -63,8 +68,26 @@ function pictureMenu(e: MouseEvent) {
   ]);
 }
 
-watch(() => [props.stewardId, props.artifactId], load, { immediate: true });
-onBeforeUnmount(cleanup);
+// Asked for when it comes near the screen: the chat behind the other tabs holds the pictures of its last 500 events.
+const root = ref<HTMLElement | null>(null);
+let near = false, asked = false;
+let observer: IntersectionObserver | null = null;
+watch(() => [props.stewardId, props.artifactId], () => {
+  asked = false;
+  if (near) { load(); return; }
+  turn++;
+  cleanup();
+  loading.value = true;
+});
+onMounted(() => {
+  if (typeof IntersectionObserver === 'undefined') { near = true; load(); return; }
+  observer = new IntersectionObserver(entries => {
+    near = entries[entries.length - 1].isIntersecting;
+    if (near && !asked) load();
+  }, { rootMargin: '300px', scrollMargin: '300px' } as IntersectionObserverInit); // the second for a list that scrolls by itself
+  if (root.value) observer.observe(root.value);
+});
+onBeforeUnmount(() => { turn++; observer?.disconnect(); cleanup(); });
 </script>
 
 <style scoped>

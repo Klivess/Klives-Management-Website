@@ -939,3 +939,28 @@ test('somebody who controls a computer keeps it when the tab is hidden', async (
   expect([...open]).toEqual([mine]);
   expect(started()).toBe(before);
 });
+
+test('the chat behind another tab loads no pictures, and an open one only those near', async ({ page }) => {
+  const shots = Array.from({ length: 50 }, (_, i) => ({ sequence: i + 1, eventID: `s${i}`, type: 'commander-message', author: 'commander', agentID: 'commander', text: `Picture ${i}`, artifactIDs: [`shot-${i}`], timestamp: iso((60 - i) * 60_000) }));
+  await workspace(page, path => path === '/demiurge/events' ? { events: shots, lastSequence: 50 } : undefined);
+  const asked: string[] = [];
+  await page.route('https://klive.dev/demiurge/artifacts/get?**', route => {
+    asked.push(new URL(route.request().url()).searchParams.get('artifactID')!);
+    return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="#456"/></svg>' });
+  });
+  await page.goto('/demiurge/storefront');
+  await expect(page.locator('.po-messages')).toContainText('Picture 49', { timeout: 30_000 });
+  await page.waitForTimeout(1000);
+  expect(asked).toEqual([]);
+
+  await page.getByRole('tab', { name: 'Chat' }).click();
+  await expect(page.getByText('Picture 49', { exact: true })).toBeVisible();
+  await expect.poll(() => asked).toContain('shot-49');
+  await page.waitForTimeout(700);
+  expect(asked.length).toBeLessThan(12);
+  expect(asked).not.toContain('shot-0');
+  await page.locator('.cp-events').evaluate(el => { el.scrollTop = 0; });
+  await expect.poll(() => asked).toContain('shot-0');
+  await expect(page.locator('.cp-events .art-img').first()).toBeVisible();
+  expect(new Set(asked).size).toBe(asked.length);
+});

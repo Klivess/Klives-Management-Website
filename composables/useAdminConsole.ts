@@ -9,6 +9,7 @@ import {
   type AdminPorts, type AdminService, type AdminStats, type AdminTask, type AdminUptime, type Issue, type PortDraft,
   type SeriesPoint, type Tone, type VitalSample,
 } from '~/scripts/adminConsole';
+import { blameOf, type HealthNow } from '~/scripts/serverHealth';
 
 /**
  * State for the Admin console: what the server reports, how fresh it is, and the things an operator
@@ -25,6 +26,8 @@ const SLOW_MS = 45_000;
 /** The day's API telemetry: a large view that changes slowly. */
 const DAY_MS = 5 * 60_000;
 const DEPLOY_POLL_MS = 3_000;
+/** How long the last word of the server's own monitor counts when no newer one comes. */
+const HEALTH_KEEP_MS = 2 * 60_000;
 const REQUEST_TIMEOUT_MS = 12_000;
 const MUTED_KEY = 'adm:muted-issues';
 const PREFS_KEY = 'adm:prefs';
@@ -91,6 +94,8 @@ export function useAdminConsole() {
   const browsers = shallowRef<AdminBrowser[] | null>(null);
   /** The last 24 hours of API telemetry and the 24 before. Null without the permission, or until first read. */
   const apiWindow = shallowRef<AdminApiWindow | null>(null);
+  /** What the server's own monitor says. Null when it cannot be read, or has not said anything new for a while. */
+  const health = shallowRef<HealthNow | null>(null);
   const samples = shallowRef<VitalSample[]>([]);
   /** Per-adapter throughput, from the two most recent snapshots. */
   const nicRates = shallowRef<Record<string, { up: number; down: number }>>({});
@@ -103,6 +108,8 @@ export function useAdminConsole() {
   const fastFailures = ref(0);
   const fastBusy = ref(false);
   const slowBusy = ref(false);
+  /** The first round of the slow tier is over, whether or not it brought anything. */
+  const slowAsked = ref(false);
   /** Slow-tier sections whose last request failed, by label. */
   const failedSections = ref<string[]>([]);
   const hidden = ref(false);
@@ -201,6 +208,7 @@ export function useAdminConsole() {
       { key: 'tasks', label: 'Schedule', path: '/timemanager/getalltasks', permission: 'system.scheduler.read' },
       { key: 'ports', label: 'Port forwarding', path: '/admin/portforwarding/list', permission: 'system.portforwarding.read' },
       { key: 'browsers', label: 'Browser sessions', path: '/seleniumManager/getAllSeleniumInstances', permission: 'system.resources.read' },
+      { key: 'health', label: 'Server health', path: '/serverhealth/now', permission: 'system.health.view' },
     ];
     // The hour of history is read once, then extended from the live snapshots. Read again after the
     // tab has been away long enough to leave a hole in it.
@@ -209,6 +217,15 @@ export function useAdminConsole() {
       routes.push({ key: 'history', label: 'Vitals history', path: '/GeneralBotStatistics/History?minutes=60', permission: 'system.status.view' });
     }
     return routes.filter(route => can(route.permission));
+  }
+
+  let healthReading = { atMs: 0, since: 0 };
+
+  function applyHealth(answer: HealthNow | null) {
+    // Before its first reading it has nothing to say, and the same reading twice means that it stands still.
+    if (!Array.isArray(answer?.open) || answer.verdict?.tone === 'unknown' || answer.atMs === healthReading.atMs) return;
+    health.value = answer;
+    healthReading = { atMs: answer.atMs, since: Date.now() };
   }
 
   async function refreshSlow(): Promise<void> {
@@ -225,6 +242,11 @@ export function useAdminConsole() {
           if (item?.status === 404) historySupported.value = false;
           const payload = item?.ok ? parseBody<AdminHistoryPayload>(item.body) : null;
           if (payload) mergeHistory(payload);
+          continue;
+        }
+        if (route.key === 'health') {
+          // The page has limits of its own to go by, so failing to read it is not an issue itself.
+          applyHealth(item?.ok ? parseBody<HealthNow>(item.body) : null);
           continue;
         }
         if (!item || !item.ok) {
@@ -252,6 +274,8 @@ export function useAdminConsole() {
     } catch {
       // The whole batch failed: the fast tier is what reports an unreachable API.
     } finally {
+      if (Date.now() - healthReading.since > HEALTH_KEEP_MS) health.value = null;
+      slowAsked.value = true;
       slowBusy.value = false;
     }
   }
@@ -302,7 +326,8 @@ export function useAdminConsole() {
 
   function startTimers() {
     stopTimers();
-    if (hidden.value || !prefs.value.live) return;
+    // The page may have been left while its first answers were on their way.
+    if (gone || hidden.value || !prefs.value.live) return;
     const fastEvery = deploy.value.phase === 'restarting' || deploy.value.phase === 'requesting' ? DEPLOY_POLL_MS : FAST_MS;
     fastTimer = window.setInterval(() => void refreshFast(), fastEvery);
     slowTimer = window.setInterval(() => { void refreshSlow(); void refreshDay(); }, SLOW_MS);
@@ -328,6 +353,8 @@ export function useAdminConsole() {
 
   watch(() => [prefs.value.uptimeRange, prefs.value.apiDays], () => { void refreshSlow(); });
 
+  let gone = false;
+
   onMounted(async () => {
     prefs.value = readStored(PREFS_KEY, DEFAULT_PREFS);
     try { muted.value = JSON.parse(window.localStorage.getItem(MUTED_KEY) ?? '[]'); } catch { muted.value = []; }
@@ -335,11 +362,13 @@ export function useAdminConsole() {
     document.addEventListener('visibilitychange', onVisibility);
     clockTimer = window.setInterval(() => { now.value = Date.now(); }, 1_000);
     await profile.ensureLoaded();
+    if (gone) return;
     await refreshAll();
     startTimers();
   });
 
   onBeforeUnmount(() => {
+    gone = true;
     stopTimers();
     if (clockTimer != null) window.clearInterval(clockTimer);
     document.removeEventListener('visibilitychange', onVisibility);
@@ -420,6 +449,11 @@ export function useAdminConsole() {
 
   // ───────────────────────────── attention ─────────────────────────────
 
+  const blame = computed(() => blameOf(health.value));
+  const healthComing = computed(() => !slowAsked.value && can('system.health.view'));
+  /** What it has found wrong. Nothing while its first answer is on the way: a warning by the page's own limits might be taken back a second later. */
+  const healthFound = computed(() => health.value ?? (healthComing.value ? { open: [] } : null));
+
   const issues = computed<Issue[]>(() => computeIssues({
     stats: stats.value,
     unreachableForSeconds: deploy.value.phase === 'restarting' ? null : unreachableFor.value,
@@ -431,6 +465,8 @@ export function useAdminConsole() {
     canControlServices: can('system.services.control'),
     canDeploy: can('system.update.deploy'),
     failedSections: failedSections.value,
+    health: healthFound.value,
+    blame: blame.value,
   }));
   const activeIssues = computed(() => issues.value.filter(issue => !muted.value.includes(issue.id)));
   const mutedIssues = computed(() => issues.value.filter(issue => muted.value.includes(issue.id)));
@@ -447,6 +483,7 @@ export function useAdminConsole() {
     if (!counted.length) {
       const expected = services.value.filter(service => !isFinishedService(service)).length;
       const running = services.value.filter(service => service.IsActive).length;
+      if (healthComing.value) return { tone: 'neutral', title: 'Checking…', detail: `${running} of ${expected} services running.` };
       return { tone: 'ok', title: 'All systems nominal', detail: `${running} of ${expected} services running, nothing needs attention.` };
     }
     const worst = counted[0];
@@ -663,7 +700,7 @@ export function useAdminConsole() {
     historySupported, historyMinutes,
     // derived
     series, rates, uptimeView, weekView, typicalRestart, processUptimeSeconds,
-    issues, activeIssues, mutedIssues, verdict, setMuted,
+    issues, activeIssues, mutedIssues, verdict, setMuted, healthFound,
     // preferences
     prefs, setLive,
     // actions

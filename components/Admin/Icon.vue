@@ -51,6 +51,7 @@ const ICONS = {
   layers: 'M12 3l9 5-9 5-9-5z M3 13l9 5 9-5',
   window: 'M4 5h16v14H4z M4 9h16 M7 7h.01',
   zap: 'M13 3L5 13h6l-1 8 8-10h-6z',
+  gauge: 'M4.800 18.500a9 9 0 1 1 14.400 0 M12 14l4-5 M12 14h.01 M7 14h.01 M8.500 9.500h.01 M17 14h.01',
   home: 'M4 11l8-7 8 7 M6 10v10h12V10',
   // OmniSettings
   lock: 'M7.500 11V8a4.500 4.500 0 0 1 9 0v3 M5.500 11h13v9.500h-13z M12 14.500v2.500',

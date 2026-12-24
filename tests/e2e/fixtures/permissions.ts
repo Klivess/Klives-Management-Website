@@ -208,6 +208,19 @@ export const PERMISSIONS: FixturePermission[] = [
     "sensitive": false
   },
   {
+    "key": "system.health.view",
+    "service": "System",
+    "serviceKey": "system",
+    "area": "Resources",
+    "tier": "Read",
+    "tierValue": 2,
+    "title": "View server health",
+    "description": "What is using the processor, memory and disks, by service and program, with hardware warnings and past incidents.",
+    "legacyRank": 4,
+    "implies": [],
+    "sensitive": false
+  },
+  {
     "key": "system.logs.read",
     "service": "System",
     "serviceKey": "system",

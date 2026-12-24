@@ -1164,6 +1164,44 @@ test('asset library: filter, search and the model sheet', async ({ page }) => {
     await expect(page).toHaveURL(/asset=900001/);
 });
 
+test('asset library: after a search the new pictures come first, from the top, and the old list is not asked for any more', async ({ page }) => {
+    await mockApi(page);
+    await page.setViewportSize({ width: 1600, height: 1000 });
+    const model = load('assets').Assets[0];
+    const list = (from: number) => Array.from({ length: 60 }, (_, i) => ({ ...model, AssetId: from + i, Name: `Model ${from + i}` }));
+    const asked: number[] = [];
+    let open = 0, most = 0;
+    await page.route(/klive\.dev\/omniblox\/assets?(\/image)?\?/, async route => {
+        if (route.request().method() !== 'GET') return route.fallback();
+        const url = new URL(route.request().url());
+        const headers = { 'access-control-allow-origin': '*' };
+        if (url.pathname === '/omniblox/assets') {
+            return route.fulfill({ status: 200, headers, contentType: 'application/json', body: JSON.stringify({ Assets: list(url.searchParams.get('q') ? 2000 : 1000), Stats: load('assets').Stats }) });
+        }
+        if (url.pathname !== '/omniblox/asset/image') return route.fallback();
+        asked.push(Number(url.searchParams.get('id')));
+        most = Math.max(most, ++open);
+        await new Promise(resolve => setTimeout(resolve, 400));
+        open--;
+        return route.fulfill({ status: 200, headers, contentType: 'image/png', body: readFileSync(`${FIXTURES}asset/900001-thumb.png`) });
+    });
+    await page.goto('/schemery/omniblox/assets');
+    const tiles = page.getByTestId('obx-assets').locator('.obx-asset');
+    await expect(tiles).toHaveCount(60, BOOT);
+    await expect.poll(() => asked.length).toBeGreaterThan(3);
+    // The top row first, although the tiles are mounted from the last one up.
+    expect(asked.slice(0, 4)).toEqual([1000, 1001, 1002, 1003]);
+    await page.getByTestId('obx-assets-search').fill('crate');
+    await expect(tiles.first()).toContainText('Model 2000');
+    const before = asked.length;
+    await expect(tiles.first().locator('img')).toBeVisible();
+    await expect.poll(() => asked.includes(2009)).toBe(true);
+    const after = asked.slice(before);
+    expect(after.filter(id => id < 2000)).toEqual([]);
+    expect(after.slice(0, 4)).toEqual([2000, 2001, 2002, 2003]);
+    expect(most).toBeLessThanOrEqual(4);
+});
+
 test('playbook: lessons and filters', async ({ page }) => {
     await mockApi(page);
     await page.setViewportSize({ width: 1400, height: 1000 });

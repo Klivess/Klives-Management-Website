@@ -1,3 +1,5 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { openTech, type TechApiMock } from './fixtures/klivetech-api';
 
@@ -177,6 +179,47 @@ test.describe('KliveTech console', () => {
     await panel.getByTestId('fw-submit').click();
     await expect.poll(() => posts(api, '/klivetech/firmware/compile').length).toBe(1);
     await expect(page.getByTestId('ktx-flash-dialog')).toHaveCount(0);
+  });
+
+  test('uploads a sketch folder, and replaces one only after asking', async ({ page }, info) => {
+    await page.setViewportSize({ width: 1600, height: 1000 });
+    const api = await openTech(page);
+    await page.getByTestId('tab-firmware').click();
+    const panel = page.getByTestId('ktx-firmware');
+
+    // The folder chosen holds the sketch one level down, beside things that must stay behind.
+    const chosen = info.outputPath('Hub Device');
+    const files: Record<string, string> = {
+      'NewLamp/NewLamp.ino': 'void setup() {}', 'NewLamp/src/pins.h': '#define PIN 2', 'NewLamp/empty.h': '',
+      'NewLamp/.git/config': 'hidden', 'NewLamp/build/NewLamp.ino.bin': 'output', 'notes.txt': 'outside the sketch',
+    };
+    for (const [path, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(chosen, path)), { recursive: true });
+      writeFileSync(join(chosen, path), text);
+    }
+    await panel.getByTestId('fw-upload-input').setInputFiles(chosen);
+    await expect.poll(() => posts(api, '/klivetech/firmware/upload').length).toBe(1);
+    const sent = posts(api, '/klivetech/firmware/upload')[0].body as any;
+    expect(sent).toMatchObject({ project: 'NewLamp', replace: false });
+    expect(Object.fromEntries(sent.files.map((f: any) => [f.path, Buffer.from(f.data, 'base64').toString()])))
+      .toEqual({ 'NewLamp.ino': 'void setup() {}', 'src/pins.h': '#define PIN 2', 'empty.h': '' });
+    await expect(panel.getByTestId('fw-project')).toHaveValue('NewLamp');
+
+    // The same folder again: nothing is sent until the replacement is confirmed.
+    await panel.getByTestId('fw-upload-input').setInputFiles(chosen);
+    await expect(page.getByTestId('ktx-replace-dialog')).toContainText('Replace NewLamp?');
+    expect(posts(api, '/klivetech/firmware/upload')).toHaveLength(1);
+    await page.getByTestId('ktx-replace-confirm').click();
+    await expect.poll(() => posts(api, '/klivetech/firmware/upload').length).toBe(2);
+    expect(posts(api, '/klivetech/firmware/upload')[1].body).toMatchObject({ project: 'NewLamp', replace: true });
+
+    // A folder without a matching .ino is refused here, not on the server.
+    const wrong = info.outputPath('Photos');
+    mkdirSync(wrong, { recursive: true });
+    writeFileSync(join(wrong, 'cat.txt'), 'meow');
+    await panel.getByTestId('fw-upload-input').setInputFiles(wrong);
+    await expect(page.getByText('No sketch in that folder')).toBeVisible();
+    expect(posts(api, '/klivetech/firmware/upload')).toHaveLength(2);
   });
 
   test('the palette runs an action from the keyboard', async ({ page }) => {

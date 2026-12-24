@@ -115,6 +115,9 @@ export interface FirmwareConfig {
     defaultPartitionScheme: string;
     chunkSize: number;
     maximumFirmwareBytes: number;
+    /** Absent on a server without the upload route. That server would write the whole request, passwords
+     *  included, to its request log as an unknown route, so nothing is sent to it. */
+    maximumUploadBytes?: number;
 }
 
 /* ------------------------------------------------- hub status (GET /klivetech/status) */
@@ -186,6 +189,9 @@ export interface ToolchainStatus {
     found: boolean;
     version: string;
     error: string;
+    /** The server installs the compiler itself. Both absent on older servers. */
+    managed?: boolean;
+    installing?: boolean;
     checkedUtc: string;
 }
 
@@ -221,6 +227,8 @@ export interface HubStatus {
     firmware: {
         toolchain: ToolchainStatus | null;
         libraryConfigured: boolean;
+        /** The library is fetched from GitHub before each build. */
+        libraryManaged?: boolean;
         inboxProjects: number;
         activeJobs: number;
         rememberedJobs: number;
@@ -810,7 +818,7 @@ export function computeVerdict(input: VerdictInput): Verdict {
         issues.push({
             id: 'toolchain',
             tone: 'info',
-            title: "Firmware can't be built on this server",
+            title: toolchain.installing ? 'Installing the firmware toolchain' : "Firmware can't be built on this server yet",
             detail: toolchain.error,
             action: { label: 'Firmware', kind: 'tab', target: 'firmware' },
         });
@@ -926,7 +934,7 @@ export function jobTone(state: string): Tone {
         case 'Completed': return 'ok';
         case 'Failed': return 'crit';
         case 'Cancelled': return 'neutral';
-        case 'Compiling': case 'Uploading': return 'info';
+        case 'Preparing': case 'Compiling': case 'Uploading': return 'info';
         default: return 'neutral';
     }
 }
@@ -936,6 +944,57 @@ export function jobDuration(job: FirmwareJob): string {
     const finished = parseUtc(job.completedUtc);
     if (started === null || finished === null) return NO_VALUE;
     return fmtDuration(finished - started);
+}
+
+/* ------------------------------------------------------------- sketch upload ---- */
+
+export interface SketchUpload {
+    project: string;
+    files: { path: string; file: File }[];
+    bytes: number;
+}
+
+const MAX_SKETCH_FILES = 512;
+
+/**
+ * Finds the sketch in a folder chosen with a directory picker. Arduino needs the .ino to carry its
+ * folder's name, so that pair is what marks the sketch; the folder chosen may be one or more levels
+ * above it. Hidden files and `build` output stay behind. Throws a sentence for the operator.
+ */
+export function readSketchFolder(chosen: Iterable<File>, maximumBytes: number): SketchUpload {
+    const all = [...chosen]
+        .map(file => ({ file, parts: (file.webkitRelativePath || file.name).split('/') }))
+        .filter(({ parts }) => parts.length > 1 && !parts.some(part => part.startsWith('.')) && !parts.slice(1, -1).includes('build'));
+    const sketches = all
+        .filter(({ parts }) => parts[parts.length - 1] === `${parts[parts.length - 2]}.ino`)
+        .sort((a, b) => a.parts.length - b.parts.length);
+    if (!sketches.length) throw new Error('No sketch in that folder: it needs an .ino file with the same name as the folder it is in.');
+    const nearest = sketches.filter(({ parts }) => parts.length === sketches[0].parts.length);
+    if (nearest.length > 1) throw new Error(`That folder holds several sketches (${nearest.slice(0, 4).map(({ parts }) => parts[parts.length - 2]).join(', ')}). Choose one of them.`);
+
+    const root = sketches[0].parts.slice(0, -1);
+    const files = all
+        .filter(({ parts }) => parts.length > root.length && root.every((part, i) => parts[i] === part))
+        .map(({ file, parts }) => ({ path: parts.slice(root.length).join('/'), file }));
+    if (files.length > MAX_SKETCH_FILES) throw new Error(`That sketch has ${files.length} files; the limit is ${MAX_SKETCH_FILES}.`);
+    const bytes = files.reduce((sum, { file }) => sum + file.size, 0);
+    if (bytes > maximumBytes) throw new Error(`That sketch is ${fmtBytes(bytes)}; the limit is ${fmtBytes(maximumBytes)}.`);
+    return { project: root[root.length - 1], files, bytes };
+}
+
+function fileToBase64(file: File): Promise<string> {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error(`${file.name} could not be read.`));
+        // An empty file reads as "data:" with nothing after a comma.
+        reader.onload = () => resolve(String(reader.result).split(',', 2)[1] ?? '');
+        reader.readAsDataURL(file);
+    });
+}
+
+export async function uploadSketch(sketch: SketchUpload, replace: boolean): Promise<FirmwareProject> {
+    const files = await Promise.all(sketch.files.map(async ({ path, file }) => ({ path, data: await fileToBase64(file) })));
+    return ktPostJson<FirmwareProject>('/klivetech/firmware/upload', { project: sketch.project, replace, files });
 }
 
 export async function ktCopy(text: string): Promise<boolean> {

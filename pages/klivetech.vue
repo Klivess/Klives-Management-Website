@@ -206,6 +206,8 @@
             :can-deploy="allowed.deploy"
             :now="now"
             :preset="flashPreset"
+            :uploaded="uploadedProject"
+            @upload="chooseSketch"
             @start="startFirmware"
             @cancel="askCancel"
             @rescan="kt.rescanFirmware()"
@@ -257,6 +259,14 @@
       </template>
     </TechDialog>
 
+    <TechDialog :open="!!sketchToReplace" :title="`Replace ${sketchToReplace?.project ?? ''}?`" sub="A sketch with this name is already on the server." icon="upload" tone="warn" testid="ktx-replace-dialog" @close="sketchToReplace = null">
+      <p class="ktx-note">The folder you chose takes its place. Files that are only in the server's copy are deleted.</p>
+      <template #actions>
+        <button class="ktx-btn ktx-btn--ghost" @click="sketchToReplace = null">Keep the server's copy</button>
+        <button class="ktx-btn ktx-btn--warn" data-testid="ktx-replace-confirm" @click="confirmReplace"><TechIcon name="upload" />Replace</button>
+      </template>
+    </TechDialog>
+
     <TechDialog :open="!!forgetTarget" :title="`Forget ${forgetTarget?.name ?? ''}?`" sub="Start-up and Bluetooth discovery stop trying it." icon="trash" tone="crit" testid="ktx-forget-dialog" @close="forgetTarget = null">
       <p class="ktx-note">Its remembered file is deleted. It can be enrolled again later; it would get a new gadget ID.</p>
       <template #actions>
@@ -294,8 +304,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useKliveTech, type KliveTechFilter, type KliveTechTab, type KliveTechToast } from '~/composables/useKliveTech';
 import {
-  RELAY_OUTCOME, STATE_LABEL, STATE_TONE, actionKind, ageMs, fmtAgo, fmtCompact, fmtDuration, isLive, ktCopy, matchesFleet, wsBase,
-  type FirmwareJob, type FleetItem, type Issue, type StreamableEntry, type TechCommand,
+  RELAY_OUTCOME, STATE_LABEL, STATE_TONE, actionKind, ageMs, fmtAgo, fmtCompact, fmtDuration, isLive, ktCopy, matchesFleet, readSketchFolder, wsBase,
+  type FirmwareJob, type FleetItem, type Issue, type SketchUpload, type StreamableEntry, type TechCommand,
 } from '~/scripts/kliveTech';
 
 definePageMeta({ layout: 'navbar' });
@@ -379,7 +389,7 @@ const firmwareValue = computed(() => {
   if (!allowed.value.firmware) return null;
   if (activeJobs.value.length) return `${activeJobs.value[0].progressPercent}%`;
   const tc = status.value?.firmware.toolchain;
-  if (tc) return tc.found ? 'Ready' : 'No CLI';
+  if (tc) return tc.found ? 'Ready' : tc.installing ? 'Installing' : 'No CLI';
   return loaded.value ? '—' : null;
 });
 const firmwareUnit = computed(() => (activeJobs.value.length ? (activeJobs.value[0].kind === 'Update' ? 'flashing' : 'compiling') : ''));
@@ -507,6 +517,24 @@ const flashTransport = computed(() => {
   return item?.transport === 'bluetooth' ? 'Bluetooth' : 'its relay hub';
 });
 
+const sketchToReplace = ref<SketchUpload | null>(null);
+const uploadedProject = ref('');
+function chooseSketch(files: File[]) {
+  let sketch: SketchUpload;
+  try { sketch = readSketchFolder(files, config.value?.maximumUploadBytes ?? 0); }
+  catch (reason: any) { kt.notify('crit', reason?.message ?? 'That folder could not be read'); return; }
+  if (projects.value.some(p => p.name.toLowerCase() === sketch.project.toLowerCase())) { sketchToReplace.value = sketch; return; }
+  void sendSketch(sketch, false);
+}
+async function sendSketch(sketch: SketchUpload, replace: boolean) {
+  uploadedProject.value = '';
+  uploadedProject.value = await kt.sendSketch(sketch, replace);
+}
+function confirmReplace() {
+  const sketch = sketchToReplace.value;
+  sketchToReplace.value = null;
+  if (sketch) void sendSketch(sketch, true);
+}
 async function startFirmware(form: { project: string; fqbn: string; partitionScheme: string; gadgetID: string }) {
   if (form.gadgetID) { flashForm.value = { ...form }; return; }
   await kt.startFirmware(form);
@@ -592,7 +620,7 @@ function onKey(event: KeyboardEvent) {
     paletteOpen.value = !paletteOpen.value;
     return;
   }
-  if (paletteOpen.value || flashForm.value || forgetTarget.value || cancelTarget.value) return;
+  if (paletteOpen.value || flashForm.value || sketchToReplace.value || forgetTarget.value || cancelTarget.value) return;
   const target = event.target as HTMLElement | null;
   if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
   if (event.ctrlKey || event.metaKey || event.altKey) return;

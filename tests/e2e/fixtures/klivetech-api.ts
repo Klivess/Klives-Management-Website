@@ -205,7 +205,7 @@ export async function installTechApiMock(page: Page, options: TechMockOptions = 
         return { status: 200, body: Array.from({ length: 30 }, (_, i) => ({ gadgetID: 'lamp-1', streamID: 'temperature', sessionID: SESSION, sequence: 91 + i, deviceTimestampMs: (91 + i) * 1000, receivedUtc: utc((30 - i) * 250), value: 21 + Math.sin((91 + i) / 4) })) };
       }
       case '/klivetech/firmware/jobs': advanceJobs(); return { status: 200, body: state.jobs };
-      case '/klivetech/firmware/config': return { status: 200, body: { inboxDirectory: 'D:\\Example\\SavedData\\KliveTechHub\\FirmwareInbox', buildsDirectory: 'D:\\Example\\SavedData\\KliveTechHub\\FirmwareBuilds', defaultFqbn: 'esp32:esp32:esp32', defaultPartitionScheme: 'min_spiffs', chunkSize: 2048, maximumFirmwareBytes: 8_388_608 } };
+      case '/klivetech/firmware/config': return { status: 200, body: { inboxDirectory: 'D:\\Example\\SavedData\\KliveTechHub\\FirmwareInbox', buildsDirectory: 'D:\\Example\\SavedData\\KliveTechHub\\FirmwareBuilds', defaultFqbn: 'esp32:esp32:esp32', defaultPartitionScheme: 'min_spiffs', chunkSize: 2048, maximumFirmwareBytes: 8_388_608, maximumUploadBytes: 16_777_216 } };
       case '/klivetech/firmware/projects': return { status: 200, body: projects };
       default: return { status: 200, body: { success: true } };
     }
@@ -305,6 +305,13 @@ export async function installTechApiMock(page: Page, options: TechMockOptions = 
         s.enabled = !!body.enabled;
         if (typeof body.intervalMs === 'number') s.intervalMs = body.intervalMs;
         await fulfil(route, s);
+        return;
+      }
+      case '/klivetech/firmware/upload': {
+        if (projects.some(p => p.name === body?.project) && !body?.replace) { await fulfil(route, { error: `'${body.project}' is already in the inbox.`, exists: true }, 409); return; }
+        const project = { name: body.project, sketches: [`${body.project}.ino`], valid: true, error: '' };
+        projects.splice(0, projects.length, ...projects.filter(p => p.name !== body.project), project);
+        await fulfil(route, project);
         return;
       }
       case '/klivetech/firmware/compile':

@@ -20,7 +20,7 @@
                 <span class="cp-time">{{ item.event._optimistic ? 'sending…' : time(item.event.timestamp) }}</span>
                 <span v-if="typeLabel(item.event)" class="cp-type">{{ typeLabel(item.event) }}</span>
               </div>
-              <div v-if="isProse(item.event)" class="cp-text dm-prose" v-html="renderMarkdown(item.event.text)"></div>
+              <DemiurgeProse v-if="isProse(item.event)" class="cp-text" :text="item.event.text" />
               <div v-else class="cp-text plain">{{ item.event.text }}</div>
               <div v-if="(item.event.artifactIDs || []).length" class="cp-shots">
                 <DemiurgeArtifactImage v-for="id in item.event.artifactIDs" :key="id" :steward-id="stewardId" :artifact-id="id" thumb @contextmenu="openMenu($event, 'Picture', pictureItems(artifactPath(stewardId, id), 'Screen'))" />
@@ -102,7 +102,7 @@
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
 import { RequestGETFromKliveAPI } from '~/scripts/APIInterface';
 import { useEventStream } from '~/composables/useEventStream';
-import { renderMarkdown } from '~/scripts/agentMarkdown';
+import DemiurgeProse from '~/components/Demiurge/Prose.vue';
 import DemiurgeNeedCard from '~/components/Demiurge/NeedCard.vue';
 import DemiurgeIcon from '~/components/Demiurge/Icon.vue';
 import DemiurgeFace from '~/components/Demiurge/Face.vue';

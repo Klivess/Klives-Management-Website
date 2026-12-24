@@ -2,7 +2,7 @@
   <div class="vnav-root" :class="{ 'is-collapsed': collapsed, 'is-overlay': overlay, 'is-moving': moving }">
     <aside class="vnav" :style="{ width: railWidth }">
       <div class="vnav-header">
-        <img src="~/public/klivebot.png" class="vnav-logo" alt="logo" />
+        <img src="~/assets/img/klivebot-156.png" class="vnav-logo" alt="logo" />
         <span v-if="!collapsed" class="vnav-brand">KLIVES</span>
         <button
           class="vnav-toggle"

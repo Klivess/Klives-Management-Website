@@ -490,7 +490,9 @@ async function fulfilJson(route: Route, payload: unknown, status = 200) {
  * `/batch`, because role tests need to inspect the paths inside the batch request,
  * not merely the single outer POST.
  */
-export async function installDashboardApiMock(page: Page, role: DashboardRole, overrides: ApiOverrides = {}): Promise<DashboardApiMock> {
+export async function installDashboardApiMock(
+  page: Page, role: DashboardRole, overrides: ApiOverrides = {}, beforeBatch?: (paths: string[]) => Promise<void>,
+): Promise<DashboardApiMock> {
   const state: DashboardApiMock = { requestedPaths: [], mutations: [], batchCalls: 0 };
 
   // Keep the authentication/session and Demiurge event sockets connected without
@@ -530,6 +532,7 @@ export async function installDashboardApiMock(page: Page, role: DashboardRole, o
           };
         });
 
+      await beforeBatch?.(items.map(item => item.path));
       await fulfilJson(route, items);
       return;
     }
@@ -582,9 +585,9 @@ export async function installDashboardApiMock(page: Page, role: DashboardRole, o
 export async function openDashboard(
   page: Page,
   role: DashboardRole,
-  options: { collapsed?: boolean; overrides?: ApiOverrides; visits?: Array<{ path: string; score: number; at?: number; count?: number }> } = {},
+  options: { collapsed?: boolean; overrides?: ApiOverrides; /** Awaited before a batch is answered: a slow route. */ beforeBatch?: (paths: string[]) => Promise<void>; visits?: Array<{ path: string; score: number; at?: number; count?: number }> } = {},
 ): Promise<DashboardApiMock> {
-  const api = await installDashboardApiMock(page, role, options.overrides ?? {});
+  const api = await installDashboardApiMock(page, role, options.overrides ?? {}, options.beforeBatch);
   await page.context().addCookies([
     { name: 'password', value: `e2e-${role.toLowerCase()}`, url: dashboardTestOrigin },
   ]);

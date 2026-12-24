@@ -223,3 +223,34 @@ test('a phone gets one readable column of findings and two of systems', async ({
   await noSideScroll(page);
   await page.screenshot({ path: `${SCREENS}/owner-390.png`, fullPage: true });
 });
+
+test('a slow Omniscience or OmniBlox holds back no other tile, and is asked after the server', async ({ page }) => {
+  let coreAnswered = false;
+  const askedBeforeCore: string[] = [];
+  let bloxAsked = false;
+  let answerIntel!: () => void;
+  const intelHeld = new Promise<void>(resolve => { answerIntel = resolve; });
+  await openDashboard(page, 'Klives', {
+    beforeBatch: async paths => {
+      const intel = paths.some(path => path.startsWith('/omniscience/'));
+      const blox = paths.some(path => path.startsWith('/omniblox/'));
+      if (!coreAnswered) askedBeforeCore.push(...paths);
+      if (paths.some(path => path.startsWith('/GeneralBotStatistics/'))) {
+        await new Promise(resolve => setTimeout(resolve, 400));
+        coreAnswered = true;
+      }
+      if (blox) { bloxAsked = true; await new Promise(() => { /* never answers */ }); }
+      if (intel) await intelHeld;
+    },
+  });
+
+  for (const tile of ['mail', 'cloud', 'stewards', 'cs2']) await expect(page.getByTestId(`pulse-${tile}`)).toBeVisible();
+  // The week's figures, which came in one batch with OmniBlox.
+  await expect.poll(() => bloxAsked).toBe(true);
+  await expect(page.getByTestId('pulse-omniscience')).toHaveCount(0);
+  expect(askedBeforeCore.length).toBeGreaterThan(5);
+  expect(askedBeforeCore.filter(path => /^\/omni(science|blox)\//.test(path)), 'the two slow systems wait for the first figures').toEqual([]);
+  answerIntel();
+  await expect(page.getByTestId('pulse-omniscience')).toBeVisible();
+  await expect(page.getByTestId('pulse-blox')).toHaveCount(0);
+});

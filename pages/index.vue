@@ -4,7 +4,7 @@
         <div class="login-glow" aria-hidden="true"></div>
         <main class="login-card">
             <header class="login-head">
-                <img src="/klivebot.png" alt="" class="login-logo" width="52" height="52" />
+                <img src="~/assets/img/klivebot-156.png" alt="" class="login-logo" width="52" height="52" />
                 <p class="login-brand">KLIVES MANAGEMENT</p>
                 <h1>Sign in</h1>
             </header>

@@ -24,7 +24,7 @@ import {
  * to Home paints at once instead of after two round trips.
  */
 
-type Tier = 'core' | 'systems' | 'slow' | 'heavy';
+type Tier = 'core' | 'systems' | 'slow' | 'heavy' | 'intel' | 'blox';
 
 interface RouteDef { path: string; perm: string; tier: Tier }
 
@@ -43,8 +43,8 @@ const ROUTES = {
   mail: { path: '/klivemail/stats', perm: 'klivemail.overview.view', tier: 'systems' },
   mailMessages: { path: '/klivemail/messages?page=1&pageSize=8', perm: 'klivemail.messages.read', tier: 'systems' },
   cloud: { path: '/KliveCloud/GetDriveInfo', perm: 'klivecloud.drive.view', tier: 'systems' },
-  omniscience: { path: '/omniscience/v3/status', perm: 'omniscience.overview.view', tier: 'systems' },
-  omniscienceAlerts: { path: '/omniscience/v3/signals/alerts?state=New&limit=1', perm: 'omniscience.persons.read', tier: 'systems' },
+  omniscience: { path: '/omniscience/v3/status', perm: 'omniscience.overview.view', tier: 'intel' },
+  omniscienceAlerts: { path: '/omniscience/v3/signals/alerts?state=New&limit=1', perm: 'omniscience.persons.read', tier: 'intel' },
   games: { path: '/klivegames/servers', perm: 'klivegames.servers.read', tier: 'systems' },
   gadgets: { path: '/klivetech/GetAllGadgets', perm: 'klivetech.gadgets.read', tier: 'systems' },
   // The KliveLink page's own list: the legacy /klivelink/agents is always empty now.
@@ -59,12 +59,12 @@ const ROUTES = {
   defence: { path: '/omnidefence/overview', perm: 'omnidefence.overview.view', tier: 'slow' },
 
   demiurgeOverview: { path: '/demiurge/overview?range=7d', perm: 'demiurge.overview.view', tier: 'heavy' },
-  blox: { path: '/omniblox/overview', perm: 'omniblox.overview.view', tier: 'heavy' },
+  blox: { path: '/omniblox/overview', perm: 'omniblox.overview.view', tier: 'blox' },
 } satisfies Record<string, RouteDef>;
 
 export type HomeKey = keyof typeof ROUTES;
 
-const INTERVAL: Record<Tier, number> = { core: 15_000, systems: 60_000, slow: 60_000, heavy: 180_000 };
+const INTERVAL: Record<Tier, number> = { core: 15_000, systems: 60_000, slow: 60_000, heavy: 180_000, intel: 60_000, blox: 180_000 };
 const REQUEST_TIMEOUT_MS = 25_000;
 const HISTORY_PATH = '/GeneralBotStatistics/History';
 const SNAPSHOT_PREFIX = 'km:home:snapshot:v1:';
@@ -122,8 +122,8 @@ export function useHome() {
   // ── state ──
   const data = reactive<Partial<Record<HomeKey, unknown>>>({});
   const status = reactive<Partial<Record<HomeKey, RouteState>>>({});
-  const at = reactive<Record<Tier, number>>({ core: 0, systems: 0, slow: 0, heavy: 0 });
-  const busy = reactive<Record<Tier, boolean>>({ core: false, systems: false, slow: false, heavy: false });
+  const at = reactive<Record<Tier, number>>({ core: 0, systems: 0, slow: 0, heavy: 0, intel: 0, blox: 0 });
+  const busy = reactive<Record<Tier, boolean>>({ core: false, systems: false, slow: false, heavy: false, intel: false, blox: false });
   const coreFailingSince = ref<number | null>(null);
   const restored = ref(false);
   const samples = shallowRef<VitalSample[]>([]);
@@ -275,7 +275,7 @@ export function useHome() {
   }
 
   async function refreshAll(force = true) {
-    await Promise.all((['core', 'systems', 'slow', 'heavy'] as Tier[]).map(tier => refreshTier(tier, force)));
+    await Promise.all((Object.keys(INTERVAL) as Tier[]).map(tier => refreshTier(tier, force)));
   }
 
   async function refreshKeys(keys: HomeKey[]) {
@@ -520,7 +520,13 @@ export function useHome() {
     restoreSnapshot();
     for (const tier of Object.keys(INTERVAL) as Tier[]) timers[tier] = setInterval(() => void refreshTier(tier), INTERVAL[tier]);
     // Fast tiers first; the vitals hour once the first figures are on screen.
-    void refreshTier('core', true).then(() => loadHistory());
+    void refreshTier('core', true).then(() => {
+      void loadHistory();
+      // The two that can take seconds wait for the server's own figures, answered or not, so that the
+      // first reads do not share the browser's six connections with them.
+      void refreshTier('intel', true);
+      void refreshTier('blox', true);
+    });
     void refreshTier('systems', true);
     void refreshTier('slow', true);
     void refreshTier('heavy', true);

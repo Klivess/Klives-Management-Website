@@ -1,4 +1,9 @@
 // https://nuxt.com/docs/api/configuration/nuxt-config
+
+// A browser that opens the live site needs klive.dev at once: the site's first request goes there. Only in
+// a production build, and never in one made for tests (KM_TEST_BUILD=1): a test cannot intercept it.
+const preconnectToApi = process.env.NODE_ENV === 'production' && !process.env.KM_TEST_BUILD;
+
 export default defineNuxtConfig({
   compatibilityDate: '2024-04-03',
   devtools: { enabled: true },
@@ -7,6 +12,15 @@ export default defineNuxtConfig({
     experimental: {
       websocket: true
     }
+  },
+  experimental: {
+    defaults: {
+      nuxtLink: {
+        // By default every link on screen fetches and runs its page's code at once, 160 files at the first
+        // load. Here pointing at one does; plugins/preload-pages.client.ts loads the rest one at a time.
+        prefetchOn: { visibility: false, interaction: true },
+      },
+    },
   },
   routeRules: {
     '/': {prerender: true},
@@ -38,7 +52,12 @@ export default defineNuxtConfig({
     // Pre-bundled so the first chart or editor does not trigger a dev-server re-optimise and reload.
     optimizeDeps: {
       include: ['lightweight-charts', '@codemirror/state', '@codemirror/view', '@codemirror/commands', '@codemirror/language',
-        '@codemirror/legacy-modes/mode/clike', '@codemirror/autocomplete', '@codemirror/lint', '@codemirror/search', '@lezer/highlight'],
+        '@codemirror/legacy-modes/mode/clike', '@codemirror/autocomplete', '@codemirror/lint', '@codemirror/search', '@lezer/highlight',
+        'markdown-it', 'highlight.js/lib/common', 'highlight.js'],
+    },
+    build: {
+      // A font inside the stylesheet is sent to everyone; as a file, only to pages with its characters.
+      assetsInlineLimit: (file: string) => (file.endsWith('.woff2') ? false : undefined),
     },
     css: {
       preprocessorOptions: {
@@ -54,15 +73,12 @@ export default defineNuxtConfig({
       meta: [
         { name: 'A website for Klives to manage all his amazing inventions', content: "Klives's amazing website." }
       ],
-      link: [{
-        rel: 'stylesheet', href: 'https://fonts.googleapis.com/css2?family=Roboto:wght@500&display=swap'
-      }],
+      link: preconnectToApi ? [{ rel: 'preconnect', href: 'https://klive.dev', crossorigin: '' }] : [],
     },
     layoutTransition: { name: 'layout', mode: 'out-in' },
     pageTransition: { name: 'page', mode: 'out-in' },
   },
   css: ['~/assets/scss/main.scss',
-    '~/assets/scss/main.scss',
     '~/assets/scss/button.scss',
     '~/assets/scss/inputbox.scss',
     '~/assets/scss/navbar.scss',

@@ -48,7 +48,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
 import { BROWSER_IMAGES, BROWSER_VIDEOS, describeItem, formatBytes, hasThumbnail, shareApi, type PreviewSource, type ShareItem } from '~/scripts/klivecloud/shared';
 
 /* Shows one shared file as well as the browser allows: the image (click for full size), the
@@ -120,7 +120,9 @@ const poster = computed(() => (props.variant === 'page' ? api.value.preview(prop
 // ── pdf & text ──
 const pdfUrl = ref('');
 const text = ref('');
-const html = ref('');
+// Read while drawing: code in a rare language is coloured once that language has arrived.
+const prose = shallowRef<(() => string) | null>(null);
+const html = computed(() => prose.value?.() ?? '');
 const highlighted = ref('');
 const table = ref<string[][] | null>(null);
 const truncated = ref(false);
@@ -313,7 +315,7 @@ async function present(content: string, cut: boolean) {
     }
     if (ext === 'md' || ext === 'markdown') {
         const { renderMarkdown } = await import('~/scripts/agentMarkdown');
-        html.value = renderMarkdown(content);
+        prose.value = () => renderMarkdown(content);
         return;
     }
     let body = content;

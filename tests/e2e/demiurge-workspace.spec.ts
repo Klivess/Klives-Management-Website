@@ -191,7 +191,8 @@ test('the page asks its sockets for new events only, and after a drop for what i
   await workspace(page);
   const opened: { since: string | null; send: (frame: any) => void; close: () => void }[] = [];
   await page.routeWebSocket('wss://klive.dev/demiurge/**', ws => {
-    const since = new URL(ws.url()).searchParams.get('since');
+    const query = new URL(ws.url()).searchParams, since = query.get('since');
+    if (!query.get('stewardID')) return; // the fleet's socket, which has no start
     const send = (frame: any) => ws.send(JSON.stringify(frame));
     opened.push({ since, send, close: () => ws.close({ code: 1001 }) });
     if (since === 'latest') setTimeout(() => send({ kind: 'cursor', sequence: 12 }), 50);
@@ -242,7 +243,8 @@ test('an agent that stopped while the connection was down is not shown as workin
   });
   const opened: { since: string | null; close: () => void }[] = [];
   await page.routeWebSocket('wss://klive.dev/demiurge/**', ws => {
-    const since = new URL(ws.url()).searchParams.get('since');
+    const query = new URL(ws.url()).searchParams, since = query.get('since');
+    if (!query.get('stewardID')) return; // the fleet's socket, which has no start
     opened.push({ since, close: () => ws.close({ code: 1001 }) });
     if (since === 'latest') ws.send(JSON.stringify({ kind: 'cursor', sequence: 12 }));
   });

@@ -41,17 +41,19 @@ function watchPageCode(page: Page) {
   return { log, started: () => log.filter(entry => entry.at === 'start').map(entry => entry.page) };
 }
 
-test('pages load one at a time, the most visited first', async ({ page }) => {
+test('pages load three at a time at most, the most visited first', async ({ page }) => {
   const code = watchPageCode(page);
   await openDashboard(page, 'Klives', { visits: [{ path: '/tripwires', score: 9 }, { path: '/klivetools', score: 5 }, { path: '/botSchedule', score: 3 }] });
   await expect.poll(() => code.started().length, { timeout: 40_000 }).toBeGreaterThanOrEqual(7);
   const others = code.started().filter(name => name !== 'dashboard');
   expect(others.slice(0, 3)).toEqual(['tripwires', 'klivetools', 'botSchedule']);
   let open = 0;
+  let most = 0;
   for (const entry of code.log) {
     open += entry.at === 'start' ? 1 : -1;
-    expect(open, JSON.stringify(code.log)).toBeLessThanOrEqual(1);
+    most = Math.max(most, open);
   }
+  expect(most, JSON.stringify(code.log)).toBe(3);
 });
 
 test('a page linked only from a list that answers late is loaded ahead too', async ({ page }) => {
@@ -124,10 +126,10 @@ test('nothing is loaded ahead while a page is being opened, and it goes on after
 
   await page.locator('.vnav-item[href="/klivetools"]').click();
   await expect.poll(() => code.started()).toContain('klivetools');
+  const during = code.started();
   releaseAhead();
   await page.waitForTimeout(1_500);
-  const during = code.started().filter(name => name !== 'dashboard');
-  expect(during).toEqual(['tripwires', 'klivetools']);
+  expect(code.started()).toEqual(during);
 
   releaseOpened();
   await expect(page).toHaveURL(/\/klivetools$/);

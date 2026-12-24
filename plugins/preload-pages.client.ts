@@ -3,9 +3,11 @@ import { isNavigationFailure, NavigationFailureType } from 'vue-router';
 import { resolvePageAccess, satisfiesRule, type AccessRule } from '~/scripts/pageAccess';
 
 const LOOK_AGAIN_MS = 3_000;
+/** One at a time took so long that an early click found its page not there yet; all at once hold up the click. */
+const AT_ONCE = 3;
 
 /**
- * Has the code of the pages ready before they are opened, without being in the way: one page at a time, while
+ * Has the code of the pages ready before they are opened, without being in the way: a few pages at a time, while
  * the browser is idle, and none while a page is being opened. First the pages this browser opens most, then
  * those linked from the page on screen (a section's own tabs), then the rest. After that it looks every few
  * seconds for links that came later, with a list that was slow to answer. Only pages the profile may open, by
@@ -19,7 +21,7 @@ export default defineNuxtPlugin((nuxtApp) => {
   const seen = new Set<string>();
   let ready = false;
   let opening = false;
-  let loading = false;
+  let loading = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const savesData = () => {
@@ -50,18 +52,24 @@ export default defineNuxtPlugin((nuxtApp) => {
     return null;
   }
 
-  async function step() {
-    if (opening || loading || savesData()) return;
-    const path = nextPage();
-    if (!path) {
-      if (current.profile.value) schedule(LOOK_AGAIN_MS);
-      return;
+  function step() {
+    if (opening || savesData()) return;
+    while (loading < AT_ONCE) {
+      const path = nextPage();
+      if (!path) {
+        if (!loading && current.profile.value) schedule(LOOK_AGAIN_MS);
+        return;
+      }
+      void load(path);
     }
-    loading = true;
+  }
+
+  async function load(path: string) {
+    loading++;
     try {
       await nuxtApp.runWithContext(() => preloadRouteComponents(path, router));
     } catch { /* opening the page tries again, and says so if it fails */ } finally {
-      loading = false;
+      loading--;
     }
     schedule(0);
   }
@@ -70,8 +78,8 @@ export default defineNuxtPlugin((nuxtApp) => {
     clearTimeout(timer);
     if (!ready || opening) return;
     timer = setTimeout(() => {
-      if (window.requestIdleCallback) window.requestIdleCallback(() => void step());
-      else void step();
+      if (window.requestIdleCallback) window.requestIdleCallback(() => step());
+      else step();
     }, delay);
   }
 

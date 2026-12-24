@@ -19,7 +19,7 @@ function computer(over: Record<string, any> = {}) {
   };
 }
 
-async function computers(page: Page, options: { unavailable?: boolean; suspended?: boolean } = {}) {
+async function computers(page: Page, options: { unavailable?: boolean; suspended?: boolean; repairError?: string } = {}) {
   await installDashboardApiMock(page, 'Klives');
   await page.context().addCookies([{ name: 'password', value: 'e2e-klives', url: dashboardTestOrigin }]);
   let suspended = options.suspended ?? true;
@@ -47,6 +47,9 @@ async function computers(page: Page, options: { unavailable?: boolean; suspended
     }
     if (url.pathname === '/demiurge/computers/repair') {
       repairCalls.push(route.request().postDataJSON());
+      if (options.repairError) return route.fulfill({
+        status: 500, contentType: 'application/json', body: JSON.stringify({ error: options.repairError, route: url.pathname }),
+      });
       return json({ ok: true, outcome: 'Browser restarted; sign-ins kept.' });
     }
     if (url.pathname === '/demiurge/computers/diagnostics') return json({
@@ -114,6 +117,15 @@ test('a running computer leads with its screen; its facts and repairs are inside
   await inside.getByRole('button', { name: 'Take control of Commander' }).click();
   await expect(inside).toHaveCount(0);
   await expect(page.getByRole('dialog', { name: 'Control Commander' })).toBeVisible();
+});
+
+test('a restart that fails says why in words, not in the shape the server sent it', async ({ page }) => {
+  const { repairCalls } = await computers(page, { suspended: false, repairError: 'The browser is still closing.' });
+  await page.locator('[data-container-id="computer-1"]').click({ button: 'right' });
+  await page.getByTestId('menu').getByRole('menuitem', { name: 'Restart browser', exact: true }).click();
+  await expect.poll(() => repairCalls).toHaveLength(1);
+  await expect(page.getByText('The browser is still closing.')).toBeVisible();
+  await expect(page.locator('body')).not.toContainText('"route"');
 });
 
 test('right-click offers everything a computer can do', async ({ page }) => {

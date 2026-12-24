@@ -243,7 +243,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import type Chart from 'chart.js/auto';
 import { NuxtLink } from '#components';
-import ExecutionTrends, { DCH, dchDraw, dchLabels, type DchSet } from './ExecutionTrends.vue';
+import ExecutionTrends, { dchDraw, dchLabels } from './ExecutionTrends.vue';
+import { DCH, type DchSet } from './chartColors';
 import DemiurgeFace from './Face.vue';
 import DemiurgeFigures from './Figures.vue';
 import DemiurgeIcon from './Icon.vue';

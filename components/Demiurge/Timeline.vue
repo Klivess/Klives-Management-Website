@@ -42,8 +42,9 @@
           <!-- tools used, adding up -->
           <polyline v-if="spendPath" :points="spendPath" class="spend-line" />
 
-          <!-- one thin mark per event; the clear strip around it makes it easy to hit -->
-          <g v-for="ev in placedEvents" :key="ev.eventID" class="tl-mark" :data-type="ev.type" :data-family="ev.family"
+          <!-- one thin mark per event; the clear strip around it makes it easy to hit. A mark is placed anew whenever
+               anything it shows changes, so the others are left alone while the pointer moves. -->
+          <g v-for="ev in placedEvents" :key="ev.eventID" v-memo="[ev, laneH]" class="tl-mark" :data-type="ev.type" :data-family="ev.family"
             @click.stop="onMarkerClick(ev)" @contextmenu="eventMenu($event, ev)" @pointerenter="hovered = ev" @pointerleave="hovered = null">
             <rect :x="ev.x - 5" :y="ev.y - laneH / 2" width="10" :height="laneH" class="tl-hit" />
             <rect :x="ev.x - ev.w / 2" :y="ev.y - ev.tall / 2" :width="ev.w" :height="ev.tall" :rx="ev.w / 2" :fill="ev.ink" class="marker" />
@@ -280,8 +281,8 @@ function onPointerDown(e: PointerEvent) {
   (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
 }
 function onPointerMove(e: PointerEvent) {
-  const rect = wrap.value?.getBoundingClientRect();
-  if (rect) { hoverX.value = (e.clientX - rect.left) / dmxZoom(); }
+  pointerX = e.clientX;
+  hoverFrame ||= requestAnimationFrame(moveHair);
   if (!panning.value) return;
   const dx = (e.clientX - panStartX) / dmxZoom();
   if (Math.abs(dx) > 2) { panMoved = true; following.value = false; }
@@ -294,10 +295,18 @@ function onPointerUp(e: PointerEvent) {
   panning.value = false;
   (e.currentTarget as Element).releasePointerCapture?.(e.pointerId);
 }
-function onPointerLeave() { panning.value = false; hoverX.value = null; }
+function onPointerLeave() { panning.value = false; stopHair(); hoverX.value = null; }
 
 // hover crosshair
 const hoverX = ref<number | null>(null);
+let pointerX = 0, hoverFrame = 0;
+/** Once a frame, however often the pointer reports. */
+function moveHair() {
+  hoverFrame = 0;
+  const rect = wrap.value?.getBoundingClientRect();
+  if (rect) hoverX.value = (pointerX - rect.left) / dmxZoom();
+}
+function stopHair() { cancelAnimationFrame(hoverFrame); hoverFrame = 0; }
 const hoverLabel = computed(() => hoverX.value === null ? '' : fmtTs(tsForX(hoverX.value)));
 // `agentName` rides along so the detail view can say who it was.
 const show = (ev: any) => emit('select', { ...ev.event, agentName: ev.lane });
@@ -354,6 +363,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', measure);
   if (ro) { ro.disconnect(); ro = null; }
   if (tick) clearInterval(tick);
+  stopHair();
 });
 </script>
 

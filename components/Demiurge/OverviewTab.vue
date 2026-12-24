@@ -284,9 +284,9 @@ async function sendMessage(text: string) {
   toast(r.pending ? 'The Commander reads it when it wakes.' : r.body?.receipt?.promotedToRule ? 'Sent, and kept as a standing rule.' : 'Sent to the Commander.', 'work');
 }
 
-useDmxPoll(() => { loadSteps(); loadGates(); loadComputers(); }, 15000, { immediate: false });
+useDmxPoll(() => { loadGates(); loadSteps(); loadComputers(); }, 15000, { immediate: false });
 onMounted(() => {
-  loadSteps(); loadGates(); loadComputers(); loadActivity();
+  loadGates(); loadSteps(); loadComputers(); loadActivity();
   stream.connect();
   clock = setInterval(() => { now.value = Date.now(); }, 1000);
 });

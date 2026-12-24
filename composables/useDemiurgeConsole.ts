@@ -78,6 +78,15 @@ export function useDmxPoll(fn: () => unknown, ms: number, options: { immediate?:
   });
 }
 
+/** Calls <paramref name="fn"/> when the tab is looked at again, a moment after the listeners that ask at once: the
+ *  approvals must not stand in the browser's queue behind everything else a page catches up on. */
+export function useDmxReturn(fn: () => unknown) {
+  let soon: ReturnType<typeof setTimeout> | undefined;
+  const onChange = () => { clearTimeout(soon); if (!document.hidden) soon = setTimeout(fn, 0); };
+  onMounted(() => document.addEventListener('visibilitychange', onChange));
+  onBeforeUnmount(() => { clearTimeout(soon); document.removeEventListener('visibilitychange', onChange); });
+}
+
 /** How much larger than drawn a wide window shows the Demiurge pages: --dmx-zoom in demiurge-console.scss. */
 export function dmxZoom(): number {
   return import.meta.client ? Number(getComputedStyle(document.documentElement).getPropertyValue('--dmx-zoom')) || 1 : 1;

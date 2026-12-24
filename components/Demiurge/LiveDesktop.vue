@@ -13,6 +13,7 @@
 
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useDmxScreenAwake } from '~/composables/useDmxScreenAwake';
 import { KliveAPIUrl, GetAuthToken } from '~/scripts/APIInterface';
 
 const props = defineProps<{
@@ -30,6 +31,7 @@ const root = ref<HTMLElement | null>(null);
 const frameSrc = ref('');
 const connected = ref(false);
 const near = ref(false);
+const awake = useDmxScreenAwake(near);
 let ws: WebSocket | null = null;
 let lastUrl = '';
 let timer: ReturnType<typeof setTimeout> | null = null;
@@ -43,6 +45,7 @@ function connect() {
   disconnect();
   if (!props.containerId || typeof window === 'undefined') return;
   if (props.still && (!near.value || document.hidden)) { again(5_000); return; }
+  if (!props.still && !awake.value) return;
   const url = `${wsBase()}/demiurge/containers/screen/stream?containerID=${encodeURIComponent(props.containerId)}&fps=${props.still ? 1 : props.fps ?? 4}&authorization=${encodeURIComponent(authCredential())}`;
   try {
     const mine = ws = new WebSocket(url);
@@ -87,6 +90,8 @@ watch(() => [props.containerId, props.fps, props.still, near.value], (next, befo
   if (props.still && frameSrc.value && before && next[3] !== before[3]) return;
   connect();
 }, { immediate: true });
+// The last picture stays up while its stream rests.
+watch(awake, on => { if (props.still) return; if (on) connect(); else disconnect(); });
 onMounted(() => {
   observer = new IntersectionObserver(entries => { near.value = entries[entries.length - 1].isIntersecting; }, { rootMargin: '200px' });
   if (root.value) observer.observe(root.value);

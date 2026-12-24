@@ -1,5 +1,6 @@
 import { ref, onMounted, onBeforeUnmount } from 'vue';
 import { RequestGETFromKliveAPI, RequestPOSTFromKliveAPI } from '~/scripts/APIInterface';
+import { useDmxReturn } from '~/composables/useDemiurgeConsole';
 import { ageWords } from '~/scripts/demiurgeConsole';
 
 /*
@@ -83,7 +84,7 @@ export function dmNextRun(iso: string | null | undefined, now = Date.now()): str
   return t - now <= 30_000 ? 'any moment' : dmAgo(iso, now);
 }
 
-/** Why each agent of a Steward is or is not working, and when it next runs. Polled. */
+/** Why each agent of a Steward is or is not working, and when it next runs. Polled while the tab is visible, and once on return to it. */
 export function useStewardSchedule(stewardId: () => string, intervalMs = 15000) {
   const schedule = ref<DemiurgeSchedule | null>(null);
   let timer: ReturnType<typeof setInterval> | null = null;
@@ -107,10 +108,11 @@ export function useStewardSchedule(stewardId: () => string, intervalMs = 15000) 
   /** After an event. The stream replays a Steward's past events when it opens, and one request for each of them filled
    *  the browser's queue for the whole site: a burst is one request, a quarter of a second after its first event. */
   function reload() {
-    if (closed || soon) return;
+    if (closed || soon || document.hidden) return; // the return to the tab reads it
     soon = setTimeout(() => { soon = null; load(); }, 250);
   }
-  onMounted(() => { load(); timer = setInterval(load, intervalMs); });
+  onMounted(() => { load(); timer = setInterval(() => { if (!document.hidden) load(); }, intervalMs); });
+  useDmxReturn(load);
   onBeforeUnmount(() => { closed = true; if (timer) clearInterval(timer); if (soon) clearTimeout(soon); });
   return { schedule, reload };
 }

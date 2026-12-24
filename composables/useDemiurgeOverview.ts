@@ -1,5 +1,6 @@
 import { ref, watch, onMounted, onBeforeUnmount } from 'vue';
 import { RequestGETFromKliveAPI } from '~/scripts/APIInterface';
+import { useDmxReturn } from '~/composables/useDemiurgeConsole';
 import { useEventStream } from '~/composables/useEventStream';
 import type { StoryMadeItem, StoryProgress, StoryStone } from '~/scripts/demiurgeMap';
 
@@ -125,10 +126,14 @@ export function useDemiurgeOverview() {
       else if (current === revision && !stopped && data.value) { loading.value = false; refreshing.value = false; }
     }
   }
+  /** Something was not read because nobody was looking. */
+  let missed = false;
   function scheduleRefresh() {
+    if (document.hidden) { missed = true; return; }
     if (debounce || stopped) return;
     debounce = setTimeout(() => {
       debounce = undefined;
+      if (document.hidden) { missed = true; return; }
       if (refreshing.value) { scheduleRefresh(); return; }
       refresh();
     }, 1200);
@@ -136,10 +141,11 @@ export function useDemiurgeOverview() {
   const stream = useEventStream({ onFleet: scheduleRefresh });
   watch(stream.connected, connected => { if (connected) scheduleRefresh(); });
   watch(range, refresh);
+  useDmxReturn(() => { if (missed) { missed = false; refresh(); } });
   onMounted(() => {
     refresh(); stream.connect();
     // Safety net only (the event stream drives refreshes); never while the tab is hidden.
-    poll = setInterval(() => { if (!refreshing.value && !document.hidden) refresh(); }, 30000);
+    poll = setInterval(() => { if (document.hidden) missed = true; else if (!refreshing.value) refresh(); }, 30000);
     clock = setInterval(() => { now.value = Date.now(); }, 15000);
   });
   onBeforeUnmount(() => {

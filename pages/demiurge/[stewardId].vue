@@ -169,12 +169,12 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue';
+import { ref, computed, defineAsyncComponent, h, onMounted, onBeforeUnmount, nextTick, watch, type Component } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { RequestGETFromKliveAPI, RequestPOSTFromKliveAPI } from '~/scripts/APIInterface';
 import { useEventStream } from '~/composables/useEventStream';
 import { useAccess } from '~/composables/useAccess';
-import { dmxPost, dmxZoom, useDmxToasts } from '~/composables/useDemiurgeConsole';
+import { dmxPost, dmxZoom, useDmxReturn, useDmxToasts } from '~/composables/useDemiurgeConsole';
 import { useDmxMenu, type DmxMenuItem } from '~/composables/useDemiurgeMenu';
 import { useDemiurgeStory } from '~/composables/useDemiurgeStory';
 import { ageWords, budgetPct, isUnlimited, observableSeries, plainNote, dmUsd, stewardState, type DmCommand } from '~/scripts/demiurgeConsole';
@@ -190,10 +190,8 @@ import DemiurgeCard from '~/components/Demiurge/Card.vue';
 import DemiurgeOverviewTab from '~/components/Demiurge/OverviewTab.vue';
 import DemiurgeTimeline from '~/components/Demiurge/Timeline.vue';
 import DemiurgeConversationPanel from '~/components/Demiurge/ConversationPanel.vue';
-import DemiurgeAnalyticsDashboard from '~/components/Demiurge/AnalyticsDashboard.vue';
 import DemiurgeComputersPanel from '~/components/Demiurge/ComputersPanel.vue';
 import DemiurgeAgentsPanel from '~/components/Demiurge/AgentsPanel.vue';
-import DemiurgeObservablesPanel from '~/components/Demiurge/ObservablesPanel.vue';
 import DemiurgeCouncilsPanel from '~/components/Demiurge/CouncilsPanel.vue';
 import DemiurgeGrandPlanPanel from '~/components/Demiurge/GrandPlanPanel.vue';
 import DemiurgeStepsPanel from '~/components/Demiurge/StepsPanel.vue';
@@ -204,6 +202,27 @@ import DemiurgeFilesPanel from '~/components/Demiurge/FilesPanel.vue';
 import DemiurgeHistoryExport from '~/components/Demiurge/HistoryExport.vue';
 
 definePageMeta({ layout: 'navbar' });
+
+// Analytics and Results bring Chart.js with them, which no other tab needs: they are fetched when the page has
+// loaded and the browser is idle, so the first click on them does not wait either.
+const chartTabs: Record<string, () => Promise<{ default: Component }>> = {
+  analytics: () => import('~/components/Demiurge/AnalyticsDashboard.vue'),
+  observables: () => import('~/components/Demiurge/ObservablesPanel.vue'),
+};
+const chartTab = (loader: () => Promise<{ default: Component }>) => defineAsyncComponent({
+  loader, suspensible: false,
+  loadingComponent: () => h('p', { class: 'dmx-note', role: 'status' }, 'Loading…'),
+  // Chromium remembers a failed import until the page is reloaded; ?tab= brings him back to this tab.
+  errorComponent: () => h('p', { class: 'dmx-note', 'data-tone': 'fault', role: 'alert' }, ['This tab could not be loaded. ',
+    h('button', { type: 'button', class: 'dmx-btn dmx-btn--ghost dmx-btn--xs', onClick: () => window.location.reload() }, 'Reload the page')]),
+});
+const DemiurgeAnalyticsDashboard = chartTab(chartTabs.analytics), DemiurgeObservablesPanel = chartTab(chartTabs.observables);
+function fetchChartTabs() {
+  const fetchThem = () => { if (!left) for (const load of Object.values(chartTabs)) load().catch(() => { /* the tab says so when it opens */ }); };
+  if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(fetchThem, { timeout: 4000 });
+  else setTimeout(fetchThem, 1500);
+}
+let left = false;
 
 const route = useRoute();
 const router = useRouter();
@@ -300,7 +319,7 @@ function selectEvent(ev: any) { selectedEvent.value = ev; }
 const activityStream = useEventStream({
   stewardId,
   latest: true,
-  onEvent: () => scheduleRefresh(),
+  onEvent: (e: any) => scheduleRefresh(readsFor(e)),
   onActivity: (a: any) => { activity.value = { ...activity.value, [a.agentID]: a }; },
   onActivityEnded: (id: string) => { const next = { ...activity.value }; delete next[id]; activity.value = next; },
   onResync: first => { if (!first) scheduleRefresh(); },
@@ -347,8 +366,13 @@ async function loadSteward(): Promise<boolean> {
     return false;
   }
 }
-async function loadJson(path: string, target: { value: any }) {
-  try { const r = await RequestGETFromKliveAPI(path, false, false); if (r.ok) target.value = await r.json(); } catch { /* transient */ }
+/** False when asking again could bring what this did not. */
+async function loadJson(path: string, target: { value: any }): Promise<boolean> {
+  try {
+    const r = await RequestGETFromKliveAPI(path, false, false);
+    if (r.ok) target.value = await r.json();
+    return r.ok || r.status === 403;
+  } catch { return false; /* transient */ }
 }
 const loadDigest = () => loadJson(`/demiurge/digest?stewardID=${stewardId}`, digest);
 const loadLedger = () => loadJson(`/demiurge/ledger?stewardID=${stewardId}`, ledger);
@@ -356,13 +380,10 @@ const loadAgents = () => loadJson(`/demiurge/agents?stewardID=${stewardId}`, age
 const loadObservables = () => loadJson(`/demiurge/observables?stewardID=${stewardId}&history=120`, observables);
 const loadCouncils = () => loadJson(`/demiurge/councils?stewardID=${stewardId}`, councils);
 const loadGrandPlan = () => loadJson(`/demiurge/grandplan?stewardID=${stewardId}`, grandPlan);
-async function loadActivity() {
-  try {
-    const r = await RequestGETFromKliveAPI(`/demiurge/activity?stewardID=${stewardId}`, false, false);
-    if (!r.ok) return;
-    const list = await r.json();
-    if (Array.isArray(list)) activity.value = Object.fromEntries(list.map((a: any) => [a.agentID, a]));
-  } catch { /* transient */ }
+async function loadActivity(): Promise<boolean> {
+  const list = ref<any>(null), done = await loadJson(`/demiurge/activity?stewardID=${stewardId}`, list);
+  if (Array.isArray(list.value)) activity.value = Object.fromEntries(list.value.map((a: any) => [a.agentID, a]));
+  return done;
 }
 
 const topObservables = computed(() =>
@@ -483,18 +504,57 @@ function pageMenu(e: MouseEvent) {
   openPageMenu(e, p.name || 'Untitled', items);
 }
 
-async function refresh() {
+type Read = () => Promise<boolean>;
+/** What nearly any event can change. The Steward's own record is read with every refresh. */
+const EVERY_EVENT: Read[] = [loadDigest, loadLedger, loadAgents];
+const EVERYTHING: Read[] = [...EVERY_EVENT, loadObservables, loadCouncils, loadGrandPlan, loadActivity];
+let asked = false;
+async function read(reads: Read[]) {
   const firstLoad = !steward.value;
-  const loaded = await loadSteward();
+  // None of the others needs the record, so the page's first attempt asks for all of it at once. While the server is
+  // still starting that attempt gets nothing, and the ones after it ask for the record alone until it is there.
+  const early = !asked;
+  asked = true;
+  const record = loadSteward(), others = early ? Promise.all(EVERYTHING.map(load => load())) : null;
+  const loaded = await record;
   if (!loaded && !steward.value) return;
   if (firstLoad) detailsLoading.value = 'Loading budget, plan, agents and live measurements…';
-  await Promise.allSettled([loadDigest(), loadLedger(), loadAgents(), loadObservables(), loadCouncils(), loadGrandPlan(), loadActivity()]);
+  const got = await others;
+  await Promise.all((firstLoad ? EVERYTHING : reads).filter((_, i) => !got?.[i]).map(load => load()));
   detailsLoading.value = '';
+  if (firstLoad) fetchChartTabs();
 }
+function refresh() { return read(EVERYTHING); }
 
-// Live push refreshes the rail on any Steward event (debounced) instead of a tight poll.
+// Live push refreshes the page on any Steward event (debounced) instead of a tight poll.
+const TURN_ENDS = new Set(['wake-completed', 'wake-failed', 'wake-cancelled', 'wake-deferred']);
+/** What an event can have changed. Who is working comes over the socket itself, and the 30 s poll reads everything. */
+function readsFor(e: any): Read[] {
+  const type = String(e?.type ?? ''), reads = [...EVERY_EVENT];
+  // A council that failed or was cut short has no event of its own: its turn or its tool call ends.
+  const turnEnds = TURN_ENDS.has(type);
+  if (turnEnds || type === 'observable-changed') reads.push(loadObservables);
+  if (turnEnds || type.startsWith('council-') || (type === 'tool-result' && e.toolName === 'convene_council')) reads.push(loadCouncils);
+  // An agent that leaves gives back its milestones.
+  if (turnEnds || type === 'status' || /^(grand-plan-|approval-|agent-retired|agent-handover)/.test(type)) reads.push(loadGrandPlan);
+  return reads;
+}
 let refreshTimer: ReturnType<typeof setTimeout> | null = null;
-function scheduleRefresh() { if (refreshTimer) return; refreshTimer = setTimeout(() => { refreshTimer = null; refresh(); }, 1000); }
+const due = new Set<Read>();
+/** Something was not read because nobody was looking. */
+let missed = false;
+function scheduleRefresh(reads = EVERYTHING) {
+  if (document.hidden) { missed = true; return; }
+  for (const load of reads) due.add(load);
+  if (refreshTimer) return;
+  refreshTimer = setTimeout(() => {
+    refreshTimer = null;
+    const now = [...due];
+    due.clear();
+    if (document.hidden) missed = true; else read(now);
+  }, 1000);
+}
+useDmxReturn(() => { if (missed) { missed = false; refresh(); } });
 
 const paletteCommands = computed<DmCommand[]>(() => {
   const list: DmCommand[] = tabs.map((t, i) => ({ id: `tab:${t.id}`, title: `${t.label}`, group: 'Go to' as const, icon: t.icon, hint: `tab ${(i + 1) % 10}`, keywords: `${steward.value?.name ?? ''} section`, run: () => setTab(t.id) }));
@@ -544,14 +604,16 @@ watch(headBox, el => {
 
 onMounted(() => {
   window.addEventListener('resize', fitChat);
+  chartTabs[tab.value]?.().catch(() => { /* the tab says so */ }); // the tab he opened the page on does not wait for the record
   refresh();
   activityStream.connect();
   // Safety net only; never while the tab is hidden.
-  poll = setInterval(() => { if (!document.hidden) refresh(); }, 30000);
+  poll = setInterval(() => { if (document.hidden) missed = true; else refresh(); }, 30000);
   clock = setInterval(() => { now.value = Date.now(); }, 30000);
   window.addEventListener('keydown', onKey);
 });
 onBeforeUnmount(() => {
+  left = true;
   if (poll) clearInterval(poll);
   if (clock) clearInterval(clock);
   if (refreshTimer) clearTimeout(refreshTimer);

@@ -175,6 +175,8 @@ test('costs put the answer first and price the same usage again as prices change
     generatedAt: '2026-08-01T12:00:00Z', buildDurationMs: 12, range: { key: '30d', label: 'Last 30 days', fromUtc: '', toUtc: '' }, totals: used, silentStewards: 0, note: '', models: [{ key: 'z-ai/glm-5', totalTokens: 13_000_000, requests: 40 }],
     stewards: [{ ...used, stewardID: 'storefront', name: 'Etsy storefront', status: 'Active', agents: [{ ...used, agentID: 'commander', label: 'Commander', role: 'commander', onRoster: true, isCommander: true }] }],
   }) }));
+  // This page draws no chart, so it must open without Chart.js (which the link to Analytics fetches later).
+  await page.route(/\/_nuxt\/.*(chart[._]+js|ExecutionTrends)/i, route => route.abort());
   await page.goto('/demiurge/cost-simulator');
   const total = page.getByTestId('cost-total');
   await expect(total).toContainText('$10.00');

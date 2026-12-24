@@ -120,7 +120,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
-import { DCH } from './ExecutionTrends.vue';
+import { DCH } from './chartColors';
 import DemiurgeFace from './Face.vue';
 import DemiurgeIcon from './Icon.vue';
 import { useDmxMenu } from '~/composables/useDemiurgeMenu';

@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { openDashboard } from './fixtures/dashboard-api';
 
-/* What the site loads around a page: its font. */
+/* What the site loads around a page: its font and its logo. */
 
 test('the font comes from the site, every subset of it, and Google is not asked', async ({ page }) => {
   const google: string[] = [];
@@ -19,4 +19,13 @@ test('the font comes from the site, every subset of it, and Google is not asked'
   expect(loaded.found.every(count => count > 0), JSON.stringify(loaded.found)).toBe(true);
   expect(loaded.faces).toBe(9);
   expect(google).toEqual([]);
+});
+
+test('the logo is the small copy, in the menu and on the sign-in page', async ({ page }) => {
+  await openDashboard(page, 'Klives');
+  const width = (selector: string) => page.locator(selector).evaluate(async image => { await (image as HTMLImageElement).decode(); return (image as HTMLImageElement).naturalWidth; });
+  expect(await width('.vnav-logo')).toBe(156);
+  await page.context().clearCookies();
+  await page.goto('/', { waitUntil: 'domcontentloaded' });
+  expect(await width('.login-logo')).toBe(156);
 });

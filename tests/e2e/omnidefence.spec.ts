@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { defenceTestOrigin, installDefenceApiMock, openDefence, type DefenceApiMock } from './fixtures/omnidefence-api';
+import { openDefence, type DefenceApiMock } from './fixtures/omnidefence-api';
 
 /**
  * The OmniDefence console against a fake server shaped like production (fixtures/omnidefence-api.ts).
@@ -241,15 +241,8 @@ test.describe('OmniDefence console', () => {
 
   test('the map is asked for beside the overview, and drawn while that is still open', async ({ page }) => {
     let release = () => {};
-    const held = new Promise<void>(resolve => { release = resolve; });
-    await installDefenceApiMock(page);
-    await page.route('https://klive.dev/batch', async route => {
-      if ((route.request().postData() ?? '').includes('/omnidefence/overview')) await held;
-      await route.fallback();
-    });
-    await page.context().addCookies([{ name: 'password', value: 'e2e-klives', url: defenceTestOrigin }]);
-    await page.goto('/omnidefence', { waitUntil: 'domcontentloaded' });
-    await expect(page.getByTestId('map-count')).toContainText(/[1-9]\d* shown|[1-9]\d*.*shown/, { timeout: 30_000 });
+    await openDefence(page, { holdOverview: new Promise<void>(resolve => { release = resolve; }) });
+    await expect(page.getByTestId('map-count')).toContainText(/[1-9]\d*.*shown/);
     await expect(page.getByTestId('issue-hostile-answered')).toHaveCount(0);
     release();
     await expect(page.getByTestId('issue-hostile-answered')).toBeVisible();

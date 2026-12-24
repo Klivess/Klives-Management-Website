@@ -15,6 +15,8 @@ export interface DefenceMockOptions {
   scenario?: DefenceScenario;
   /** For 'starting': how many overview reads answer "Route not found" before the routes appear. */
   missingReads?: number;
+  /** The batch that holds the overview answers only after this. */
+  holdOverview?: Promise<void>;
 }
 
 export interface DefenceApiMock {
@@ -280,6 +282,7 @@ export async function installDefenceApiMock(page: Page, options: DefenceMockOpti
       const paths = entries.map(entry => entry.path).filter((p): p is string => typeof p === 'string');
       state.batchCalls.push(paths);
       state.requestedPaths.push(...paths);
+      if (paths.includes('/omnidefence/overview')) await options.holdOverview;
       await fulfilJson(route, paths.map(path => {
         const answer = getResponse(path);
         // As KliveAPI's ExecuteBatchItem: an unknown route is a JSON error body.

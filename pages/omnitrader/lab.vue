@@ -262,7 +262,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import Swal from 'sweetalert2';
 import { useOmniTrader, useUrlState } from '~/composables/useOmniTrader';
@@ -356,7 +356,7 @@ watch(() => state.job, id => void loadJob(id), { immediate: true });
 let jobTimer: ReturnType<typeof setInterval> | null = null;
 watch(() => job.value?.Status, s => {
     if (jobTimer) { clearInterval(jobTimer); jobTimer = null; }
-    if (s === 'Queued' || s === 'Running') jobTimer = setInterval(() => void loadJob(state.job), 3000);
+    if (s === 'Queued' || s === 'Running') jobTimer = setInterval(() => { if (!document.hidden) void loadJob(state.job); }, 3000);
 });
 
 async function cancelJob() { await tPost('/backtest/cancel', undefined, { id: job.value.Id }); void loadJob(state.job); }
@@ -405,7 +405,19 @@ watch(() => state.study, id => void loadStudy(id), { immediate: true });
 let studyTimer: ReturnType<typeof setInterval> | null = null;
 watch(() => study.value?.Status, s => {
     if (studyTimer) { clearInterval(studyTimer); studyTimer = null; }
-    if (s === 'Queued' || s === 'Running') studyTimer = setInterval(() => void loadStudy(state.study), 3000);
+    if (s === 'Queued' || s === 'Running') studyTimer = setInterval(() => { if (!document.hidden) void loadStudy(state.study); }, 3000);
+});
+/** Back from another browser tab: what was still running is read at once, not at the next tick. */
+function onVisible() {
+    if (document.hidden) return;
+    if (jobTimer) void loadJob(state.job);
+    if (studyTimer) void loadStudy(state.study);
+}
+onMounted(() => document.addEventListener('visibilitychange', onVisible));
+onBeforeUnmount(() => {
+    document.removeEventListener('visibilitychange', onVisible);
+    if (jobTimer) clearInterval(jobTimer);
+    if (studyTimer) clearInterval(studyTimer);
 });
 async function cancelStudy() { await tPost('/lab/study/cancel', undefined, { id: study.value.Id }); void loadStudy(state.study); }
 function backtestBest() {

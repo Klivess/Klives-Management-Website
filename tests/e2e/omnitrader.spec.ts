@@ -254,3 +254,84 @@ test('alpha lab: papers, paper drawer, candidate evaluation', async ({ page }) =
     await expect(page.locator('.tray')).toBeHidden();
     expect(state.errors, state.errors.join('\n')).toEqual([]);
 });
+
+const go = (page: Page, path: string) => page.evaluate(to => (document.querySelector('#__nuxt') as any).__vue_app__.$nuxt.$router.push(to), path);
+
+/** The browser tab goes to the background, or comes back. */
+async function hide(page: Page, hidden: boolean) {
+    await page.evaluate(value => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (value ? 'hidden' : 'visible') });
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => value });
+        document.dispatchEvent(new Event('visibilitychange'));
+    }, hidden);
+}
+
+for (const [kind, path, query, id] of [
+    ['backtest', '/lab/backtest', 'job', labBacktests.Rows[0].Id],
+    ['study', '/lab/study', 'study', 'sd_aacb428c6977'],
+] as const) {
+    test(`a running ${kind} is followed while it is looked at, not from a hidden tab nor after leaving`, async ({ page }) => {
+        await mockApi(page);
+        let asks = 0;
+        await page.route(url => url.pathname === `/api/omnitrader${path}`, async route => {
+            if (route.request().method() !== 'GET') return route.fallback();
+            asks++;
+            await route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: JSON.stringify({ ...load(`${kind}-${id}`), Status: 'Running' }) });
+        });
+        await page.goto(`/omnitrader/lab?tab=${kind === 'study' ? 'studies' : 'backtests'}&${query}=${id}`);
+        await expect.poll(() => asks, BOOT).toBeGreaterThanOrEqual(2);
+
+        await hide(page, true);
+        await page.waitForTimeout(300);
+        const hidden = asks;
+        await page.waitForTimeout(6_500);
+        expect(asks).toBe(hidden);
+        await hide(page, false);
+        await expect.poll(() => asks, { timeout: 1_500 }).toBeGreaterThan(hidden);
+
+        await go(page, '/omnitrader/news');
+        await expect(page).toHaveURL(/\/omnitrader\/news/, BOOT);
+        await page.waitForTimeout(500);
+        const left = asks;
+        await page.waitForTimeout(6_500);
+        expect(asks).toBe(left);
+    });
+}
+
+test('the tape keeps its place from page to page, and takes none when it has nothing to show', async ({ page }) => {
+    await mockApi(page);
+    let slow = false, empty = false, quotes = 0;
+    await page.route(url => url.pathname === '/api/omnitrader/terminal/quotes', async route => {
+        if (route.request().method() !== 'GET') return route.fallback();
+        quotes++;
+        if (slow) await new Promise(resolve => setTimeout(resolve, 1_500));
+        if (empty) return route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: '[]' });
+        await route.fallback();
+    });
+    await page.goto('/omnitrader/news');
+    await expect(page.locator('.ot-tape .item').first()).toBeVisible(BOOT);
+    await go(page, '/omnitrader/macro'); // compiled once, so that the move below is quick
+    await expect(page).toHaveURL(/macro/, BOOT);
+    await expect(page.locator('.ot-tape .item').first()).toBeVisible(BOOT);
+
+    slow = true;
+    const before = quotes;
+    // Watched on every frame: the navigation must never stand where the tape was.
+    await page.evaluate(() => {
+        const tops = new Set<number>();
+        (window as any).__tops = tops;
+        const look = () => { const nav = document.querySelector('.ot-nav'), shell = nav?.parentElement; if (nav && shell) tops.add(Math.round(nav.getBoundingClientRect().top - shell.getBoundingClientRect().top)); requestAnimationFrame(look); };
+        look();
+    });
+    await go(page, '/omnitrader/news');
+    await expect(page).toHaveURL(/news/);
+    await expect(page.locator('.ot-tape .item').first()).toBeVisible({ timeout: 1_000 });
+    await expect.poll(() => quotes).toBe(before + 1); // still asked for at once
+    await page.waitForTimeout(2_000);
+    expect(await page.evaluate(() => [...(window as any).__tops])).toHaveLength(1);
+
+    empty = true;
+    await page.reload();
+    await expect(page.locator('.ot-tape')).toBeVisible(BOOT);
+    await expect(page.locator('.ot-tape')).toHaveCount(0);
+});

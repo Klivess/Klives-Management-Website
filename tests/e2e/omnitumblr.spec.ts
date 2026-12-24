@@ -254,6 +254,14 @@ test.describe('OmniTumblr console', () => {
     expect(await row(119).locator('img').getAttribute('src')).toBe(before);
     release();
     await expect.poll(() => row(119).locator('img').getAttribute('src')).not.toBe(before);
+
+    // One that fails may be another picture than the one before: that one must not stay up for it.
+    await page.route(/omnitumblr\/media.*v=v-broken/, route => route.request().method() === 'GET'
+      ? route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' }, body: 'busy' }) : route.fallback());
+    (api.state.posts.find(p => p.PostId === 'p-old119') as any).MediaVersion = 'v-broken';
+    await page.getByTestId('tmb-refresh').click();
+    await expect(row(119).locator('img')).toHaveCount(0);
+    await expect(row(119)).toBeVisible();
   });
 
   test('the open tab is read once on opening and on Refresh; Strategy adds only its catalog', async ({ page }) => {

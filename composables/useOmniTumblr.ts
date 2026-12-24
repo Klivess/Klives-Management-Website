@@ -681,7 +681,7 @@ export function loadMediaInTurn(path: string, signal?: AbortSignal): Promise<Med
 /**
  * The picture of a thumbnail: asked for once `root` is near the screen, a few at a time, and given up when it goes away or
  * shows something else. A list of 200 posts used to ask for all of its pictures at once, and everything else waited behind
- * them. `eager` asks at once and out of turn. A new version of the same picture (`v`) leaves the old one up until it arrives.
+ * them. `eager` asks at once and out of turn. A new version of the same picture (`v`) leaves the old one up while it is on its way.
  */
 export function useThumbPicture(path: () => string | null | undefined, eager: () => boolean) {
     const root = ref<HTMLElement | null>(null);
@@ -699,8 +699,8 @@ export function useThumbPicture(path: () => string | null | undefined, eager: ()
         const media = await (eager() ? loadMedia : loadMediaInTurn)(wanted, mine.signal);
         if (giveUp !== mine) return;
         giveUp = null;
-        // A failure is no reason to take down the version before; "there is none" is.
-        if (media.url || media.status === 404) url.value = media.url;
+        // Also when it failed: a new version can be another picture, and the one before must not pass for it.
+        url.value = media.url;
     }
 
     function stop() {

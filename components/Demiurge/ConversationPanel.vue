@@ -109,7 +109,7 @@ import DemiurgeFace from '~/components/Demiurge/Face.vue';
 import DemiurgeComposer from '~/components/Demiurge/Composer.vue';
 import { useAccess } from '~/composables/useAccess';
 import { useDmxMenu } from '~/composables/useDemiurgeMenu';
-import { dmxPost, useDmxToasts } from '~/composables/useDemiurgeConsole';
+import { dmxPost, useDmxPoll, useDmxReturn, useDmxToasts } from '~/composables/useDemiurgeConsole';
 import { messageBody, type DmNeed, type DmTone } from '~/scripts/demiurgeConsole';
 import { artifactPath } from '~/scripts/demiurgeMap';
 import DemiurgeArtifactImage from '~/components/Demiurge/ArtifactImage.vue';
@@ -142,7 +142,6 @@ const composer = ref<InstanceType<typeof DemiurgeComposer> | null>(null);
 const since = ref(0);
 const seenSeqs = new Set<number>();
 const openBursts = ref<Set<string>>(new Set());
-let poll: ReturnType<typeof setInterval> | null = null;
 
 const activity = ref<Record<string, any>>({});
 const now = ref(Date.now());
@@ -411,6 +410,13 @@ async function onResolve(_stewardID: string, gateID: string, decision: string, c
   await loadGates();
 }
 
+// Safety net only, and never while the tab is hidden. Back in the tab the approvals are asked for first.
+// The events go on from the newest one here, so not before the first ones are in.
+const catchUp = () => { if (loaded.value) { loadEvents(); loadActivity(); } };
+useDmxPoll(loadGates, 30000, { immediate: false });
+useDmxReturn(catchUp);
+let left = false;
+let poll: ReturnType<typeof setInterval> | null = null;
 onMounted(async () => {
   if (innerEl.value && typeof ResizeObserver !== 'undefined') {
     ro = new ResizeObserver(() => {
@@ -420,15 +426,17 @@ onMounted(async () => {
     });
     ro.observe(innerEl.value);
   }
+  poll = setInterval(() => { if (!document.hidden) catchUp(); }, 30000);
   await loadEvents(true);
+  if (left) return;
   loaded.value = true;
   loadGates();
   loadActivity();
   stream.connect();
   clock = setInterval(() => { now.value = Date.now(); }, 1000);
-  poll = setInterval(() => { loadEvents(); loadGates(); loadActivity(); }, 30000);
 });
 onBeforeUnmount(() => {
+  left = true;
   if (poll) clearInterval(poll);
   if (clock) clearInterval(clock);
   if (ro) ro.disconnect();

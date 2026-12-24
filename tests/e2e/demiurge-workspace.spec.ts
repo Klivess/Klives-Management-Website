@@ -690,3 +690,178 @@ test('timeline lanes are thin quiet lines, not bands', async ({ page }, testInfo
   await expect(page.locator('rect.lane-bg')).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath('timeline.png'), fullPage: true });
 });
+
+// ── what the page asks for, and when ──
+
+async function hide(page: Page, hidden: boolean) {
+  await page.evaluate(value => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (value ? 'hidden' : 'visible') });
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => value });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, hidden);
+}
+/** The paths asked for, oldest first, without the /demiurge/ in front. */
+function watchReads(page: Page) {
+  const reads: string[] = [];
+  page.on('request', r => { const url = new URL(r.url()); if (r.method() === 'GET' && url.hostname === 'klive.dev' && url.pathname.startsWith('/demiurge/')) reads.push(url.pathname.slice('/demiurge/'.length)); });
+  return reads;
+}
+/** The three sockets of the Steward page; `push` sends an event to all of them, as the server does. */
+async function stewardSockets(page: Page) {
+  const open: ((frame: any) => void)[] = [];
+  let sequence = 100;
+  await page.routeWebSocket(/^wss:\/\/klive\.dev\/demiurge\/events\/stream/, ws => {
+    if (new URL(ws.url()).searchParams.get('stewardID')) open.push(frame => ws.send(JSON.stringify(frame)));
+  });
+  const push = (type: string, over: any = {}) => {
+    const event = { sequence: ++sequence, eventID: `n${sequence}`, type, author: 'system', agentID: 'w1', text: '', timestamp: new Date().toISOString(), ...over };
+    open.forEach(send => send({ kind: 'event', event }));
+  };
+  return { open, push };
+}
+const CORE = ['agents', 'digest', 'get', 'ledger'], ALL = ['activity', 'agents', 'councils', 'digest', 'get', 'grandplan', 'ledger', 'observables'];
+const of = (reads: string[], names: string[]) => reads.filter(r => names.includes(r)).sort();
+
+/** Opens the page and waits until its own first reads are over. */
+async function settled(page: Page, reads: string[], open: unknown[]) {
+  await page.goto('/demiurge/storefront');
+  await expect(page.locator('.po-messages')).toContainText('Not yet', { timeout: 30_000 });
+  await expect.poll(() => open.length).toBe(3);
+  await expect.poll(async () => { const before = reads.length; await page.waitForTimeout(700); return reads.length - before; }).toBe(0);
+  reads.length = 0;
+}
+
+test('events behind a hidden tab are read once, on return, after the approvals', async ({ page }) => {
+  await workspace(page);
+  const { open, push } = await stewardSockets(page), reads = watchReads(page);
+  await settled(page, reads, open);
+
+  push('tool-call', { toolName: 'browser_click' }); // its second of waiting ends behind the hidden tab
+  await hide(page, true);
+  for (let i = 0; i < 4; i++) { push('tool-call', { toolName: 'browser_click' }); push('wake-completed'); await page.waitForTimeout(700); }
+  expect(reads).toEqual([]);
+
+  // An approval is still read while nobody looks, so its card is there at once.
+  push('approval-requested', { agentID: 'commander' });
+  await expect.poll(() => of(reads, ['gates'])).toHaveLength(2);
+  expect(reads).toEqual(['gates', 'gates']);
+
+  reads.length = 0;
+  await hide(page, false);
+  await expect.poll(() => reads.filter(r => r === 'grandplan').length).toBe(1);
+  await page.waitForTimeout(1500);
+  expect(of(reads, ALL.filter(r => r !== 'activity'))).toEqual(ALL.filter(r => r !== 'activity'));
+  expect(reads.lastIndexOf('gates')).toBeLessThan(reads.indexOf('get'));
+  expect(reads.lastIndexOf('gates')).toBeLessThan(reads.indexOf('schedule'));
+});
+
+test('an event reads what it can have changed, and nothing else', async ({ page }) => {
+  await workspace(page);
+  const { open, push } = await stewardSockets(page), reads = watchReads(page);
+  await settled(page, reads, open);
+  const cases: [string, any, string[]][] = [
+    ['tool-call', { toolName: 'browser_click' }, []],
+    ['tool-result', { toolName: 'convene_council' }, ['councils']],
+    ['observable-changed', {}, ['observables']],
+    ['council-verdict', {}, ['councils']],
+    ['grand-plan-progress', {}, ['grandplan']],
+    ['agent-handover', {}, ['grandplan']],
+    ['approval-resolved', {}, ['grandplan']],
+    ['wake-completed', {}, ['councils', 'grandplan', 'observables']],
+  ];
+  for (const [type, over, more] of cases) {
+    reads.length = 0;
+    push(type, over);
+    await expect.poll(() => of(reads, ['get']).length, { message: type }).toBe(1);
+    await page.waitForTimeout(400);
+    expect(of(reads, ALL), type).toEqual([...CORE, ...more].sort());
+  }
+  // Two in the same second are one refresh with what both need.
+  reads.length = 0;
+  push('observable-changed'); push('council-statement');
+  await expect.poll(() => of(reads, ['get']).length).toBe(1);
+  await page.waitForTimeout(400);
+  expect(of(reads, ALL)).toEqual([...CORE, 'councils', 'observables'].sort());
+});
+
+test('nothing is polled in a hidden tab, and the return to it reads everything once', async ({ page }) => {
+  await page.clock.install({ time: Date.now() });
+  await workspace(page);
+  const { open } = await stewardSockets(page), reads = watchReads(page);
+  await page.goto('/demiurge/storefront');
+  await expect(page.locator('.po-messages')).toContainText('Not yet', { timeout: 30_000 });
+  await expect.poll(() => open.length).toBe(3);
+  await page.clock.runFor(6_000);
+  await page.waitForTimeout(500);
+  await hide(page, true);
+  reads.length = 0;
+  await page.clock.runFor(65_000);
+  await page.waitForTimeout(300);
+  expect(reads).toEqual([]);
+
+  await hide(page, false);
+  await page.clock.runFor(50);
+  // The overview and the chat each have their own approvals and schedule.
+  await expect.poll(() => of(reads, ['events', 'gates', 'schedule', 'get'])).toEqual(['events', 'gates', 'gates', 'get', 'schedule', 'schedule']);
+  expect(reads.lastIndexOf('gates')).toBeLessThan(reads.indexOf('events'));
+  // Visible, they go on as before.
+  reads.length = 0;
+  await page.clock.runFor(31_000);
+  await expect.poll(() => of(reads, ['events']).length).toBe(1);
+  expect(of(reads, ['schedule']).length).toBeGreaterThanOrEqual(2);
+});
+
+test('leaving before the chat has its events starts nothing behind the next page', async ({ page }) => {
+  await workspace(page);
+  let release = () => {}, asked = false;
+  const held = new Promise<void>(r => { release = r; });
+  await page.route('https://klive.dev/demiurge/events?**', async route => { asked = true; await held; await route.fallback(); });
+  const { open } = await stewardSockets(page);
+  await page.goto('/demiurge/storefront');
+  await expect.poll(() => asked, { timeout: 30_000 }).toBe(true);
+  await expect.poll(() => open.length).toBe(2); // the page's and the overview's; the chat waits for its events
+  await page.evaluate(() => (document.querySelector('#__nuxt') as any).__vue_app__.$nuxt.$router.push('/demiurge/playbooks'));
+  await expect(page.getByText('Listing products and replying to buyers.')).toBeVisible({ timeout: 30_000 });
+  release();
+  await page.waitForTimeout(1500);
+  expect(open.length).toBe(2);
+});
+
+test('the figures are asked for together with the record', async ({ page }) => {
+  await workspace(page);
+  const reads = watchReads(page);
+  let release = () => {};
+  const held = new Promise<void>(r => { release = r; });
+  await page.route('https://klive.dev/demiurge/get?**', async route => { await held; await route.fallback(); });
+  await page.goto('/demiurge/storefront');
+  // A browser has six connections to one server, so the last of them may still wait for the record's.
+  await expect.poll(() => of(reads, ['digest', 'ledger', 'agents', 'get']), { timeout: 30_000 }).toEqual(CORE);
+  expect(of(reads, ALL)).toEqual(ALL);
+  expect(reads.filter(r => ALL.includes(r))[0]).toBe('get');
+  release();
+  await expect(page.getByRole('region', { name: 'Steward at a glance' })).toContainText('$12.50');
+  await page.waitForTimeout(500);
+  expect(of(reads, ['digest', 'ledger', 'agents', 'observables', 'councils', 'grandplan', 'get'])).toEqual(ALL.filter(r => r !== 'activity'));
+});
+
+test('a server that is starting is asked for the record alone, and then for the rest', async ({ page }) => {
+  let starting = 3;
+  await workspace(page, path => {
+    if (path === '/demiurge/get' && starting > 0) { starting--; return { __status: 503, __body: { ready: false, stage: 'Opening Steward history' } }; }
+    return starting > 0 ? { __status: 503, __body: { ready: false } } : undefined;
+  });
+  const reads = watchReads(page);
+  await page.goto('/demiurge/storefront');
+  await expect(page.getByText('Opening Steward history…')).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole('region', { name: 'Steward at a glance' })).toContainText('$12.50');
+  await page.waitForTimeout(500);
+  expect(of(reads, ['get'])).toHaveLength(4);
+  for (const name of ['digest', 'ledger', 'agents', 'observables', 'councils', 'grandplan']) expect(of(reads, [name]), name).toHaveLength(2);
+});
+
+test('a figure that failed next to the record is asked for once more', async ({ page }) => {
+  let failed = 0;
+  await workspace(page, path => path === '/demiurge/ledger' && !failed++ ? { __status: 503, __body: {} } : undefined);
+  await page.goto('/demiurge/storefront');
+  await expect(page.getByRole('region', { name: 'Steward at a glance' })).toContainText('$12.50', { timeout: 30_000 });
+});

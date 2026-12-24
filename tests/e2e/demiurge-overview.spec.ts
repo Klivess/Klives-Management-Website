@@ -236,3 +236,29 @@ test('a phone gets the same board without sideways scrolling', async ({ page }, 
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
   await page.screenshot({ path:testInfo.outputPath('operations-phone.png'), fullPage:true });
 });
+
+test('the list reads nothing for events behind a hidden tab, and once on return', async ({ page }) => {
+  let push = () => {}, reads = 0;
+  page.on('request', r => { if (r.url().includes('/demiurge/overview')) reads++; });
+  await setup(page);
+  // The connection setup() mocks says nothing: the page's next one is this.
+  await page.routeWebSocket('wss://klive.dev/demiurge/events/stream**', ws => { push = () => ws.send(JSON.stringify({ kind:'steward-event', stewardID:'steward-0', type:'tool-call' })); });
+  const hide = (hidden: boolean) => page.evaluate(value => {
+    Object.defineProperty(document, 'hidden', { configurable:true, get:() => value });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, hidden);
+  await page.reload();
+  await expect(page.getByTestId('fleet-verdict')).toBeVisible({ timeout:20_000 });
+  await page.waitForTimeout(2500);
+  reads = 0;
+  push();
+  await expect.poll(() => reads).toBe(1);
+
+  await hide(true);
+  for (let i = 0; i < 5; i++) { push(); await page.waitForTimeout(600); }
+  expect(reads).toBe(1);
+  await hide(false);
+  await expect.poll(() => reads, { timeout:1_000 }).toBe(2);
+  await page.waitForTimeout(1500);
+  expect(reads).toBe(2);
+});

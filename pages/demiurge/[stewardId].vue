@@ -212,11 +212,13 @@ const chartTabs: Record<string, () => Promise<{ default: Component }>> = {
 const chartTab = (loader: () => Promise<{ default: Component }>) => defineAsyncComponent({
   loader, suspensible: false,
   loadingComponent: () => h('p', { class: 'dmx-note', role: 'status' }, 'Loading…'),
-  errorComponent: () => h('p', { class: 'dmx-note', 'data-tone': 'fault', role: 'alert' }, 'This tab could not be loaded. Open it again, or reload the page.'),
+  // Chromium remembers a failed import until the page is reloaded; ?tab= brings him back to this tab.
+  errorComponent: () => h('p', { class: 'dmx-note', 'data-tone': 'fault', role: 'alert' }, ['This tab could not be loaded. ',
+    h('button', { type: 'button', class: 'dmx-btn dmx-btn--ghost dmx-btn--xs', onClick: () => window.location.reload() }, 'Reload the page')]),
 });
 const DemiurgeAnalyticsDashboard = chartTab(chartTabs.analytics), DemiurgeObservablesPanel = chartTab(chartTabs.observables);
 function fetchChartTabs() {
-  const fetchThem = () => { if (!left) for (const load of Object.values(chartTabs)) load().catch(() => { /* asked for again when the tab opens */ }); };
+  const fetchThem = () => { if (!left) for (const load of Object.values(chartTabs)) load().catch(() => { /* the tab says so when it opens */ }); };
   if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(fetchThem, { timeout: 4000 });
   else setTimeout(fetchThem, 1500);
 }

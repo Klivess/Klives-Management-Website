@@ -1003,3 +1003,19 @@ for (const [step, delay, anchors] of [[500, 400, true], [400, 150, true], [120, 
     await expect.poll(() => page.getByText('Picture 79', { exact: true }).evaluate(el => el.closest('.cp-event')!.getBoundingClientRect().height)).toBeLessThan(140);
   });
 }
+
+test('a chart tab whose code did not arrive offers a reload, which opens that tab', async ({ page }) => {
+  await workspace(page);
+  let cut = true, asked = 0;
+  await page.route(/\/_nuxt\/.*ObservablesPanel\.vue/, route => { asked++; return cut ? route.abort() : route.continue(); });
+  await page.goto('/demiurge/storefront');
+  await expect(page.locator('.po-obs')).toContainText('Revenue this week', { timeout: 30_000 });
+  await expect.poll(() => asked, { timeout: 15_000 }).toBeGreaterThan(0);
+  cut = false;
+  await page.getByRole('tab', { name: 'Results' }).click();
+  await expect(page.getByRole('alert')).toContainText('This tab could not be loaded.');
+  await page.getByRole('button', { name: 'Reload the page' }).click();
+  await expect(page.locator('.dmx-ws-main').getByText('Revenue this week').first()).toBeVisible({ timeout: 30_000 });
+  await expect(page).toHaveURL(/tab=observables/);
+  await expect(page.getByRole('tab', { name: 'Results' })).toHaveAttribute('aria-selected', 'true');
+});

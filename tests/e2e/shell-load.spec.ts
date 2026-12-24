@@ -54,6 +54,36 @@ test('pages load one at a time, the most visited first', async ({ page }) => {
   }
 });
 
+test('a page linked only from a list that answers late is loaded ahead too', async ({ page }) => {
+  test.setTimeout(150_000);
+  const code = watchPageCode(page);
+  await openDashboard(page, 'Klives');
+  let answer!: () => void;
+  const answered = new Promise<void>(resolve => { answer = resolve; });
+  await page.route(/\/klivelink\/v2\/agents(\?|$)/, async route => {
+    await answered;
+    await route.fulfill({
+      headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json',
+      body: JSON.stringify([{ AgentId: 'late-one', MachineName: 'LATE-PC', IsConnected: true, LastSeen: new Date().toISOString() }]),
+    });
+  });
+  await page.locator('.vnav-item[href="/klivelink"]').click();
+  await expect(page.locator('.kl-fleet')).toBeVisible({ timeout: 40_000 });
+  // Everything there is to load has been loaded: no page's code asked for in 8 seconds.
+  let count = -1;
+  await expect.poll(async () => {
+    const before = count;
+    count = code.started().length;
+    return count === before;
+  }, { timeout: 90_000, intervals: [8_000] }).toBe(true);
+  const isAgentPage = (name: string) => decodeURIComponent(name).startsWith('klivelink/[agentId]/');
+  expect(code.started().filter(isAgentPage)).toEqual([]);
+
+  answer();
+  await expect(page.locator('a[href="/klivelink/late-one/overview"]').first()).toBeVisible();
+  await expect.poll(() => code.started().filter(isAgentPage).length, { timeout: 15_000 }).toBe(1);
+});
+
 test('a guest gets the code of the pages a guest may open, and of no others', async ({ page }) => {
   const code = watchPageCode(page);
   await openDashboard(page, 'Guest', { visits: [{ path: '/omniscience', score: 9 }, { path: '/account', score: 1 }] });

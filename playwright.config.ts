@@ -20,6 +20,8 @@ export default defineConfig({
     screenshot: 'only-on-failure',
     video: 'retain-on-failure',
     colorScheme: 'dark',
+    // Nothing a test forgets to answer, or cannot intercept, may reach the live server.
+    launchOptions: { args: ['--host-resolver-rules=MAP klive.dev ~NOTFOUND, MAP *.klive.dev ~NOTFOUND'] },
   },
   expect: {
     timeout: 8_000,

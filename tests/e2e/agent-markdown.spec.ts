@@ -43,6 +43,20 @@ test('an answer being written colours its finished blocks once and pushes no fin
   expect(guessed).toBe(1);
 });
 
+test('a language label still being written is not looked up', () => {
+  const { getLanguage } = common;
+  const asked: string[] = [];
+  common.getLanguage = name => { asked.push(name); return getLanguage.call(common, name); };
+  try {
+    for (const text of ['```j', '```javasc', '```javascript', '```javascript\n']) {
+      expect(renderMarkdown(text, true)).toContain('<pre><code class="language-');
+    }
+    expect(asked).toEqual([]);
+    expect(renderMarkdown('```javascript\nconst a', true)).toContain('hljs-keyword');
+    expect(asked).toContain('javascript');
+  } finally { common.getLanguage = getLanguage; }
+});
+
 test('text is still escaped and links still made', () => {
   expect(renderMarkdown('<b>x</b> https://example.com')).toContain('&lt;b&gt;x&lt;/b&gt; <a href="https://example.com">');
   expect(renderMarkdown(fence('<script>alert(1)</script>', 'nosuchlanguage'))).not.toContain('<script>');

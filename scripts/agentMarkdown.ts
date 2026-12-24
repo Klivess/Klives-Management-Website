@@ -57,6 +57,7 @@ let writing = false;
 let waiting = false;
 
 function colour(code: string, lang: string): string {
+  if (!code) return ''; // also a block whose first line is still being written: "```javasc" names no language yet
   const known = !!lang && !!hljs.getLanguage(lang);
   if (lang && !known && !allLanguages.value) {
     waiting = true;

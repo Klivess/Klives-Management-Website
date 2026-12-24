@@ -251,7 +251,7 @@ const liveWord = computed(() => ({ live: 'Live', paused: 'Paused', stale: 'Stale
 const liveTitle = computed(() => (linkState.value === 'live' ? `Live: read every 30 seconds while this tab is open${loadedAt.value ? `, last ${fmtRelative(new Date(loadedAt.value).toISOString(), now.value)}` : ''}. Click to pause.` : linkState.value === 'paused' ? 'Paused. Click to resume.' : 'Connecting to the server.'));
 
 function refreshNow() {
-  void c.refresh({ history: true }).then(() => c.loadTab());
+  void c.refresh({ history: true }).then(c.loadTab);
 }
 
 // ───────────────────────────── figures ─────────────────────────────

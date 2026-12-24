@@ -256,6 +256,35 @@ test.describe('OmniTumblr console', () => {
     await expect.poll(() => row(119).locator('img').getAttribute('src')).not.toBe(before);
   });
 
+  test('the open tab is read once on opening and on Refresh; Strategy adds only its catalog', async ({ page }) => {
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await page.addInitScript(() => {
+      if (!localStorage.getItem('tmb:prefs:v1')) localStorage.setItem('tmb:prefs:v1', JSON.stringify({ tab: 'analytics', blogId: 'b-meme', live: true, days: 30, historyFilter: 'All' }));
+    });
+    const api = await openTumblr(page);
+    const reads = (path: string) => [...api.batchCalls.flat(), ...api.directGets].filter(p => p.startsWith(path)).length;
+    await expect.poll(() => reads('/omnitumblr/analytics')).toBe(1);
+    await page.waitForTimeout(1_000);
+    expect(reads('/omnitumblr/analytics')).toBe(1);
+    await page.getByTestId('tmb-refresh').click();
+    await expect.poll(() => reads('/omnitumblr/overview')).toBe(2);
+    await page.waitForTimeout(1_000);
+    expect(reads('/omnitumblr/analytics')).toBe(2);
+
+    await page.evaluate(() => localStorage.setItem('tmb:prefs:v1', JSON.stringify({ tab: 'strategy', blogId: 'b-meme', live: true, days: 30, historyFilter: 'All' })));
+    api.batchCalls.length = 0;
+    api.directGets.length = 0;
+    await page.goto('/schemery/omnitumblr'); // not the address with the tab in it
+    await expect.poll(() => reads('/omnitumblr/memescraper/options'), { timeout: 45_000 }).toBeGreaterThan(0);
+    await page.waitForTimeout(1_000);
+    expect(reads('/omnitumblr/blog?')).toBe(1);
+    expect(reads('/omnitumblr/memescraper/options')).toBe(1);
+
+    // Moving to another tab still reads it at once.
+    await page.getByTestId('tab-reach').click();
+    await expect.poll(() => reads('/omnitumblr/reach')).toBe(1);
+  });
+
   test('nothing is read while the tab is hidden, and it catches up when shown', async ({ page }) => {
     await page.setViewportSize({ width: 1400, height: 900 });
     const api = await openTumblr(page);

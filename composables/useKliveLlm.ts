@@ -225,11 +225,12 @@ export function useKliveLlm() {
     }
   }
 
-  async function refreshMain(): Promise<void> {
+  /** The overview, and with it what the open tab reads. `reads: false` where those already ask for themselves. */
+  async function refreshMain(options: { reads?: boolean } = {}): Promise<void> {
     if (!allowed.value.view) return;
     busy.value = { ...busy.value, main: true };
     try {
-      const extra = [...slots].map(s => ({ slot: s, path: s.path() })).filter((x): x is { slot: LlmReadSlot; path: string } => !!x.path);
+      const extra = (options.reads === false ? [] : [...slots]).map(s => ({ slot: s, path: s.path() })).filter((x): x is { slot: LlmReadSlot; path: string } => !!x.path);
       const answers = await batch([...new Set([overviewPath.value, ...extra.map(x => x.path)])]);
       const o = answers.get(overviewPath.value);
       if (o instanceof Error) errors.value = { ...errors.value, overview: o.message };
@@ -281,6 +282,12 @@ export function useKliveLlm() {
 
   async function refreshAll() {
     await Promise.all([refreshLive(), refreshMain(), refreshSlow()]);
+  }
+  /** The first reads. A tab asks for its own as it opens, so they are not asked for here as well. */
+  function readFirst() {
+    void refreshLive();
+    void refreshMain({ reads: false });
+    void refreshSlow();
   }
 
   // ── timers ──
@@ -337,7 +344,11 @@ export function useKliveLlm() {
     window_.value = previous;
   }
 
-  watch([window_, bucket], () => { void refreshMain(); });
+  readQuery(); // before anything watches: a link is where the page starts, not a change to it
+
+  // A read that depends on the window asks again by itself when its path changes, and the overview must not wait
+  // for the slowest chart. The same window chosen again changes no path: then everything is read, as a refresh.
+  watch([window_, bucket, overviewPath], ([, , path], [, , before]) => { void refreshMain({ reads: path === before }); });
 
   // ── address bar ──
 
@@ -458,12 +469,11 @@ export function useKliveLlm() {
 
   onMounted(() => {
     prefs.value = readPrefs();
-    readQuery();
     hidden.value = document.hidden;
     document.addEventListener('visibilitychange', onVisibility);
     clockTimer = window.setInterval(() => { now.value = Date.now(); }, 1_000);
     void profile.ensureLoaded?.();
-    void refreshAll();
+    readFirst();
     startTimers();
   });
   onBeforeUnmount(() => {
@@ -472,7 +482,7 @@ export function useKliveLlm() {
     document.removeEventListener('visibilitychange', onVisibility);
   });
   watch(prefs, value => { try { window.localStorage.setItem(PREFS_KEY, JSON.stringify(value)); } catch { /* private window */ } }, { deep: true });
-  watch(() => allowed.value.view, ok => { if (ok) void refreshAll(); });
+  watch(() => allowed.value.view, ok => { if (ok) readFirst(); });
 
   return {
     allowed, tabs, tab, window: window_, bucket, bounds, params, history, prefs,

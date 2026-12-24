@@ -169,6 +169,8 @@ export async function dmPost<T = any>(path: string, body: unknown = {}): Promise
   if (!res.ok) {
     let detail = '';
     try { detail = (await res.text()).trim(); } catch { /* ignore */ }
+    // The server wraps an unexpected failure as {"error": "...", "route": "..."}; only the words are for reading.
+    try { const { error } = JSON.parse(detail); if (typeof error === 'string') detail = error; } catch { /* plain text */ }
     throw new Error(detail && !/^<!doctype/i.test(detail) ? detail : `Request failed (HTTP ${res.status}).`);
   }
   try { return await res.json() as T; } catch { return {} as T; }

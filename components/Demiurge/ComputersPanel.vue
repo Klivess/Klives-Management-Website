@@ -95,15 +95,12 @@ async function loadComputers(): Promise<DemiurgeComputer[] | null> {
 }
 
 async function load() {
-  const [list, roster, host] = await Promise.all([
-    loadComputers(),
-    dmGet<any[]>(`/demiurge/agents?stewardID=${encodeURIComponent(props.stewardId)}`),
-    dmGet<DemiurgeHostHealth>('/demiurge/computers/health'),
+  // The screens do not wait for the roster or the host's health.
+  await Promise.all([
+    loadComputers().then(list => { if (list) computers.value = list; loading.value = false; }),
+    dmGet<any[]>(`/demiurge/agents?stewardID=${encodeURIComponent(props.stewardId)}`).then(roster => { if (Array.isArray(roster)) { agents.value = roster; rosterKnown.value = true; } }),
+    dmGet<DemiurgeHostHealth>('/demiurge/computers/health').then(host => { if (host) health.value = host; }),
   ]);
-  if (list) computers.value = list;
-  if (Array.isArray(roster)) { agents.value = roster; rosterKnown.value = true; }
-  if (host) health.value = host;
-  loading.value = false;
   now.value = Date.now();
 }
 

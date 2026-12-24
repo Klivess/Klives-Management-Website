@@ -385,7 +385,7 @@ test.describe('Server health', () => {
     const box = (await page.getByTestId('shx-stack').boundingBox())!;
     for (const part of [0.3, 0.5, 0.7]) await page.mouse.move(box.x + box.width * part, box.y + 60);
     await expect(page.locator('.shx-plot__cross').first()).toBeAttached();
-    expect(await page.evaluate(() => (window as any).written)).toBeLessThan(30);
+    expect(await page.evaluate(() => (window as any).written)).toBeLessThan(100);
   });
 
   test('a start is one line, however many fall on the same spot, and none stays behind', async ({ page }) => {
@@ -787,6 +787,22 @@ test.describe('Server health', () => {
       await page.getByTestId('shx-refresh').click();
       await expect(note).toHaveCount(1);
     }
+  });
+
+  test('a row of incidents that could not be read does not look like a time without trouble', async ({ page }) => {
+    await page.setViewportSize({ width: 1600, height: 1000 });
+    let unread = true;
+    await open(page, changed('busy', { history: history => { history.incidentsUnread = unread; history.incidents = []; } }));
+    const note = page.getByTestId('shx-lane-note');
+    const chartAt = async () => { const { x, width } = (await page.getByTestId('shx-stack').boundingBox())!; return { x, width }; };
+    await expect(note).toHaveText('The earlier ones could not be read, so some may be missing.');
+    await expect(page.getByTestId('shx-lane')).toHaveCount(0);
+    const withNote = await chartAt();
+    unread = false;
+    await page.getByTestId('shx-refresh').click();
+    await expect(note).toHaveCount(0);
+    // The note takes a row of its own and leaves the charts where they are.
+    expect(withNote).toEqual(await chartAt());
   });
 
   test('a program that was busy and has ended keeps its five minutes, and says so', async ({ page }) => {

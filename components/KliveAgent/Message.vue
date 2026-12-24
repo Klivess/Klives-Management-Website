@@ -52,7 +52,7 @@
         </template>
       </div>
 
-      <div v-if="message.content" class="kax-md" v-html="renderMarkdown(message.content)"></div>
+      <div v-if="message.content" class="kax-md" v-html="contentHtml"></div>
       <div v-else-if="message.pending" class="kax-typing" aria-label="Working"><span></span><span></span><span></span></div>
 
       <div v-if="attachments.length" class="kax-files">
@@ -100,6 +100,9 @@ const who = computed(() => (isSystem.value ? 'System · auto-continue' : isUser.
 // Talk mode gives spoken turns an spk_ id, which the server stores too, so the badge survives a reload.
 const isSpoken = computed(() => isUser.value && (props.message.spoken
   || String(props.message.messageId || props.message.clientMessageId || '').startsWith('spk_')));
+
+// Only when the text changes: a run's status changes every second or so, and moves nothing in here.
+const contentHtml = computed(() => (isUser.value ? '' : renderMarkdown(props.message.content, !!props.message.pending)));
 
 const activity = computed<any[]>(() => (Array.isArray(props.message.activity) ? props.message.activity : []));
 const scripts = computed<any[]>(() => (Array.isArray(props.message.scripts) ? props.message.scripts : []));

@@ -38,7 +38,8 @@ export default defineNuxtConfig({
     // Pre-bundled so the first chart or editor does not trigger a dev-server re-optimise and reload.
     optimizeDeps: {
       include: ['lightweight-charts', '@codemirror/state', '@codemirror/view', '@codemirror/commands', '@codemirror/language',
-        '@codemirror/legacy-modes/mode/clike', '@codemirror/autocomplete', '@codemirror/lint', '@codemirror/search', '@lezer/highlight'],
+        '@codemirror/legacy-modes/mode/clike', '@codemirror/autocomplete', '@codemirror/lint', '@codemirror/search', '@lezer/highlight',
+        'markdown-it', 'highlight.js/lib/common', 'highlight.js'],
     },
     css: {
       preprocessorOptions: {

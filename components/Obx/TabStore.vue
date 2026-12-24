@@ -139,11 +139,25 @@ const productsMeta = computed(() => {
 });
 
 const trailerUrl = ref<string | null>(null);
+/** The version in the player and the one on its way ('' from a server without versions); null for none. */
+let shown: string | null = null;
+let coming: string | null = null;
+/** Runs on every read of the game: a trailer that did not arrive is asked for again, and the one before stays up meanwhile. */
 async function loadTrailer() {
-  trailerUrl.value = hasTrailer.value ? await loadMediaUrl(path('trailer.mp4')) : null;
+  const wanted = hasTrailer.value ? props.versions?.['trailer.mp4'] ?? '' : null;
+  if (wanted === null) trailerUrl.value = shown = null;
+  if (wanted !== null && wanted === coming) return;
+  coming = wanted === shown ? null : wanted;
+  if (coming === null) return;
+  const url = await loadMediaUrl(path('trailer.mp4'));
+  if (coming !== wanted) return;
+  coming = null;
+  if (!url) return;
+  shown = wanted;
+  trailerUrl.value = url;
 }
 onMounted(loadTrailer);
-watch([hasTrailer, () => props.versions?.['trailer.mp4']], loadTrailer);
+watch(() => [props.game, props.media, props.versions], loadTrailer);
 
 async function download(file: string) {
   const name = `${(props.game.Store.Title || props.game.GameId).replace(/[^\w.-]+/g, '-')}-${file}`;

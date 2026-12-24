@@ -1220,6 +1220,9 @@ test('a game being worked on keeps its icon and store art; one made again is fet
         const url = new URL(request.url());
         if (request.method() === 'GET' && url.pathname === '/omniblox/game/media') asked.push(`${url.searchParams.get('file')} ${url.searchParams.get('v')}`);
     });
+    // The fixtures hold no trailer, and one that fails is asked for again on the next read.
+    await page.route(/klive\.dev\/omniblox\/game\/media\?.*trailer\.mp4/, route => route.request().method() === 'GET'
+        ? route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*' }, contentType: 'video/mp4', body: 'trailer' }) : route.fallback());
     const again = async () => {
         card.UpdatedUtc = moved();
         const read = page.waitForResponse(r => r.url().includes('/omniblox/overview') && r.request().method() === 'GET');
@@ -1250,6 +1253,65 @@ test('a game being worked on keeps its icon and store art; one made again is fet
     icon = card.IconVersion = undefined;
     await again();
     await expect.poll(() => asked.some(a => a === `icon.png ${card.UpdatedUtc}`)).toBe(true);
+});
+
+test('store tab: a remade trailer that fails leaves the old one up and is asked for again; a late old one does not replace it', async ({ page }) => {
+    await page.setViewportSize({ width: 1600, height: 1000 });
+    let trailer = 't1';
+    await mockApi(page, {
+        patchGame: (_id, detail) => {
+            detail.Media = [...new Set([...detail.Media, 'trailer.mp4'])];
+            detail.MediaVersions = { 'trailer.mp4': trailer };
+        },
+    });
+    // What each version's download does: it is held until `release`, or fails.
+    let release = () => {};
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const failing = new Set<string>();
+    const asked: string[] = [];
+    const headers = { 'access-control-allow-origin': '*' };
+    await page.route(/klive\.dev\/omniblox\/game\/media\?.*trailer\.mp4/, async route => {
+        if (route.request().method() !== 'GET') return route.fallback();
+        const version = new URL(route.request().url()).searchParams.get('v')!;
+        asked.push(version);
+        if (version === 't1') await held;
+        if (failing.has(version)) return route.fulfill({ status: 503, headers, body: 'busy' });
+        return route.fulfill({ status: 200, headers, contentType: 'video/mp4', body: version });
+    });
+    const again = async () => {
+        const read = page.waitForResponse(r => new URL(r.url()).pathname === '/omniblox/game' && r.request().method() === 'GET');
+        await page.getByTestId('obx-live').click();
+        await read;
+        await page.waitForTimeout(400);
+    };
+    const player = page.getByLabel('Trailer', { exact: true });
+    /** Which version the player holds: the body of each made-up trailer is its version. */
+    const playing = async () => page.evaluate(async src => (await fetch(src!)).text(), await player.getAttribute('src'));
+
+    await page.goto(`/schemery/omniblox/game/${meta.Live}?tab=store`);
+    await expect.poll(() => asked, BOOT).toEqual(['t1']);
+    await again();
+    expect(asked).toEqual(['t1']); // still on its way: not asked for twice
+
+    trailer = 't2';
+    await again();
+    await expect(player).toBeVisible();
+    expect(await playing()).toBe('t2');
+    release();
+    await page.waitForTimeout(500);
+    expect(await playing()).toBe('t2');
+
+    failing.add('t3');
+    trailer = 't3';
+    await again();
+    await again();
+    expect(asked).toEqual(['t1', 't2', 't3', 't3']);
+    expect(await playing()).toBe('t2');
+    failing.clear();
+    await again();
+    await expect.poll(playing).toBe('t3');
+    await again();
+    expect(asked).toEqual(['t1', 't2', 't3', 't3', 't3']);
 });
 
 test('playbook: lessons and filters', async ({ page }) => {

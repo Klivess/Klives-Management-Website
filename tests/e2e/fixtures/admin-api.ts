@@ -1,5 +1,7 @@
 import type { Page, Route } from '@playwright/test';
 import { catalogPayload, mePayload, permissionsForRank } from './permissions';
+import { serverHealthAnswer, type HealthVariant } from './server-health-api';
+import type { HealthNow, Incident } from '../../../scripts/serverHealth';
 
 /**
  * A stateful stand-in for the routes behind the Admin page. Payloads have the shape the server's
@@ -9,16 +11,25 @@ import { catalogPayload, mePayload, permissionsForRank } from './permissions';
  */
 
 export type AdminRole = 'Guest' | 'Admin' | 'Klives';
-export type AdminScenario = 'healthy' | 'troubled';
+/** 'overloaded' is the live server as it often is: every core full, the garbage collector running without a break. */
+export type AdminScenario = 'healthy' | 'troubled' | 'overloaded';
 
 export interface AdminMockOptions {
   role?: AdminRole;
   scenario?: AdminScenario;
   /** A server from before this page's backend changes: no history route, no build identity, no error counts. */
   legacyServer?: boolean;
+  /** What the server's own monitor says. Left out, it is a server from before it had one, and answers 404. */
+  health?: HealthVariant;
+  /** Parts of that answer to replace, such as what it has open. */
+  healthSays?: HealthSays;
+  /** Holds back the answer to the slow requests, as a busy server does. */
+  batchDelayMs?: number;
   /** Extra port mappings to start with. */
   mappings?: PortMapping[];
 }
+
+export type HealthSays = Partial<HealthNow> & { lately?: Incident[] };
 
 export interface PortMapping {
   Protocol: string;
@@ -43,6 +54,8 @@ export interface AdminApiMock {
   mappings: PortMapping[];
   /** Makes the status snapshot fail, as it does while the process is down. */
   offline: boolean;
+  health: HealthVariant | null;
+  healthSays: HealthSays;
   /** How the next update ends. 'restart' is the server from before it reported an outcome. */
   updateEnds: 'restart' | 'refused' | 'build-failed';
   lastDeploy: Record<string, unknown> | null;
@@ -65,6 +78,11 @@ const routePermissions: Record<string, string> = {
   '/KliveAPI/Statistics': 'system.status.view',
   '/KliveAPI/telemetry/overview': 'system.api.telemetry.read',
   '/System/UptimeStatistics': 'system.uptime.view',
+  '/serverhealth/now': 'system.health.view',
+  '/serverhealth/history': 'system.health.view',
+  '/serverhealth/hardware': 'system.health.view',
+  '/serverhealth/storage': 'system.health.view',
+  '/serverhealth/incidents': 'system.health.view',
   '/api/logs': 'system.logs.read',
   '/api/logs/summary': 'system.logs.read',
   '/timemanager/getalltasks': 'system.scheduler.read',
@@ -136,6 +154,8 @@ export async function installAdminApiMock(page: Page, options: AdminMockOptions 
     posts: [],
     refused: [],
     offline: false,
+    health: options.health ?? null,
+    healthSays: options.healthSays ?? {},
     updateEnds: 'restart',
     lastDeploy: null,
     terminalOpenDelayMs: 0,
@@ -166,12 +186,12 @@ export async function installAdminApiMock(page: Page, options: AdminMockOptions 
     const phase = t / 60_000;
     const elapsed = Math.max(0, t - (installedAt - 3_600_000)) / 1000;
     return {
-      cpu: Math.max(4, Math.min(99, 46 + 22 * Math.sin(phase / 6) + 9 * Math.sin(phase * 1.7))),
+      cpu: scenario === 'overloaded' ? 100 : Math.max(4, Math.min(99, 46 + 22 * Math.sin(phase / 6) + 9 * Math.sin(phase * 1.7))),
       ram: 68 + 4 * Math.sin(phase / 11),
       procMB: 2760 + 180 * Math.sin(phase / 9) + elapsed * 0.02,
       heapMB: 1540 + 140 * Math.sin(phase / 7),
       threads: Math.round(206 + 12 * Math.sin(phase / 5)),
-      gen2: Math.round(71_000 + elapsed / 11),
+      gen2: Math.round(71_000 + (scenario === 'overloaded' ? elapsed * 0.72 : elapsed / 11)),
       netSent: Math.round(91_000_000_000 + elapsed * 310_000),
       netRecv: Math.round(44_000_000_000 + elapsed * 140_000),
       // Quiet when healthy; otherwise a steady trickle with a burst every quarter of an hour.
@@ -430,6 +450,10 @@ export async function installAdminApiMock(page: Page, options: AdminMockOptions 
       state.refused.push(path);
       return { status: 403, body: { error: 'AccessDenied', reason: 'MissingPermission', message: `Needs ${permission}`, permission: { key: permission } } };
     }
+    if (path.startsWith('/serverhealth/')) {
+      const answer = serverHealthAnswer(pathWithQuery, state.health);
+      return path === '/serverhealth/now' && state.health ? { ...answer, body: { ...(answer.body as HealthNow), ...state.healthSays } } : answer;
+    }
     switch (path) {
       case '/KMProfiles/me':
         return { status: 200, body: mePayload({ rank: roleRank[role], userId: `e2e-${role.toLowerCase()}`, name: `${role} Fixture` }) };
@@ -502,6 +526,7 @@ export async function installAdminApiMock(page: Page, options: AdminMockOptions 
       const paths = entries.map(entry => entry.path).filter((path): path is string => typeof path === 'string');
       state.batchCalls.push(paths);
       state.requestedPaths.push(...paths);
+      if (options.batchDelayMs) await new Promise(resolve => setTimeout(resolve, options.batchDelayMs));
       await fulfilJson(route, paths.map(path => {
         const answer = getResponse(path);
         return { path, status: answer.status, ok: answer.status >= 200 && answer.status < 300, contentType: 'application/json', body: answer.body };

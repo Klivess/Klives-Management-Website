@@ -4,6 +4,7 @@
  * every rule can be read (and reasoned about) on its own. State and polling live in
  * composables/useAdminConsole.ts.
  */
+import type { Blame, Incident } from '~/scripts/serverHealth';
 
 // ───────────────────────────── payloads ─────────────────────────────
 
@@ -755,6 +756,8 @@ export interface Issue {
   severity: IssueSeverity;
   title: string;
   detail?: string;
+  /** What to do about it, when the server says so. */
+  advice?: string;
   /** Section of the page that explains it. */
   section?: string;
   /** An action the page can offer next to it. */
@@ -775,14 +778,77 @@ export interface IssueInput {
   canDeploy: boolean;
   /** Sections that failed to load this round, by label. */
   failedSections: string[];
+  /**
+   * What the server's own monitor has found wrong: still going on, and over but recent. Null when it does not say
+   * (no permission, an older server, no answer lately). Memory and drives are judged by this page's own limits only
+   * then. For the processor and garbage collection it also warns by its own while the monitor has nothing open about them.
+   */
+  health?: { open: Incident[]; lately?: Incident[] } | null;
+  /** Who is behind a full processor and a busy garbage collector, from the same answer. */
+  blame?: Blame | null;
 }
 
 const SEVERITY_ORDER: Record<IssueSeverity, number> = { crit: 0, warn: 1, info: 2 };
+
+const healthLink = (label: string, query = ''): Issue['action'] => ({ kind: 'open', to: `/administration/server-health${query}`, label });
+
+const severityOf = (incident: Incident): 'crit' | 'warn' => (incident.severity === 'crit' ? 'crit' : 'warn');
+const isMemory = (incident: Incident) => incident.kind === 'memory' || incident.kind === 'commit';
+/** Full memory and a full page file are one thing to look at: the more serious of the two speaks for both. */
+const worstOfMemory = (open: Incident[]): Incident | undefined =>
+  open.filter(isMemory).sort((a, b) => SEVERITY_ORDER[severityOf(a)] - SEVERITY_ORDER[severityOf(b)])[0];
+
+/** How full memory is judged: by the server's own monitor, and by this page's limits only when that does not say. */
+export function memoryTone(usedPct: number | null | undefined, open: Incident[] | null): Tone {
+  if (!open || !isNum(usedPct)) return usageTone(usedPct, 88, 95);
+  const incident = worstOfMemory(open);
+  return incident ? severityOf(incident) : 'ok';
+}
+
+/** The same for a drive. */
+export function driveTone(disk: AdminDisk, open: Incident[] | null): Tone {
+  if (!open) return diskTone(disk);
+  const incident = open.find(found => found.kind === 'disk-space' && disk.DriveName.startsWith(found.subject));
+  return incident ? severityOf(incident) : 'ok';
+}
+
+/** An incident as an issue. What this page also checks itself keeps the id of that check, so a mute holds whoever reports it. */
+function incidentIssue(incident: Incident): Issue {
+  const severity = severityOf(incident);
+  const says = { severity, title: incident.title, detail: incident.detail, advice: incident.advice ?? undefined };
+  switch (incident.kind) {
+    case 'cpu': return { ...says, id: severity === 'crit' ? 'cpu:crit' : 'cpu:sustained', section: 'vitals', action: healthLink('See what is using it') };
+    case 'gc': return { ...says, id: severity === 'crit' ? 'gc:crit' : 'gc:pressure', section: 'vitals', action: healthLink('See what is using it', '?show=churn') };
+    case 'memory':
+    case 'commit': return { ...says, id: `ram:${severity}`, section: 'vitals', action: healthLink('See what is using it', '?show=memory') };
+    case 'disk-space': return { ...says, id: `disk:${incident.subject}\\:${severity}`, section: 'storage', action: healthLink('Server health') };
+    default: return { ...says, id: `health:${incident.id}:${severity}`, action: healthLink('Server health') };
+  }
+}
+
+/** When something that is over last happened: what came again is one incident that began with the first time. A shutdown ends when the server is back. */
+export const lastHappenedMs = (incident: Incident) => (incident.kind === 'shutdown' ? incident.startedMs : incident.endedMs ?? incident.startedMs);
+
+/** What is over but recent, newest first: one issue for each thing that happened, however often it did. */
+function pastIssues(lately: Incident[], now: number): Issue[] {
+  const happened = new Map<string, Incident[]>();
+  for (const incident of lately) {
+    // The title of a freeze says how long it took, so no two are the same.
+    const what = incident.kind === 'stall' ? incident.kind : `${incident.kind} ${incident.title}`;
+    happened.set(what, [...(happened.get(what) ?? []), incident]);
+  }
+  return [...happened.values()].map(([last, ...earlier]) => {
+    const issue = incidentIssue(last);
+    const before = earlier.length ? `, and ${earlier.length === 1 ? 'once more' : `${fmtInt(earlier.length)} more times`} before that` : '';
+    return { ...issue, detail: [`That was ${fmtRelative(lastHappenedMs(last), now)}${before}.`, issue.detail].filter(Boolean).join(' ') };
+  });
+}
 
 /** Everything on the page that deserves a second look, worst first. */
 export function computeIssues(input: IssueInput): Issue[] {
   const issues: Issue[] = [];
   const { stats, now, samples } = input;
+  const open = input.health?.open ?? [];
 
   if (input.unreachableForSeconds != null && input.unreachableForSeconds >= 20) {
     issues.push({
@@ -824,7 +890,12 @@ export function computeIssues(input: IssueInput): Issue[] {
       });
     }
 
-    for (const disk of stats.DiskStatistics ?? []) {
+    const memory = worstOfMemory(open);
+    for (const incident of open) {
+      if (!isMemory(incident) || incident === memory) issues.push(incidentIssue(incident));
+    }
+
+    for (const disk of input.health ? [] : stats.DiskStatistics ?? []) {
       const tone = diskTone(disk);
       if (tone !== 'crit' && tone !== 'warn') continue;
       issues.push({
@@ -837,7 +908,7 @@ export function computeIssues(input: IssueInput): Issue[] {
     }
 
     const ramTone = usageTone(stats.RamUsagePercentage, 88, 95);
-    if (ramTone === 'crit' || ramTone === 'warn') {
+    if (!input.health && (ramTone === 'crit' || ramTone === 'warn')) {
       issues.push({
         id: `ram:${ramTone}`,
         severity: ramTone,
@@ -850,24 +921,26 @@ export function computeIssues(input: IssueInput): Issue[] {
     // One busy sample is normal on four cores; five minutes of it is not.
     const cpuAvg = trailingAverage(gaugeSeries(samples, sample => sample.cpu), 5 * 60_000);
     const cpuSpan = samples.length ? samples[samples.length - 1].t - samples[0].t : 0;
-    if (cpuAvg != null && cpuSpan >= 4 * 60_000 && cpuAvg >= 90) {
+    if (cpuAvg != null && cpuSpan >= 4 * 60_000 && cpuAvg >= 90 && !open.some(incident => incident.kind === 'cpu')) {
       issues.push({
         id: 'cpu:sustained',
         severity: 'warn',
         title: `CPU has averaged ${cpuAvg.toFixed(0)}% for five minutes`,
-        detail: 'Requests queue behind this: expect slow pages.',
+        detail: input.blame?.cpu ?? 'Requests queue behind this: expect slow pages.',
         section: 'vitals',
+        action: input.health ? healthLink('See what is using it') : undefined,
       });
     }
 
     const gen2PerMin = trailingRate(samples, sample => sample.gen2, 5 * 60_000, 60_000);
-    if (gen2PerMin != null && cpuSpan >= 4 * 60_000 && gen2PerMin >= 40) {
+    if (gen2PerMin != null && cpuSpan >= 4 * 60_000 && gen2PerMin >= 40 && !open.some(incident => incident.kind === 'gc')) {
       issues.push({
         id: 'gc:pressure',
         severity: 'warn',
         title: `Garbage collector under pressure: ${gen2PerMin.toFixed(0)} full collections a minute`,
-        detail: 'Every full collection pauses request handling. Something is allocating heavily.',
+        detail: input.blame?.churn ?? 'Every full collection pauses request handling. Something is allocating heavily.',
         section: 'vitals',
+        action: input.health ? healthLink('See what is using it', '?show=churn') : undefined,
       });
     }
 
@@ -959,6 +1032,10 @@ export function computeIssues(input: IssueInput): Issue[] {
       });
     }
   }
+
+  // A restart loop already says that Omnipotent keeps crashing.
+  const looping = issues.some(issue => issue.id === 'restart-loop');
+  issues.push(...pastIssues((input.health?.lately ?? []).filter(incident => !(looping && incident.kind === 'omnipotent-crash')), now));
 
   // Scheduled tasks that should have fired and are still waiting.
   if (input.tasks?.length) {

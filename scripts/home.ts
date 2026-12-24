@@ -675,6 +675,7 @@ export const HOME_PAGES: HomePage[] = [
   { path: '/omnidefence', label: 'OmniDefence', icon: 'defence', group: 'Intel', about: 'Requests, addresses and blocks', keywords: 'security firewall block ip' },
   { path: '/tripwires', label: 'Tripwires', icon: 'zap', group: 'Intel', about: 'Canary links and who touched them', keywords: 'canary trap' },
   { path: '/admin', label: 'Admin', icon: 'server', group: 'Ops', about: 'Server vitals, services and deploys', keywords: 'server services restart deploy' },
+  { path: '/administration/server-health', label: 'Server health', icon: 'cpu', group: 'Ops', about: 'What is using the server and what went wrong', keywords: 'cpu processor memory disk temperature hardware usage' },
   { path: '/klivellm', label: 'KliveLLM', icon: 'llm', group: 'Ops', about: 'Models, routing and spend', keywords: 'models llm routing cost' },
   { path: '/botSchedule', label: 'Schedule', icon: 'calendar', group: 'Ops', about: 'Every scheduled task', keywords: 'tasks cron timer' },
   { path: '/administration/botlogs', label: 'Logs', icon: 'logs', group: 'Ops', about: 'Service log', keywords: 'errors logs' },

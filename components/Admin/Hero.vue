@@ -14,7 +14,7 @@
           <AdminIcon class="adm-issue__mark" :name="issue.severity === 'crit' ? 'octagon-x' : issue.severity === 'warn' ? 'alert' : 'info'" />
           <div class="adm-issue__text">
             <div class="adm-issue__title">{{ issue.title }}</div>
-            <div v-if="issue.detail" class="adm-issue__detail">{{ issue.detail }}</div>
+            <div v-if="about(issue)" class="adm-issue__detail">{{ about(issue) }}</div>
           </div>
           <div class="adm-issue__acts">
             <button
@@ -108,6 +108,8 @@ const showMuted = ref(false);
 const shown = computed(() => (showMuted.value ? [...props.issues, ...props.muted] : props.issues));
 const mutedIds = computed(() => new Set(props.muted.map(issue => issue.id)));
 const isMuted = (issue: Issue) => mutedIds.value.has(issue.id);
+/** There is little room here, so what the headline already says is not said again next to the advice. */
+const about = (issue: Issue) => [issue.advice && issue.detail === props.verdict.detail ? '' : issue.detail, issue.advice].filter(Boolean).join(' ');
 
 const glyph = computed(() => ({ ok: 'check-circle', warn: 'alert', crit: 'octagon-x', info: 'refresh', neutral: 'clock' } as Record<Tone, string>)[props.verdict.tone]);
 const availability = computed(() => {

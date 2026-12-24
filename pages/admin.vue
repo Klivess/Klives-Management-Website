@@ -97,21 +97,21 @@
 
           <!-- ── vitals ── -->
           <div id="adm-vitals" class="adm-vitals">
-            <AdminVitalTile label="CPU" :value="stats ? stats.CpuUsagePercentage.toFixed(0) : null" unit="%" :tone="cpuTone" :state="cpuTone === 'crit' ? 'Saturated' : cpuTone === 'warn' ? 'High' : ''" testid="vital-cpu">
+            <AdminVitalTile label="CPU" :value="stats ? stats.CpuUsagePercentage.toFixed(0) : null" unit="%" :tone="cpuTone" :state="cpuTone === 'crit' ? 'Saturated' : cpuTone === 'warn' ? 'High' : ''" :to="healthLink()" testid="vital-cpu">
               <template #sub>
                 <template v-if="stats">{{ stats.ProcessorCount }} cores<template v-if="rates.cpuAvg != null && historyMinutes >= 5"> · <b>{{ rates.cpuAvg.toFixed(0) }}%</b> mean over {{ historyLabel }}</template></template>
               </template>
               <AdminSpark :points="series.cpu" :min="0" :max="100" :tone="cpuTone" label="CPU" :format="v => `${v.toFixed(0)}%`" :empty-text="sparkEmpty" />
             </AdminVitalTile>
 
-            <AdminVitalTile label="Memory" :value="stats ? stats.RamUsedGB.toFixed(1) : null" :unit="stats ? `/ ${stats.RamTotalGB.toFixed(0)} GB` : ''" :tone="ramTone" :state="ramTone === 'crit' ? 'Nearly full' : ramTone === 'warn' ? 'High' : ''" testid="vital-ram">
+            <AdminVitalTile label="Memory" :value="stats ? stats.RamUsedGB.toFixed(1) : null" :unit="stats ? `/ ${stats.RamTotalGB.toFixed(0)} GB` : ''" :tone="ramTone" :state="ramTone === 'crit' ? 'Nearly full' : ramTone === 'warn' ? 'High' : ''" :to="healthLink('memory')" testid="vital-ram">
               <template #sub>
                 <template v-if="stats"><b>{{ stats.RamUsagePercentage.toFixed(0) }}%</b> in use · {{ fmtGB(stats.RamTotalGB - stats.RamUsedGB) }} free</template>
               </template>
               <AdminSpark :points="series.ram" :min="0" :max="100" :tone="ramTone" label="Memory in use" :format="v => `${v.toFixed(0)}%`" :empty-text="sparkEmpty" />
             </AdminVitalTile>
 
-            <AdminVitalTile label="Omnipotent" :value="processParts[0]" :unit="processParts[1]" tone="data" testid="vital-process">
+            <AdminVitalTile label="Omnipotent" :value="processParts[0]" :unit="processParts[1]" tone="data" :to="healthLink('memory')" testid="vital-process">
               <template #sub>
                 <template v-if="stats">heap <b>{{ fmtMB(stats.GCTotalMemoryMB) }}</b> · {{ fmtInt(stats.ProcessThreadCount) }} threads</template>
               </template>
@@ -190,11 +190,11 @@
               </header>
               <div class="adm-panel__body">
                 <template v-if="stats?.DiskStatistics?.length">
-                  <div v-for="disk in stats.DiskStatistics" :key="disk.DriveName" class="adm-meter" :data-tone="diskTone(disk)" :data-testid="`disk-${disk.DriveName}`">
+                  <div v-for="disk in stats.DiskStatistics" :key="disk.DriveName" class="adm-meter" :data-tone="toneOfDrive(disk)" :data-testid="`disk-${disk.DriveName}`">
                     <div class="adm-meter__head">
                       <span class="adm-meter__name adm-mono">{{ disk.DriveName }}</span>
                       <span v-if="disk.VolumeLabel" class="adm-dim adm-truncate">{{ disk.VolumeLabel }}</span>
-                      <span v-if="diskTone(disk) !== 'ok'" class="adm-state" :data-tone="diskTone(disk)"><AdminIcon :name="diskTone(disk) === 'crit' ? 'octagon-x' : 'alert'" />{{ diskTone(disk) === 'crit' ? 'Nearly full' : 'Filling up' }}</span>
+                      <span v-if="toneOfDrive(disk) !== 'ok'" class="adm-state" :data-tone="toneOfDrive(disk)"><AdminIcon :name="toneOfDrive(disk) === 'crit' ? 'octagon-x' : 'alert'" />{{ toneOfDrive(disk) === 'crit' ? 'Nearly full' : 'Filling up' }}</span>
                       <span class="adm-meter__figure">{{ disk.UsagePercentage.toFixed(0) }}%</span>
                     </div>
                     <div class="adm-meter__track" role="meter" :aria-valuenow="Math.round(disk.UsagePercentage)" aria-valuemin="0" aria-valuemax="100" :aria-label="`${disk.DriveName} space used`">
@@ -336,9 +336,10 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { UPTIME_RANGES, useAdminConsole } from '~/composables/useAdminConsole';
 import {
-  diskTone, fmtDuration, fmtGB, fmtInt, fmtMB, fmtMs, fmtCompact, fmtRelative, logsLink, sameCommit, toMs, usageTone,
-  type AdminCommand, type Tone,
+  driveTone, fmtDuration, fmtGB, fmtInt, fmtMB, fmtMs, fmtCompact, fmtRelative, logsLink, memoryTone, sameCommit, toMs, usageTone,
+  type AdminCommand, type AdminDisk, type Tone,
 } from '~/scripts/adminConsole';
+import { HEALTH_PAGE } from '~/scripts/serverHealth';
 
 definePageMeta({ layout: 'navbar' });
 
@@ -348,7 +349,7 @@ const {
   can, canOpen, stats, uptime, apiStats, apiWindow, logSummary, tasks, ports, browsers, services, physicalNics, virtualNics, nicRates,
   now, ready, linkState, sinceFastOk, unreachableFor, fastBusy, slowBusy, historyMinutes, historySupported,
   series, rates, uptimeView, weekView, typicalRestart, processUptimeSeconds,
-  activeIssues, mutedIssues, verdict, prefs, serviceAction, deploy, deployBusy, deployElapsed, portsBusy, toasts,
+  activeIssues, mutedIssues, verdict, healthFound, prefs, serviceAction, deploy, deployBusy, deployElapsed, portsBusy, toasts,
 } = admin;
 
 /** A slow-tier panel whose last read failed keeps its figures, dimmed. */
@@ -368,6 +369,7 @@ const TOOLS = [
   { id: 'logs', to: '/administration/botlogs', label: 'Logs', icon: 'logs', about: 'Service log: errors, status and who said what' },
   { id: 'settings', to: '/administration/omnisettings', label: 'Settings', icon: 'settings', about: 'OmniSettings: configuration, secrets and provider routing' },
   { id: 'telemetry', to: '/administration/api-telemetry', label: 'API telemetry', icon: 'activity', about: 'Latency, traffic and traces for every route' },
+  { id: 'health', to: HEALTH_PAGE, label: 'Server health', icon: 'gauge', about: 'What is using the server, and what went wrong with it: cpu memory disk temperature' },
   { id: 'desktop', to: '/administration/remotedesktop', label: 'Remote desktop', icon: 'monitor', about: 'See and drive the server desktop' },
   { id: 'profiles', to: '/administration/profiles', label: 'Profiles', icon: 'users', about: 'Who can sign in and what each profile may do' },
   { id: 'defence', to: '/omnidefence', label: 'OmniDefence', icon: 'shield', about: 'Requests, tracked addresses and blocks' },
@@ -375,6 +377,8 @@ const TOOLS = [
   { id: 'klivelink', to: '/klivelink', label: 'KliveLink', icon: 'link', about: 'Connected machines' },
 ];
 const launch = computed(() => TOOLS.filter(tool => canOpen(tool.to)));
+/** Where a vital says who is behind it, for those who may look. */
+const healthLink = (show?: 'memory') => (canOpen(HEALTH_PAGE) ? `${HEALTH_PAGE}${show ? `?show=${show}` : ''}` : '');
 
 // ───────────────────────────── bar ─────────────────────────────
 
@@ -398,7 +402,8 @@ const sweepKey = computed(() => stats.value?.TimeStatisticsGenerated ?? 'none');
 // ───────────────────────────── vitals ─────────────────────────────
 
 const cpuTone = computed<Tone>(() => usageTone(stats.value?.CpuUsagePercentage, 85, 97));
-const ramTone = computed<Tone>(() => usageTone(stats.value?.RamUsagePercentage, 88, 95));
+const ramTone = computed<Tone>(() => memoryTone(stats.value?.RamUsagePercentage, healthFound.value?.open ?? null));
+const toneOfDrive = (disk: AdminDisk) => driveTone(disk, healthFound.value?.open ?? null);
 const pct2 = (value: number) => (value >= 99.995 ? '100%' : `${value.toFixed(2)}%`);
 
 const historyLabel = computed(() => (historyMinutes.value >= 55 ? 'the hour' : `${Math.max(1, Math.round(historyMinutes.value))} min`));

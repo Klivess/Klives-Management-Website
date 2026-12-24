@@ -1,7 +1,8 @@
 /* A thumbnail the server hasn't made yet is an ffmpeg run, so a folder of photos asks for a few
-   at a time instead of every one in view at once. */
+   at a time instead of every one in view at once. A browser opens six connections to the server at
+   most: the other two are for what is clicked meanwhile. */
 
-const MAX_LOADING = 6;
+const MAX_LOADING = 4;
 let loading = 0;
 const waiting: Array<() => void> = [];
 

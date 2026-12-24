@@ -141,6 +141,8 @@ export interface BloxGameSummary {
     /** Whether players can join (public games, checked every 30 min); Why says why not. Null until first checked. */
     Reach: (BloxReach & { Why: string | null }) | null;
     HasIcon: boolean;
+    /** Changes only when the icon is made again; a server from before it sends none. */
+    IconVersion?: string | null;
     Revenue14d: number;
     Dau7d: number;
     DauSpark: number[];
@@ -674,6 +676,8 @@ export interface BloxGameDetail {
     OwnerTasks: BloxTask[];
     Revisions: number[];
     Media: string[];
+    /** Each of those files' version, by its name; a server from before them sends none. */
+    MediaVersions?: Record<string, string>;
     Playtest: BloxPlaytestView;
     /** The cycle running now (or the last one since the server started), step by step. */
     Live: BloxLiveCycle | null;
@@ -814,6 +818,8 @@ export const bloxPost = <T = { ok: boolean }>(path: string, body: unknown = {}):
 
 /** `v` only changes the cache key, so a re-made icon or a new build is fetched again. */
 export const bloxMediaPath = (gameId: string, file: string, v?: string | number | null) => `/omniblox/game/media${q({ id: gameId, file, v })}`;
+/** A game's icon. UpdatedUtc moves with every step of a game being worked on, so it is the version only when the server sends no better one. */
+export const bloxIconPath = (game: Pick<BloxGameSummary, 'GameId' | 'IconVersion' | 'UpdatedUtc'>) => bloxMediaPath(game.GameId, 'icon.png', game.IconVersion ?? game.UpdatedUtc);
 /** A picture of the world: view = map, overview, aerial, iso, spawn, zone:<id> or an object id; `v` (the last build's time) refreshes it. */
 export const bloxRenderPath = (gameId: string, view: string, v?: string | number | null, labels = false) =>
     `/omniblox/game/render${q({ id: gameId, view, v, labels: labels ? 1 : undefined })}`;

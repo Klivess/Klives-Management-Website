@@ -11,7 +11,7 @@
             <!-- Media -->
             <section class="media">
                 <video v-if="videoUrl" class="player" :class="{ tall: p!.Format === 'Reel' || p!.Format === 'Story' }" :src="videoUrl" controls playsinline preload="metadata"></video>
-                <OmniTumblrThumb v-else size="lg" :kind="mediaKind(current)"
+                <OmniTumblrThumb v-else eager size="lg" :kind="mediaKind(current)"
                                  :path="current?.HasThumbnail ? postThumbPath(p!.PostId, current.Index) : null" alt="Post preview" />
                 <div v-if="detail.Media.length > 1" class="strip" role="group" aria-label="Carousel items">
                     <button v-for="m in detail.Media" :key="m.Index" type="button" class="stripitem" :class="{ active: m.Index === mediaIndex }"

@@ -260,6 +260,65 @@ test('keyboard: arrows move, Enter opens, ? lists the keys', async ({ page }) =>
   await expect(page.getByTestId('kcl-shortcuts')).toContainText('Rename');
 });
 
+test('previews still in line are dropped on leaving the folder, load on coming back, and are given back with the page', async ({ page }) => {
+  await page.addInitScript(() => {
+    const held = new Set<string>();
+    (window as any).heldUrls = held;
+    const create = URL.createObjectURL.bind(URL);
+    const revoke = URL.revokeObjectURL.bind(URL);
+    URL.createObjectURL = (blob: Blob) => { const url = create(blob); held.add(url); return url; };
+    URL.revokeObjectURL = (url: string) => { held.delete(url); revoke(url); };
+  });
+  const api = await openCloud(page);
+  const photos = api.items.find(item => item.Name === 'Photos')!;
+  const model = api.items.find(item => item.Name === 'portrait.jpg')!;
+  for (let i = 0; i < 16; i++) api.items.push({ ...model, ItemID: `8000000000${String(i).padStart(2, '0')}`, Name: `shot-${String(i).padStart(2, '0')}.jpg`, ParentFolderID: photos.ItemID });
+  api.touch();
+  const asked: string[] = [];
+  let open = 0, most = 0, release = () => {};
+  let held = Promise.resolve();
+  const hold = () => { asked.length = 0; most = 0; held = new Promise<void>(resolve => { release = resolve; }); };
+  await page.route('https://klive.dev/KliveCloud/GetPreview**', async route => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    asked.push(new URL(route.request().url()).searchParams.get('itemID')!);
+    most = Math.max(most, ++open);
+    await held;
+    open--;
+    return route.fallback();
+  });
+  await page.reload();
+  await expect(page.locator('.kcl-thumb[data-ready="true"]').first()).toBeVisible(); // the newest files, beside the list
+  await page.waitForTimeout(500);
+  hold();
+  await openName(page, 'Photos').click();
+  await expect(row(page, 'shot-15.jpg')).toBeVisible();
+  await expect.poll(() => asked.length).toBe(4);
+
+  // Out again while four are loading: those finish, the others are never asked for.
+  await page.goBack();
+  await expect(row(page, 'Projects')).toBeVisible();
+  release();
+  await page.waitForTimeout(800);
+  expect(asked).toHaveLength(4);
+  expect(most).toBe(4);
+
+  // Back in: the four are there already, the dropped ones load now.
+  await openName(page, 'Photos').click();
+  await expect(page.locator('.kcl-row .kcl-thumb[data-ready="true"]')).toHaveCount(17);
+  expect(asked).toHaveLength(17);
+
+  // Leaving the page with previews on their way keeps no picture in memory.
+  hold();
+  await page.reload();
+  await expect.poll(() => asked.length).toBe(4);
+  await page.evaluate(() => (document.querySelector('#__nuxt') as any).__vue_app__.$nuxt.$router.push('/account'));
+  await expect(page.getByTestId('kcl-root')).toHaveCount(0);
+  release();
+  await page.waitForTimeout(800);
+  expect(asked).toHaveLength(4);
+  expect(await page.evaluate(() => (window as any).heldUrls.size)).toBe(0);
+});
+
 test('an empty drive invites the first upload', async ({ page }) => {
   await openCloud(page, { scenario: 'empty' });
   await expect(page.getByText('Your drive is empty')).toBeVisible();

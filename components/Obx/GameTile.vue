@@ -2,7 +2,7 @@
   <article class="obx-tile" :data-stage="game.Stage" :data-dim="retired || undefined" :data-testid="`tile-${game.GameId}`">
     <div class="obx-tile__top">
       <div class="obx-tile__art">
-        <ObxImg v-if="game.HasIcon" :path="bloxMediaPath(game.GameId, 'icon.png', game.UpdatedUtc)" :alt="`${game.Title} icon`" fallback="" />
+        <ObxImg v-if="game.HasIcon" :path="bloxIconPath(game)" :alt="`${game.Title} icon`" fallback="" />
         <template v-else>{{ obxInitials(game.Title) }}</template>
       </div>
       <div class="obx-tile__head">
@@ -53,7 +53,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
-import { bloxMediaPath, bloxPlayPath, type BloxGameSummary } from '~/composables/useOmniBlox';
+import { bloxIconPath, bloxPlayPath, type BloxGameSummary } from '~/composables/useOmniBlox';
 import {
   obxAgo, obxCount, obxEngineShort, obxGameLine, obxInitials, obxMapTone, obxRetired, obxRobux, obxStageWord, obxUnplayable,
 } from '~/scripts/omniblox/console';

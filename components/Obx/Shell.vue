@@ -72,7 +72,7 @@
           <NuxtLink v-for="g in group.games" :key="g.GameId" class="obx-rail__link obx-rail__game" :to="gamePath(g.GameId)" :data-stage="g.Stage"
                     :aria-current="route.params.gameId === g.GameId ? 'page' : undefined" :title="obxGameLine(g).text" :data-testid="`rail-game-${g.GameId}`">
             <span class="obx-rail__thumb">
-              <ObxImg v-if="g.HasIcon" :path="bloxMediaPath(g.GameId, 'icon.png', g.UpdatedUtc)" :alt="''" fallback="" eager />
+              <ObxImg v-if="g.HasIcon" :path="bloxIconPath(g)" :alt="''" fallback="" eager />
               <template v-else>{{ obxInitials(g.Title) }}</template>
             </span>
             <span class="obx-rail__text">
@@ -135,7 +135,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useAccess } from '~/composables/useAccess';
 import { usePoll } from '~/composables/useOmniTumblr';
-import { bloxMediaPath, bloxPlayPath, bloxPost, useBloxOverview, type BloxGameSummary, type BloxStage } from '~/composables/useOmniBlox';
+import { bloxIconPath, bloxPlayPath, bloxPost, useBloxOverview, type BloxGameSummary, type BloxStage } from '~/composables/useOmniBlox';
 import { obxConfirm, obxDismissToast, obxToast, useObxUi } from '~/composables/useObxConsole';
 import { obxActive, obxAgo, obxGameLine, obxGameTone, obxInitials, obxLanes, obxProduction, type ObxCommand } from '~/scripts/omniblox/console';
 

@@ -53,7 +53,7 @@
     <Teleport to="body">
       <div v-if="tip" class="tmb-layer" style="pointer-events: none">
         <div class="tmb-tip" :style="{ left: `${tip.x}px`, top: `${tip.y}px` }">
-          <TumblrThumb :path="tmbThumb(tip.marker.post)" :kind="tip.marker.post.Kind" size="sm" />
+          <TumblrThumb eager :path="tmbThumb(tip.marker.post)" :kind="tip.marker.post.Kind" size="sm" />
           <div style="min-width: 0">
             <p class="tmb-tip__cap">{{ tmbCaption(tip.marker.post) }}</p>
             <p class="tmb-tip__meta">@{{ tip.marker.post.BlogName }} · {{ fmtWhen(tmbDueUtc(tip.marker.post)) }} · {{ fmtRelative(tmbDueUtc(tip.marker.post), now) }}</p>

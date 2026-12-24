@@ -174,8 +174,9 @@ export function useTumblrConsole() {
         }
     }
 
-    async function refresh(options: { history?: boolean; extra?: string[] } = {}) {
-        if (!allowed.value.overview || inFlight) return;
+    /** Answers with the paths that were read, for {@link loadTab} to leave out; null when nothing was (another read was running, or it failed). */
+    async function refresh(options: { history?: boolean; extra?: string[] } = {}): Promise<Set<string> | null> {
+        if (!allowed.value.overview || inFlight) return null;
         inFlight = true;
         busy.value = true;
         try {
@@ -188,6 +189,7 @@ export function useTumblrConsole() {
             }
             for (const extra of options.extra ?? []) if (!paths.includes(extra)) paths.push(extra);
             const results = await RequestBatchFromKliveAPI(paths);
+            const read = new Set(paths.filter(path => results.get(path)?.status === 200));
             if (!results.size) throw new Error('no answer');
             for (const path of paths) {
                 const item = results.get(path);
@@ -200,19 +202,22 @@ export function useTumblrConsole() {
                 failures.value++;
             }
             tick++;
+            return read;
         } catch {
             failures.value++;
+            return null;
         } finally {
             inFlight = false;
             busy.value = false;
         }
     }
 
-    /** Loads the open tab now (switching tabs or blogs should not wait for the next tick). */
-    async function loadTab() {
-        const paths = tabPaths();
+    /** Loads the open tab now (switching tabs or blogs should not wait for the next tick), but for what `read` says was just read. */
+    async function loadTab(read: Set<string> | null = null) {
+        let paths = tabPaths();
         if (prefs.value.tab === 'published' && history.value === null) paths.push(HISTORY_PATH);
         if (prefs.value.tab === 'strategy' && !catalog.value) paths.push('/omnitumblr/memescraper/options');
+        if (read) paths = paths.filter(path => !read.has(path));
         if (!paths.length) return;
         const results = await RequestBatchFromKliveAPI(paths);
         for (const path of paths) {
@@ -369,7 +374,7 @@ export function useTumblrConsole() {
     // so start as soon as they say yes (and read the open tab again when what may be read changes).
     watch(() => JSON.stringify(allowed.value), (next, before) => {
         if (next === before || !allowed.value.overview) return;
-        if (!loadedAt.value) void refresh({ history: true }).then(() => loadTab());
+        if (!loadedAt.value) void refresh({ history: true }).then(loadTab);
         else void loadTab();
     });
 
@@ -383,7 +388,7 @@ export function useTumblrConsole() {
     onMounted(() => {
         prefs.value = readPrefs();
         hidden.value = document.visibilityState === 'hidden';
-        void refresh({ history: true }).then(() => loadTab());
+        void refresh({ history: true }).then(loadTab);
         timer = window.setInterval(() => {
             if (!hidden.value && prefs.value.live) void refresh();
         }, TICK_MS);

@@ -4,7 +4,7 @@
       <div class="tmb-scrim" style="place-items: stretch; padding: 0; background: rgba(3, 4, 8, 0.4)" @pointerdown.self="emit('close')"></div>
       <aside class="tmb-sheet" role="dialog" aria-modal="true" :aria-label="title" data-testid="tmb-post-sheet">
         <header class="tmb-sheet__head">
-          <TumblrThumb v-if="p" :path="tmbThumb(p)" :kind="p.Kind" size="xs" />
+          <TumblrThumb v-if="p" eager :path="tmbThumb(p)" :kind="p.Kind" size="xs" />
           <div style="flex: 1; min-width: 0">
             <h2 class="tmb-sheet__title tmb-truncate">{{ title }}</h2>
             <p class="tmb-sheet__sub">{{ subtitle }}</p>
@@ -20,7 +20,7 @@
             <!-- media -->
             <section style="display: grid; gap: 8px">
               <video v-if="videoUrl" class="tmb-player" :src="videoUrl" controls playsinline preload="metadata"></video>
-              <TumblrThumb v-else size="lg" :kind="p.Kind" :path="tmbThumb(p)" alt="Post preview" />
+              <TumblrThumb v-else eager size="lg" :kind="p.Kind" :path="tmbThumb(p)" alt="Post preview" />
               <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center; font-size: 12px" class="tmb-dim">
                 <button v-if="firstMedia?.MimeType.startsWith('video/') && !videoUrl && firstMedia.Exists" class="tmb-btn tmb-btn--sm" :disabled="loadingVideo" @click="playVideo">
                   <TumblrIcon name="play" />{{ loadingVideo ? 'Loading…' : 'Play' }}

@@ -24,7 +24,8 @@ import { loadMedia, type MediaResult } from '~/composables/useOmniTumblr';
 /**
  * An authenticated picture, loaded when it scrolls into view and through a small queue. The Assets page
  * used to start 60 fetches at once (asset/image peaked at 106 in flight): each took 1.6 s to arrive while
- * they shared the line, so the first rows came last. Six at a time, nearest first, the top row lands at once.
+ * they shared the line, so the first rows came last. Four at a time, nearest the top of the view first; one that has
+ * left the page or shows something else by now is not asked for any more.
  */
 const props = withDefaults(defineProps<{
   path: string | null;
@@ -70,7 +71,7 @@ async function load() {
     if (mine !== request) return;
     giveUp = null;
     stopWaiting();
-  } else next = await queued(props.path);
+  } else next = await queued(props.path, () => mine === request, root.value, props.eager);
   if (mine !== request) return;
   url.value = next.url;
   error.value = next.error;
@@ -104,21 +105,49 @@ onBeforeUnmount(() => { observer?.disconnect(); request++; stopWaiting(); });
 </script>
 
 <script lang="ts">
-const LIMIT = 6;
+/** The browser opens six connections to the server at most: the other two are for what is clicked meanwhile. */
+const LIMIT = 4;
 let active = 0;
-const line: (() => void)[] = [];
+interface Waiting { alive: () => boolean; element: HTMLElement | null; eager: boolean; start: () => void; drop: () => void }
+let line: Waiting[] = [];
+let due = false;
 
-/** loadMedia, at most LIMIT at a time (cached results come straight back). */
-function queued(path: string): Promise<MediaResult> {
+/** loadMedia, at most LIMIT at a time; one nobody waits for any more when its turn comes is dropped. */
+function queued(path: string, alive: () => boolean, element: HTMLElement | null, eager: boolean): Promise<MediaResult> {
   return new Promise(resolve => {
-    const start = () => {
-      active++;
-      loadMedia(path).then(resolve, () => resolve({ url: null, error: null, status: 0 })).finally(() => {
-        active--;
-        line.shift()?.();
-      });
-    };
-    if (active < LIMIT) start(); else line.push(start);
+    const nothing = () => resolve({ url: null, error: null, status: 0 });
+    line.push({
+      alive, element, eager, drop: nothing,
+      start() {
+        active++;
+        loadMedia(path).then(resolve, nothing).finally(() => { active--; startNext(); });
+      },
+    });
+    // A list's pictures come one by one, the last tile first: wait for all of them before choosing.
+    if (due) return;
+    due = true;
+    setTimeout(() => { due = false; startNext(); });
   });
+}
+
+function startNext() {
+  for (const gone of line.filter(w => !w.alive())) gone.drop();
+  line = line.filter(w => w.alive());
+  while (line.length && active < LIMIT) {
+    const places = line.map(w => place(w));
+    let first = 0;
+    for (let i = 1; i < places.length; i++) {
+      const by = places[i]!.findIndex((n, k) => n !== places[first]![k]);
+      if (by >= 0 && places[i]![by]! < places[first]![by]!) first = i;
+    }
+    line.splice(first, 1)[0]!.start();
+  }
+}
+
+/** Where a picture stands in the line: opened by hand, then down from the top of the view, then what has scrolled out above. */
+function place(w: Waiting): number[] {
+  const box = w.element?.getBoundingClientRect();
+  if (!box) return [w.eager ? 0 : 1, 0, 0];
+  return [w.eager ? 0 : 1, box.bottom > 0 ? Math.max(0, box.top) : window.innerHeight - box.bottom, box.left];
 }
 </script>

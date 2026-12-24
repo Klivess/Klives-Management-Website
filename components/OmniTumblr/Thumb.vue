@@ -1,6 +1,6 @@
 <template>
     <!-- Previews come from authenticated routes, so they are fetched as blobs rather than via src. -->
-    <div class="tb-thumb" :class="[size, { loaded: !!url }]" :title="title">
+    <div ref="root" class="tb-thumb" :class="[size, { loaded: !!url }]" :title="title">
         <img v-if="url" :src="url" :alt="alt" draggable="false" />
         <span v-else class="ph" aria-hidden="true">{{ glyph }}</span>
         <span v-if="badge" class="badge">{{ badge }}</span>
@@ -8,8 +8,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
-import { loadMediaUrl, type PostKind } from '~/composables/useOmniTumblr';
+import { computed } from 'vue';
+import { useThumbPicture, type PostKind } from '~/composables/useOmniTumblr';
 
 const props = withDefaults(defineProps<{
     /** A media route path (postThumbPath / contentThumbPath), or null for a placeholder. */
@@ -19,16 +19,11 @@ const props = withDefaults(defineProps<{
     size?: 'xs' | 'sm' | 'md' | 'lg';
     alt?: string;
     title?: string;
-}>(), { size: 'sm', alt: '' });
+    /** Load at once (a post that was opened) rather than in turn when near the screen. */
+    eager?: boolean;
+}>(), { size: 'sm', alt: '', eager: false });
 
-const url = ref<string | null>(null);
-
-watch(() => props.path, async path => {
-    url.value = null;
-    if (!path) return;
-    const loaded = await loadMediaUrl(path);
-    if (props.path === path) url.value = loaded;
-}, { immediate: true });
+const { root, url } = useThumbPicture(() => props.path, () => props.eager);
 
 const glyph = computed(() => {
     switch (props.kind) {

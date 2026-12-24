@@ -52,7 +52,7 @@
           <div v-if="!art.length && !hasTrailer" class="obx-empty">No art yet.</div>
           <div v-else style="display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px">
             <figure v-for="file in art" :key="file" class="obx-stack" style="gap: 4px">
-              <ObxImg :path="bloxMediaPath(game.GameId, file, game.UpdatedUtc)" :ratio="file === 'icon.png' ? '1 / 1' : '16 / 9'" :alt="file" />
+              <ObxImg :path="path(file)" :ratio="file === 'icon.png' ? '1 / 1' : '16 / 9'" :alt="file" />
               <figcaption class="obx-account__row" style="justify-content: space-between; font-size: 11.5px; color: var(--obx-ink-3)">
                 {{ file === 'icon.png' ? 'Icon' : `Thumbnail ${file.replace(/\D/g, '')}` }}
                 <button class="obx-iconbtn obx-iconbtn--sm" :aria-label="`Download ${file}`" @click="download(file)"><ObxIcon name="download" /></button>
@@ -118,7 +118,9 @@ import { bloxDownload, bloxMediaPath, bloxRobloxGameUrl, type BloxDossier } from
 import { obxToast } from '~/composables/useObxConsole';
 import { obxAgo, obxDate, obxDateTime, obxRobux } from '~/scripts/omniblox/console';
 
-const props = defineProps<{ game: BloxDossier; media: string[]; now: number }>();
+const props = defineProps<{ game: BloxDossier; media: string[]; versions?: Record<string, string>; now: number }>();
+
+const path = (file: string) => bloxMediaPath(props.game.GameId, file, props.versions?.[file] ?? props.game.UpdatedUtc);
 
 const art = computed(() => props.media.filter(f => f.endsWith('.png')));
 const questionnaire = computed(() => props.game.Publish.Questionnaire ?? null);
@@ -137,14 +139,28 @@ const productsMeta = computed(() => {
 });
 
 const trailerUrl = ref<string | null>(null);
+/** The version in the player and the one on its way ('' from a server without versions); null for none. */
+let shown: string | null = null;
+let coming: string | null = null;
+/** Runs on every read of the game: a trailer that did not arrive is asked for again, and the one before stays up meanwhile. */
 async function loadTrailer() {
-  trailerUrl.value = hasTrailer.value ? await loadMediaUrl(bloxMediaPath(props.game.GameId, 'trailer.mp4', props.game.UpdatedUtc)) : null;
+  const wanted = hasTrailer.value ? props.versions?.['trailer.mp4'] ?? '' : null;
+  if (wanted === null) trailerUrl.value = shown = null;
+  if (wanted !== null && wanted === coming) return;
+  coming = wanted === shown ? null : wanted;
+  if (coming === null) return;
+  const url = await loadMediaUrl(path('trailer.mp4'));
+  if (coming !== wanted) return;
+  coming = null;
+  if (!url) return;
+  shown = wanted;
+  trailerUrl.value = url;
 }
 onMounted(loadTrailer);
-watch(hasTrailer, loadTrailer);
+watch(() => [props.game, props.media, props.versions], loadTrailer);
 
 async function download(file: string) {
   const name = `${(props.game.Store.Title || props.game.GameId).replace(/[^\w.-]+/g, '-')}-${file}`;
-  if (!await bloxDownload(bloxMediaPath(props.game.GameId, file, props.game.UpdatedUtc), name)) obxToast('Download failed', `${file} is not available.`, 'crit');
+  if (!await bloxDownload(path(file), name)) obxToast('Download failed', `${file} is not available.`, 'crit');
 }
 </script>

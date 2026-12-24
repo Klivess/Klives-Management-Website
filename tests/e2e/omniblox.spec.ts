@@ -1164,6 +1164,156 @@ test('asset library: filter, search and the model sheet', async ({ page }) => {
     await expect(page).toHaveURL(/asset=900001/);
 });
 
+test('asset library: after a search the new pictures come first, from the top, and the old list is not asked for any more', async ({ page }) => {
+    await mockApi(page);
+    await page.setViewportSize({ width: 1600, height: 1000 });
+    const model = load('assets').Assets[0];
+    const list = (from: number) => Array.from({ length: 60 }, (_, i) => ({ ...model, AssetId: from + i, Name: `Model ${from + i}` }));
+    const asked: number[] = [];
+    let open = 0, most = 0;
+    await page.route(/klive\.dev\/omniblox\/assets?(\/image)?\?/, async route => {
+        if (route.request().method() !== 'GET') return route.fallback();
+        const url = new URL(route.request().url());
+        const headers = { 'access-control-allow-origin': '*' };
+        if (url.pathname === '/omniblox/assets') {
+            return route.fulfill({ status: 200, headers, contentType: 'application/json', body: JSON.stringify({ Assets: list(url.searchParams.get('q') ? 2000 : 1000), Stats: load('assets').Stats }) });
+        }
+        if (url.pathname !== '/omniblox/asset/image') return route.fallback();
+        asked.push(Number(url.searchParams.get('id')));
+        most = Math.max(most, ++open);
+        await new Promise(resolve => setTimeout(resolve, 400));
+        open--;
+        return route.fulfill({ status: 200, headers, contentType: 'image/png', body: readFileSync(`${FIXTURES}asset/900001-thumb.png`) });
+    });
+    await page.goto('/schemery/omniblox/assets');
+    const tiles = page.getByTestId('obx-assets').locator('.obx-asset');
+    await expect(tiles).toHaveCount(60, BOOT);
+    await expect.poll(() => asked.length).toBeGreaterThan(3);
+    // The top row first, although the tiles are mounted from the last one up.
+    expect(asked.slice(0, 4)).toEqual([1000, 1001, 1002, 1003]);
+    await page.getByTestId('obx-assets-search').fill('crate');
+    await expect(tiles.first()).toContainText('Model 2000');
+    await expect(tiles.first().locator('img')).toBeVisible();
+    await expect.poll(() => asked.includes(2009)).toBe(true);
+    const after = asked.slice(asked.findIndex(id => id >= 2000));
+    expect(after.filter(id => id < 2000)).toEqual([]);
+    expect(after.slice(0, 4)).toEqual([2000, 2001, 2002, 2003]);
+    expect(most).toBeLessThanOrEqual(4);
+});
+
+test('a game being worked on keeps its icon and store art; one made again is fetched again', async ({ page }) => {
+    await page.setViewportSize({ width: 1600, height: 1000 }); // the rail shows its icons
+    let steps = 0, icon: string | undefined = 'a1', trailer = 't1';
+    const moved = () => new Date(new Date(meta.NowUtc).getTime() + ++steps * 1000).toISOString();
+    const state = await mockApi(page, {
+        patchGame: (_id, detail) => {
+            detail.Game.UpdatedUtc = detail.Summary.UpdatedUtc = moved();
+            detail.Summary.IconVersion = icon;
+            detail.Media = [...new Set([...detail.Media, 'trailer.mp4'])];
+            detail.MediaVersions = icon && { 'icon.png': icon, 'thumb1.png': 'b1', 'trailer.mp4': trailer };
+        },
+    });
+    const card = state.overview.Games.find((g: any) => g.GameId === meta.Live);
+    card.IconVersion = icon;
+    const asked: string[] = [];
+    page.on('request', request => {
+        const url = new URL(request.url());
+        if (request.method() === 'GET' && url.pathname === '/omniblox/game/media') asked.push(`${url.searchParams.get('file')} ${url.searchParams.get('v')}`);
+    });
+    // The fixtures hold no trailer, and one that fails is asked for again on the next read.
+    await page.route(/klive\.dev\/omniblox\/game\/media\?.*trailer\.mp4/, route => route.request().method() === 'GET'
+        ? route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*' }, contentType: 'video/mp4', body: 'trailer' }) : route.fallback());
+    const again = async () => {
+        card.UpdatedUtc = moved();
+        const read = page.waitForResponse(r => r.url().includes('/omniblox/overview') && r.request().method() === 'GET');
+        await page.getByTestId('obx-live').click();
+        await read;
+        await page.waitForTimeout(400);
+    };
+    await page.goto('/schemery/omniblox');
+    await expect(page.getByTestId(`rail-game-${meta.Live}`).locator('img')).toBeVisible(BOOT);
+    await again();
+    await again();
+    expect(asked).toEqual(['icon.png a1']);
+
+    // Its page: the same icon, and the art of the open Store tab once.
+    await page.getByTestId(`rail-game-${meta.Live}`).click();
+    await expect(page.getByTestId('obx-gamehead').locator('img')).toBeVisible();
+    await page.getByTestId('tab-store').click();
+    await expect.poll(() => asked.length).toBe(3);
+    await again();
+    expect([...asked].sort()).toEqual(['icon.png a1', 'thumb1.png b1', 'trailer.mp4 t1']);
+
+    icon = card.IconVersion = 'a2';
+    trailer = 't2';
+    await again();
+    await expect.poll(() => asked.slice(3).sort()).toEqual(['icon.png a2', 'trailer.mp4 t2']);
+
+    // A server from before the versions: the game's last change stands in.
+    icon = card.IconVersion = undefined;
+    await again();
+    await expect.poll(() => asked.some(a => a === `icon.png ${card.UpdatedUtc}`)).toBe(true);
+});
+
+test('store tab: a remade trailer that fails leaves the old one up and is asked for again; a late old one does not replace it', async ({ page }) => {
+    await page.setViewportSize({ width: 1600, height: 1000 });
+    let trailer = 't1';
+    await mockApi(page, {
+        patchGame: (_id, detail) => {
+            detail.Media = [...new Set([...detail.Media, 'trailer.mp4'])];
+            detail.MediaVersions = { 'trailer.mp4': trailer };
+        },
+    });
+    // What each version's download does: it is held until `release`, or fails.
+    let release = () => {};
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const failing = new Set<string>();
+    const asked: string[] = [];
+    const headers = { 'access-control-allow-origin': '*' };
+    await page.route(/klive\.dev\/omniblox\/game\/media\?.*trailer\.mp4/, async route => {
+        if (route.request().method() !== 'GET') return route.fallback();
+        const version = new URL(route.request().url()).searchParams.get('v')!;
+        asked.push(version);
+        if (version === 't1') await held;
+        if (failing.has(version)) return route.fulfill({ status: 503, headers, body: 'busy' });
+        return route.fulfill({ status: 200, headers, contentType: 'video/mp4', body: version });
+    });
+    const again = async () => {
+        const read = page.waitForResponse(r => new URL(r.url()).pathname === '/omniblox/game' && r.request().method() === 'GET');
+        await page.getByTestId('obx-live').click();
+        await read;
+        await page.waitForTimeout(400);
+    };
+    const player = page.getByLabel('Trailer', { exact: true });
+    /** Which version the player holds: the body of each made-up trailer is its version. */
+    const playing = async () => page.evaluate(async src => (await fetch(src!)).text(), await player.getAttribute('src'));
+
+    await page.goto(`/schemery/omniblox/game/${meta.Live}?tab=store`);
+    await expect.poll(() => asked, BOOT).toEqual(['t1']);
+    await again();
+    expect(asked).toEqual(['t1']); // still on its way: not asked for twice
+
+    trailer = 't2';
+    await again();
+    await expect(player).toBeVisible();
+    expect(await playing()).toBe('t2');
+    release();
+    await page.waitForTimeout(500);
+    expect(await playing()).toBe('t2');
+
+    failing.add('t3');
+    trailer = 't3';
+    await again();
+    await again();
+    expect(asked).toEqual(['t1', 't2', 't3', 't3']);
+    expect(await playing()).toBe('t2');
+    failing.clear();
+    await again();
+    await expect.poll(playing).toBe('t3');
+    await again();
+    expect(asked).toEqual(['t1', 't2', 't3', 't3', 't3']);
+});
+
 test('playbook: lessons and filters', async ({ page }) => {
     await mockApi(page);
     await page.setViewportSize({ width: 1400, height: 1000 });

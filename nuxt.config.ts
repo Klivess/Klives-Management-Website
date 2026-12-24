@@ -13,6 +13,15 @@ export default defineNuxtConfig({
       websocket: true
     }
   },
+  experimental: {
+    defaults: {
+      nuxtLink: {
+        // By default every link on screen fetches and runs its page's code at once, 160 files at the first
+        // load. Here pointing at one does; plugins/preload-pages.client.ts loads the rest one at a time.
+        prefetchOn: { visibility: false, interaction: true },
+      },
+    },
+  },
   routeRules: {
     '/': {prerender: true},
     '/administration/**': {ssr: false}, // Disable SSR for admin routes

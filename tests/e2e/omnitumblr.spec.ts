@@ -203,7 +203,7 @@ test.describe('OmniTumblr console', () => {
   });
 
   test('a long list asks for the pictures near the screen only, twelve at a time, but at once for the post that is opened', async ({ page }) => {
-    await page.setViewportSize({ width: 1400, height: 1400 }); // more than twelve rows
+    await page.setViewportSize({ width: 1400, height: 2400 }); // more than twelve rows
     const api = await openTumblr(page);
     const model = api.state.posts.find(p => p.PostId === 'p-pub1')!;
     api.state.posts.push(...Array.from({ length: 120 }, (_, i) => ({ ...model, PostId: `p-old${i}`, MediaVersion: `v-old${i}`, PublishedUtc: new Date(Date.now() - (i + 30) * 86_400_000).toISOString() as any })));

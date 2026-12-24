@@ -162,7 +162,7 @@
     </div>
 
     <TumblrPostSheet :post-id="openPostId" :load="c.loadPost" :act="c.postAction" :can-edit="allowed.act" :can-publish="allowed.publish"
-                     @close="closePost" @changed="c.refresh({ history: true })" @notify="(tone, text) => c.notify(tone as any, text)" />
+                     @close="closePost" @changed="c.refresh({ history: true, changed: true })" @notify="(tone, text) => c.notify(tone as any, text)" />
     <TumblrCompose :open="composeOpen" :blogs="blogs" :preselect="composeBlog" :can-post="allowed.act" @close="composeOpen = false" @created="onCreated" />
     <TumblrConnect :open="connectOpen" :app="overview?.App ?? null" :reconnect-connection-id="reconnectId" @close="connectOpen = false" @done="onConnected" />
     <TumblrPalette :open="paletteOpen" :commands="commandsFor" :loading="namesComing" :ready="Boolean(overview)" @close="paletteOpen = false" />
@@ -364,12 +364,12 @@ async function postAction(action: string, postId: string) { await c.postAction(a
 
 function onCreated(count: number) {
   c.notify('ok', `Created ${count} post${count === 1 ? '' : 's'}`);
-  void c.refresh({ history: true });
+  void c.refresh({ history: true, changed: true });
 }
 
 async function onConnected(payload: { connectionId: string | null; blogIds: string[] }) {
   connectOpen.value = false;
-  await c.refresh();
+  await c.refresh({ changed: true });
   if (payload.blogIds.length) void goTab('strategy', payload.blogIds[0]);
 }
 
@@ -380,7 +380,7 @@ async function saveStrategy(body: { strategy: Strategy; requireApproval: boolean
   if (!result.ok) { done(result.error ?? 'Not saved'); return; }
   done(null);
   c.notify('ok', ['Strategy saved.', ...(result.data?.Notes ?? [])].join(' '));
-  await c.refresh();
+  await c.refresh({ changed: true });
 }
 
 async function refreshConnection(connectionId: string) {
@@ -401,7 +401,7 @@ async function manageBlog(connectionId: string, blogName: string) {
 
 function onAppSaved(message: string, ok: boolean) {
   c.notify(ok ? 'ok' : 'warn', message);
-  void c.refresh();
+  void c.refresh({ changed: true });
 }
 
 // ───────────────────────────── commands ─────────────────────────────

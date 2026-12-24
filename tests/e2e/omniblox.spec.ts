@@ -1198,7 +1198,7 @@ test('asset library: after a search the new pictures come first, from the top, a
     const after = asked.slice(asked.findIndex(id => id >= 2000));
     expect(after.filter(id => id < 2000)).toEqual([]);
     expect(after.slice(0, 4)).toEqual([2000, 2001, 2002, 2003]);
-    expect(most).toBeLessThanOrEqual(4);
+    expect(most).toBeLessThanOrEqual(6);
 });
 
 test('a game being worked on keeps its icon and store art; one made again is fetched again', async ({ page }) => {

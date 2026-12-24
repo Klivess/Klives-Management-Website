@@ -224,7 +224,7 @@ test('a phone gets one readable column of findings and two of systems', async ({
   await page.screenshot({ path: `${SCREENS}/owner-390.png`, fullPage: true });
 });
 
-test('a slow Omniscience or OmniBlox holds back no other tile, and is asked after the server', async ({ page }) => {
+test('a slow Omniscience or OmniBlox holds back no other tile, and does not wait for the server', async ({ page }) => {
   let coreAnswered = false;
   const askedBeforeCore: string[] = [];
   let bloxAsked = false;
@@ -249,7 +249,8 @@ test('a slow Omniscience or OmniBlox holds back no other tile, and is asked afte
   await expect.poll(() => bloxAsked).toBe(true);
   await expect(page.getByTestId('pulse-omniscience')).toHaveCount(0);
   expect(askedBeforeCore.length).toBeGreaterThan(5);
-  expect(askedBeforeCore.filter(path => /^\/omni(science|blox)\//.test(path)), 'the two slow systems wait for the first figures').toEqual([]);
+  expect(askedBeforeCore.some(path => path.startsWith('/omniscience/')), 'asked without waiting for the first figures').toBe(true);
+  expect(askedBeforeCore.some(path => path.startsWith('/omniblox/')), 'asked without waiting for the first figures').toBe(true);
   answerIntel();
   await expect(page.getByTestId('pulse-omniscience')).toBeVisible();
   await expect(page.getByTestId('pulse-blox')).toHaveCount(0);

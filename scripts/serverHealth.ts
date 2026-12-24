@@ -249,6 +249,8 @@ export interface HistoryReport {
   incidents: Incident[];
   /** Before this only the most serious and the longest are among them. Null when none was left out. */
   incidentsFromMs?: number | null;
+  /** What went wrong before the last start could not be read, so some may be missing. */
+  incidentsUnread?: boolean;
 }
 
 export type HistoryRange = '1h' | '6h' | '24h' | '7d' | '30d' | '1y';

@@ -63,9 +63,9 @@
 
       <div v-else-if="history" class="shx-charts" :data-busy="busy">
         <!-- ── what went wrong, on the same axis ── -->
-        <div v-if="marks.length" class="shx-charts__label shx-charts__label--lane">
+        <div v-if="marks.length || laneNote" class="shx-charts__label shx-charts__label--lane">
           What went wrong
-          <p v-if="completeFrom" class="shx-lane__note" data-testid="shx-lane-note">Before {{ completeFrom }} only the most serious and the longest are shown.</p>
+          <p v-if="laneNote" class="shx-lane__note" data-testid="shx-lane-note">{{ laneNote }}</p>
         </div>
         <!-- One stop for the Tab key, however many there are: the arrow keys go from one to the next. -->
         <div v-if="marks.length" ref="lane" class="shx-lane" role="toolbar" aria-label="What went wrong, oldest first" :style="{ height: `${laneRows * 9}px` }" data-testid="shx-lane" @keydown="onLaneKey">
@@ -84,6 +84,8 @@
             @click="emit('incident', mark.incident.id)"
           ></button>
         </div>
+        <!-- Label and lane are a row of the grid: without the lane every chart below would move into the wrong column. -->
+        <div v-else-if="laneNote" class="shx-lane" aria-hidden="true" />
 
         <!-- ── who used the processor ── -->
         <div class="shx-charts__label shx-charts__label--stack">
@@ -222,10 +224,11 @@ const tickX = computed(() => ticks.value.map(tick => Math.round(xAt(stackFrame.v
 /** One line where several starts fall on the same pixel. */
 const startX = computed(() => [...new Set((history.value?.starts ?? []).filter(t => t >= from.value && t <= to.value).map(t => Math.round(xAt(stackFrame.value, t)) + 0.5))]);
 const marks = computed(() => incidentLane(history.value?.incidents ?? [], from.value, to.value, width.value));
-/** A long range can hold more than the server sends. */
-const completeFrom = computed(() => {
+/** An empty row must not look like a time without trouble. And a long range can hold more than the server sends. */
+const laneNote = computed(() => {
+  if (history.value?.incidentsUnread) return 'The earlier ones could not be read, so some may be missing.';
   const since = history.value?.incidentsFromMs;
-  return since != null && since > from.value ? dayText(since, props.at) : '';
+  return since != null && since > from.value ? `Before ${dayText(since, props.at)} only the most serious and the longest are shown.` : '';
 });
 const laneRows = computed(() => Math.max(1, ...marks.value.map(mark => mark.row + 1)));
 /** Behind the charts too, except what they do not show, and what lasted nearly the whole range: a tint over everything points at nothing. */

@@ -343,7 +343,7 @@
 
           <section v-if="canActivity" class="pfx-card" aria-label="Access history">
             <header class="pfx-card__head"><h2 class="pfx-card__title"><PeopleIcon name="shield" />Access history</h2><span class="pfx-card__meta">changes to this profile and its sign-ins</span></header>
-            <div class="pfx-card__body"><PeopleTimeline :items="history" :loading="historyLoading" :has-more="historyNext != null" :profile-id="profile.userId" :title-of="titleOf" empty-text="No changes on record." @more="loadHistory(true)" /></div>
+            <div class="pfx-card__body"><PeopleTimeline :items="history" :loading="historyLoading || historyRead === 'not yet'" :has-more="historyNext != null" :profile-id="profile.userId" :title-of="titleOf" :empty-text="historyRead === 'failed' ? 'The history could not be read.' : 'No changes on record.'" @more="loadHistory(true)" /></div>
           </section>
         </section>
       </template>
@@ -556,10 +556,18 @@ const summary24 = ref<ActivitySummary | null>(null);
 const summary30 = ref<ActivitySummary | null>(null);
 const summary = ref<ActivitySummary | null>(null);
 const range = ref<'24h' | '7d' | '30d'>('24h');
+let summary24Open: { id: string; answer: Promise<ActivitySummary> } | null = null;
+/** The last 24 hours. The cards and the Activity tab ask for it at the same moment: the second gets the first one's answer. */
+function readSummary24(): Promise<ActivitySummary> {
+  if (summary24Open?.id === id.value) return summary24Open.answer;
+  const mine = { id: id.value, answer: profilesApi.summary(id.value, '24h').finally(() => { if (summary24Open === mine) summary24Open = null; }) };
+  summary24Open = mine;
+  return mine.answer;
+}
 async function loadSummaries() {
   if (!canActivity.value) return;
   try {
-    summary24.value = await profilesApi.summary(id.value, '24h');
+    summary24.value = await readSummary24();
     if (range.value === '24h') summary.value = summary24.value;
   } catch { /* the cards say so */ }
   // 30 days only when the server answers from rollups: from raw rows it is the read that took up to 48 s.
@@ -571,7 +579,7 @@ async function loadRangeSummary() {
   const cached = range.value === '24h' ? summary24.value : range.value === '30d' ? summary30.value : null;
   if (cached) { summary.value = cached; return; }
   summary.value = null;
-  try { summary.value = await profilesApi.summary(id.value, range.value); } catch { /* empty */ }
+  try { summary.value = await (range.value === '24h' ? readSummary24() : profilesApi.summary(id.value, range.value)); } catch { /* empty */ }
 }
 watch(range, loadRangeSummary);
 
@@ -632,6 +640,8 @@ const timelineShown = computed(() => (liveTail.value ? mergeItems(live.feed.valu
 const history = ref<TimelineItem[]>([]);
 const historyNext = ref<number | null>(null);
 const historyLoading = ref(false);
+/** Nothing is said to be missing from the history before it was read, or when reading it failed. */
+const historyRead = ref<'not yet' | 'yes' | 'failed'>('not yet');
 async function loadHistory(more = false) {
   if (!canActivity.value) return;
   historyLoading.value = true;
@@ -639,7 +649,8 @@ async function loadHistory(more = false) {
     const page = await profilesApi.activity(id.value, { before: more ? historyNext.value : null, limit: 40, types: ['event'] });
     history.value = more ? [...history.value, ...page.items] : page.items;
     historyNext.value = page.next;
-  } catch { /* empty */ } finally { historyLoading.value = false; }
+    historyRead.value = 'yes';
+  } catch { if (historyRead.value !== 'yes') historyRead.value = 'failed'; } finally { historyLoading.value = false; }
 }
 
 function mergeItems(fresh: TimelineItem[], base: TimelineItem[]) {
@@ -666,11 +677,15 @@ async function reloadAll() {
   loading.value = true;
   try {
     await loadProfile();
-    await Promise.all([loadSessions(), loadRecent(), loadInsights()]);
+    // Together, as none needs another. The insights are asked for last and nothing waits for them: they take seconds
+    // on the server and only add notes to what is already there.
+    const reads: Promise<unknown>[] = [loadSessions(), loadRecent()];
     void loadSummaries();
-    if (tab.value === 'activity') await Promise.all([loadRangeSummary(), loadTimeline()]);
-    if (tab.value === 'access') await loadUsage();
-    if (tab.value === 'security') await loadHistory();
+    if (tab.value === 'activity') reads.push(loadRangeSummary(), loadTimeline());
+    if (tab.value === 'access') reads.push(loadUsage());
+    if (tab.value === 'security') reads.push(loadHistory());
+    void loadInsights();
+    await Promise.all(reads);
   } finally {
     loading.value = false;
   }
@@ -908,6 +923,7 @@ watch(id, () => {
   profile.value = null;
   timeline.value = [];
   history.value = [];
+  historyRead.value = 'not yet';
   usage.value = null;
   summary.value = null;
   summary24.value = null;

@@ -384,3 +384,36 @@ test('the console fits a phone', async ({ page, context }) => {
     await page.screenshot({ path: `${SCREENS}/${name}.png`, fullPage: false });
   }
 });
+
+test("a profile page asks for everything at once, and says nothing is on record only when it knows", async ({ page, context }) => {
+  const api = await installProfilesApiMock(page);
+  await signIn(context);
+  let releaseInsights = () => {}, releaseHistory = () => {};
+  const insights = new Promise<void>(resolve => { releaseInsights = resolve; });
+  const history = new Promise<void>(resolve => { releaseHistory = resolve; });
+  await page.route(/klive\.dev\/KMProfiles\/insights/, async route => { if (route.request().method() === 'GET') await insights; await route.fallback(); });
+  await page.route(/klive\.dev\/KMProfiles\/activity\?.*types=event/, async route => {
+    if (route.request().method() === 'OPTIONS') return route.fallback();
+    api.requested.push('history asked');
+    await history;
+    await route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json' }, body: JSON.stringify({ items: [], next: null }) });
+  });
+  await page.goto('/administration/profiles/sam?tab=security');
+  await ready(page);
+  // The insights are still open; the history and the summary were asked for without them.
+  await expect.poll(() => api.requested.includes('history asked')).toBe(true);
+  await expect.poll(() => api.requested.some(p => p.startsWith('/KMProfiles/activity/summary'))).toBe(true);
+  const card = page.getByRole('region', { name: 'Access history' });
+  await expect(card).toBeVisible();
+  await expect(card).not.toContainText('No changes on record');
+  releaseHistory();
+  await expect(card).toContainText('No changes on record');
+
+  // The Activity tab and the cards share one read of the last 24 hours.
+  api.requested.length = 0;
+  await page.goto('/administration/profiles/sam?tab=activity');
+  await ready(page);
+  await expect(page.locator('.pfx-tl__item').first()).toBeVisible();
+  expect(api.requested.filter(p => p.startsWith('/KMProfiles/activity/summary') && p.includes('range=24h'))).toHaveLength(1);
+  releaseInsights();
+});

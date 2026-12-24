@@ -2,13 +2,13 @@
   <div class="ktx-panel ktx-fw" data-testid="ktx-firmware">
     <!-- can this server build at all? -->
     <ul class="ktx-ready" aria-label="Firmware readiness">
-      <li :data-tone="toolchain ? (toolchain.found ? 'ok' : 'crit') : 'neutral'" data-testid="ready-toolchain">
-        <TechIcon :name="toolchain?.found ? 'check-circle' : toolchain ? 'octagon-x' : 'clock'" />
+      <li :data-tone="toolchain ? (toolchain.found ? 'ok' : toolchain.installing ? 'warn' : 'crit') : 'neutral'" data-testid="ready-toolchain">
+        <TechIcon :name="toolchain?.found ? 'check-circle' : toolchain && !toolchain.installing ? 'octagon-x' : 'clock'" />
         <span><b>Toolchain</b>{{ toolchain ? (toolchain.found ? toolchain.version || toolchain.command : toolchain.error) : statusSupported ? 'checking…' : 'not reported by this server' }}</span>
       </li>
       <li :data-tone="status ? (status.firmware.libraryConfigured ? 'ok' : 'warn') : 'neutral'">
         <TechIcon :name="status?.firmware.libraryConfigured ? 'check-circle' : 'alert'" />
-        <span><b>KliveTech library</b>{{ status ? (status.firmware.libraryConfigured ? 'path set (KliveTechLibraryPath)' : 'KliveTechLibraryPath is empty: arduino-cli uses its own library folder') : '—' }}</span>
+        <span><b>KliveTech library</b>{{ status ? (status.firmware.libraryManaged ? 'newest from GitHub, fetched for each build' : status.firmware.libraryConfigured ? 'path set (KliveTechLibraryPath)' : 'KliveTechLibraryPath is empty: arduino-cli uses its own library folder') : '—' }}</span>
       </li>
       <li :data-tone="validProjects.length ? 'ok' : 'warn'">
         <TechIcon :name="validProjects.length ? 'check-circle' : 'inbox'" />
@@ -29,7 +29,12 @@
         </select>
         <p v-if="chosen && !chosen.valid" class="ktx-err">{{ chosen.error }}</p>
         <p v-else-if="chosen?.sketches.length" class="ktx-hint ktx-mono">{{ chosen.sketches.join(', ') }}</p>
-        <p v-else-if="!projects.length" class="ktx-hint">Put an Arduino sketch folder in the inbox, then Rescan.</p>
+        <p v-else-if="!projects.length" class="ktx-hint">{{ canUpload ? 'Upload an Arduino sketch folder to start.' : 'Put an Arduino sketch folder in the inbox, then Rescan.' }}</p>
+        <div v-if="canUpload" class="ktx-row" style="margin-top: 8px">
+          <input ref="picker" type="file" webkitdirectory multiple hidden data-testid="fw-upload-input" @change="picked" />
+          <button class="ktx-btn ktx-btn--sm" type="button" :disabled="busy" data-testid="fw-upload" @click="picker?.click()"><TechIcon name="upload" />Upload sketch folder</button>
+          <span class="ktx-faint">Everything in it is sent, secrets files included.</span>
+        </div>
 
         <label class="ktx-label" for="ktx-fw-target">Target</label>
         <select id="ktx-fw-target" v-model="form.gadgetID" class="ktx-select ktx-select--block" data-testid="fw-target">
@@ -66,7 +71,7 @@
                 <b class="ktx-truncate">{{ job.project }}</b>
                 <span class="ktx-faint ktx-truncate">{{ job.kind === 'Update' ? `→ ${job.gadgetName || 'gadget'}` : 'compile only' }}</span>
               </span>
-              <span v-if="!isTerminalJob(job.state)" class="ktx-meter" :data-indeterminate="job.state === 'Compiling' || undefined">
+              <span v-if="!isTerminalJob(job.state)" class="ktx-meter" :data-indeterminate="job.state === 'Preparing' || job.state === 'Compiling' || undefined">
                 <span class="ktx-meter__fill" :style="{ width: `${job.progressPercent}%` }"></span>
               </span>
               <span class="ktx-faint ktx-num ktx-job__when">{{ isTerminalJob(job.state) ? jobDuration(job) : progress(job) }}</span>
@@ -122,11 +127,14 @@ const props = defineProps<{
   canDeploy: boolean;
   now: number;
   preset: string;
+  /** The project just uploaded, which becomes the chosen one. */
+  uploaded: string;
 }>();
 const emit = defineEmits<{
   start: [form: { project: string; fqbn: string; partitionScheme: string; gadgetID: string }];
   cancel: [job: FirmwareJob];
   rescan: [];
+  upload: [files: File[]];
   copied: [];
 }>();
 
@@ -134,15 +142,24 @@ const form = reactive({ project: '', fqbn: '', partitionScheme: '', gadgetID: ''
 const open = ref('');
 const errorsOnly = ref(false);
 
+const picker = ref<HTMLInputElement | null>(null);
+const canUpload = computed(() => props.canDeploy && !!props.config?.maximumUploadBytes);
 const toolchain = computed(() => props.status?.firmware?.toolchain ?? null);
 const validProjects = computed(() => props.projects.filter(p => p.valid));
 const chosen = computed(() => props.projects.find(p => p.name === form.project) ?? null);
 
 watch(() => props.preset, id => { if (id) form.gadgetID = id; }, { immediate: true });
+watch(() => props.uploaded, name => { if (name) form.project = name; });
 watch(validProjects, list => { if (!form.project && list.length === 1) form.project = list[0].name; }, { immediate: true });
 // A job that was just started opens itself, so its log is in view.
 watch(() => props.jobs[0]?.jobID, (id, previous) => { if (id && previous !== undefined && id !== previous) open.value = id; });
 
+function picked(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const files = [...(input.files ?? [])];
+  input.value = ''; // so the same folder can be chosen again after an edit
+  if (files.length) emit('upload', files);
+}
 function submit() {
   if (!chosen.value?.valid) return;
   emit('start', { ...form });
@@ -151,6 +168,7 @@ function toggle(id: string) {
   open.value = open.value === id ? '' : id;
 }
 function progress(job: FirmwareJob) {
+  if (job.state === 'Preparing') return 'installing tools';
   if (job.state === 'Compiling') return 'compiling';
   if (!job.totalBytes) return `${job.progressPercent}%`;
   return `${fmtBytes(job.bytesTransferred)} / ${fmtBytes(job.totalBytes)}`;

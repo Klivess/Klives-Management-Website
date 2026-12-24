@@ -4,7 +4,7 @@ import { useCurrentProfile } from '~/composables/useCurrentProfile';
 import { useKliveTechLive } from '~/scripts/kliveTechLive';
 import {
     buildFleet, computeVerdict, describeFailureBody, isLive, isTerminalJob, ktGet, ktPostJson, ktPostQuery, parseBody,
-    type FirmwareConfig, type FirmwareJob, type FirmwareProject, type FleetItem, type Gadget, type GadgetAction,
+    uploadSketch, type SketchUpload, type FirmwareConfig, type FirmwareJob, type FirmwareProject, type FleetItem, type Gadget, type GadgetAction,
     type HubStatus, type StreamableEntry,
 } from '~/scripts/kliveTech';
 
@@ -461,6 +461,23 @@ export function useKliveTech() {
         }
     }
 
+    /** Puts a sketch folder in the server's inbox. Resolves to the project's name, or '' when it failed. */
+    async function sendSketch(sketch: SketchUpload, replace: boolean): Promise<string> {
+        firmwareBusy.value = true;
+        try {
+            const project = await uploadSketch(sketch, replace);
+            notify('ok', `${project.name} is on the server`);
+            await rescanFirmware();
+            return project.name;
+        } catch (reason: any) {
+            notify('crit', reason?.message ?? 'The sketch could not be uploaded');
+            void rescanFirmware();
+            return '';
+        } finally {
+            firmwareBusy.value = false;
+        }
+    }
+
     async function cancelJob(job: FirmwareJob) {
         try {
             await ktPostJson('/klivetech/firmware/jobs/cancel', { jobID: job.jobID });
@@ -497,6 +514,6 @@ export function useKliveTech() {
         loaded, error, lastOkAt, busy, hidden, now, prefs, fleet, selected, selectedKey, counts, verdict, linkState,
         pending, streamErrors, toasts,
         notify, dismissToast, refresh, rescanFirmware, setLive, setTab,
-        open, close, step, runAction, lastRun, setStream, retry, enrol, forget, startFirmware, cancelJob,
+        open, close, step, runAction, lastRun, setStream, retry, enrol, forget, startFirmware, sendSketch, cancelJob,
     };
 }

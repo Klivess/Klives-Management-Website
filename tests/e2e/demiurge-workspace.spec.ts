@@ -964,3 +964,42 @@ test('the chat behind another tab loads no pictures, and an open one only those 
   await expect(page.locator('.cp-events .art-img').first()).toBeVisible();
   expect(new Set(asked).size).toBe(asked.length);
 });
+
+for (const [step, delay, anchors] of [[500, 400, true], [400, 150, true], [120, 150, true], [120, 150, false]] as const) {
+  test(`scrolling up ${step}px at a time past pictures no longer kept moves nothing under the reader${anchors ? '' : ', nor in Safari, which does not hold the text in its place'}`, async ({ page }) => {
+    if (!anchors) await page.addInitScript(() => {
+      const supports = CSS.supports.bind(CSS) as (...a: string[]) => boolean;
+      CSS.supports = ((...a: string[]) => a[0] !== 'overflow-anchor' && supports(...a)) as typeof CSS.supports;
+    });
+    const shots = Array.from({ length: 80 }, (_, i) => ({ sequence: i + 1, eventID: `s${i}`, type: 'commander-message', author: 'commander', agentID: 'commander', text: `Picture ${i}`, artifactIDs: [`shot-${i}`], timestamp: iso((90 - i) * 60_000) }));
+    await workspace(page, path => path === '/demiurge/events' ? { events: shots, lastSequence: 80 } : undefined);
+    await page.route('https://klive.dev/demiurge/artifacts/get?**', async route => {
+      await new Promise(done => setTimeout(done, delay));
+      await route.fulfill({ status: 410, contentType: 'application/json', body: JSON.stringify({ description: 'The shop page with ten mugs.' }) }).catch(() => {});
+    });
+    await page.goto('/demiurge/storefront?tab=conversation');
+    await expect(page.getByText('Picture 79', { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator('.cp-events .art-note').last()).toBeVisible();
+    await page.waitForTimeout(delay + 500);
+    const rows = () => page.locator('.cp-events').evaluate(el => {
+      const box = el.getBoundingClientRect();
+      return Object.fromEntries([...el.querySelectorAll('.cp-event')].map(row => [row.querySelector('.cp-text')!.textContent!.trim(), row.getBoundingClientRect()] as const)
+        .filter(([, r]) => r.bottom > box.top && r.top < box.bottom).map(([text, r]) => [text, r.top]));
+    });
+    if (!anchors) await page.addStyleTag({ content: '* { overflow-anchor: none !important; }' });
+    await page.locator('.cp-events').hover();
+    let compared = 0;
+    for (let i = 0; i < 8; i++) {
+      await page.mouse.wheel(0, -step);
+      await page.waitForTimeout(80); // the wheel has landed, the answers have not
+      const before = await rows();
+      await page.waitForTimeout(delay + 350);
+      const after = await rows();
+      for (const text of Object.keys(before)) if (text in after) { compared++; expect(Math.abs(after[text] - before[text]), `${text}, step ${i}`).toBeLessThan(3); }
+    }
+    expect(compared).toBeGreaterThan(8);
+    expect(await page.locator('.cp-events').evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeGreaterThan(120); // not taken back to the newest one
+    // Out of sight a row takes only the line it needs again.
+    await expect.poll(() => page.getByText('Picture 79', { exact: true }).evaluate(el => el.closest('.cp-event')!.getBoundingClientRect().height)).toBeLessThan(140);
+  });
+}

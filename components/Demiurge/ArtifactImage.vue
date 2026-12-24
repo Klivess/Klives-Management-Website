@@ -1,5 +1,5 @@
 <template>
-  <div ref="root" class="artifact">
+  <div ref="root" class="artifact" :class="{ 'art-held': held }">
     <!-- The skeleton reserves the thumbnail's footprint: a placeholder that grew from one line to
          180px on load is what shoved the conversation out from under the reader. -->
     <div v-if="loading" class="art-skeleton" :class="{ 'art-skeleton-thumb': thumb }"><DemiurgeIcon name="refresh" class="dmx-spin" /><span class="art-sr">Loading the picture</span></div>
@@ -55,7 +55,7 @@ async function load() {
     objectUrl = URL.createObjectURL(blob);
     src.value = objectUrl;
   } catch { if (mine === turn) error.value = true; }
-  finally { if (mine === turn) loading.value = false; }
+  finally { if (mine === turn) { hold(); loading.value = false; } }
 }
 
 function cleanup() { if (objectUrl) { URL.revokeObjectURL(objectUrl); objectUrl = ''; } src.value = ''; }
@@ -87,7 +87,26 @@ onMounted(() => {
   }, { rootMargin: '300px', scrollMargin: '300px' } as IntersectionObserverInit); // the second for a list that scrolls by itself
   if (root.value) observer.observe(root.value);
 });
-onBeforeUnmount(() => { turn++; observer?.disconnect(); cleanup(); });
+onBeforeUnmount(() => { turn++; observer?.disconnect(); view?.disconnect(); cleanup(); });
+
+// An answer can come after its row is on screen, and a picture no longer kept is one line where 180px were reserved:
+// the row keeps its height until it is out of sight, so nothing moves under the reader.
+const held = ref(false);
+let view: IntersectionObserver | null = null;
+function hold() {
+  view?.disconnect();
+  if (!props.thumb || !root.value || typeof IntersectionObserver === 'undefined') return;
+  held.value = true;
+  view = new IntersectionObserver(entries => {
+    const e = entries[entries.length - 1];
+    if (e.isIntersecting) return;
+    // Above the reader it may shrink only where the browser keeps the text below in its place.
+    if (e.boundingClientRect.top < window.innerHeight / 2 && !CSS.supports('overflow-anchor', 'auto')) return;
+    held.value = false;
+    view?.disconnect();
+  });
+  view.observe(root.value);
+}
 </script>
 
 <style scoped>
@@ -101,9 +120,12 @@ onBeforeUnmount(() => { turn++; observer?.disconnect(); cleanup(); });
 .art-expand { position: absolute; right: 8px; bottom: 8px; display: grid; font-size: 15px; color: #fff; filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.9)); opacity: 0; transition: opacity 0.12s; }
 .art-link:is(:hover, :focus-visible) .art-expand { opacity: 1; }
 .art-skeleton { position: relative; display: grid; place-items: center; min-height: 72px; color: var(--dmx-ink-4); border-radius: 10px; box-shadow: inset 0 0 0 1px var(--dmx-line); }
-/* 16:9 of the 180px cap — the size a desktop screenshot resolves to, so the row barely moves. */
-.art-skeleton-thumb { width: 320px; max-width: 100%; height: 180px; }
+/* 16:9 of the 180px cap — the size a desktop screenshot resolves to, and the 5px a picture's line leaves under it,
+   so the row does not move. */
+.art-skeleton-thumb { width: 320px; max-width: 100%; height: 180px; margin-bottom: 5px; }
 .art-note { font-size: 13px; line-height: 1.5; color: var(--dmx-ink-3); overflow-wrap: anywhere; }
+.art-held { min-height: 185px; }
+.art-held .art-note { height: 180px; overflow: auto; padding: 12px 14px; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--dmx-line); }
 .art-note b { font-weight: 550; color: var(--dmx-ink-2); }
 .art-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 </style>

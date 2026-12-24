@@ -419,8 +419,12 @@ let left = false;
 let poll: ReturnType<typeof setInterval> | null = null;
 onMounted(async () => {
   if (innerEl.value && typeof ResizeObserver !== 'undefined') {
+    let height = 0;
     ro = new ResizeObserver(() => {
-      if (!stick.value) return;
+      // A row above that shrinks (a picture no longer kept) is no reason to take a reader back who has just begun to scroll up.
+      const last = height;
+      height = innerEl.value?.offsetHeight ?? 0;
+      if (!stick.value || height <= last + 1) return;
       const el = scrollEl.value;
       if (el) el.scrollTop = el.scrollHeight;
     });

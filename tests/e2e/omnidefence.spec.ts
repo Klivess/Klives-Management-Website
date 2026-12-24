@@ -232,6 +232,12 @@ test.describe('OmniDefence console', () => {
     await expect(page.getByTestId('odx-feed')).toContainText('does not keep a feed');
   });
 
+  test('an older server opened on the Actions tab says it keeps no feed', async ({ page }) => {
+    await page.addInitScript(() => window.localStorage.setItem('odx:prefs', JSON.stringify({ tab: 'events' })));
+    await openDefence(page, { scenario: 'legacy' });
+    await expect(page.getByTestId('odx-feed').first()).toContainText('does not keep a feed');
+  });
+
   test('fits a phone without sideways scrolling', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await openDefence(page);
@@ -247,6 +253,39 @@ test.describe('OmniDefence console', () => {
     release();
     await expect(page.getByTestId('issue-hostile-answered')).toBeVisible();
   });
+
+  for (const tab of ['traffic', 'events']) {
+    test(`a server still starting is not taken for an old one when its overview answers last (${tab} tab)`, async ({ page }) => {
+      await page.clock.install({ time: Date.now() });
+      await page.addInitScript(value => window.localStorage.setItem('odx:prefs', JSON.stringify({ tab: value })), tab);
+      let release = () => {};
+      const api = await openDefence(page, { scenario: 'starting', missingReads: 2, holdOverview: new Promise<void>(resolve => { release = resolve; }) });
+      // Everything else has been told "Route not found" before the overview says the same.
+      await expect.poll(() => api.directGets.some(path => path.startsWith('/omnidefence/ip-map'))).toBe(true);
+      await expect.poll(() => api.requestedPaths.includes('/omnidefence/fingerprint/status')).toBe(true);
+      if (tab === 'events') await expect.poll(() => api.directGets.some(path => path.startsWith('/omnidefence/events'))).toBe(true);
+      await page.waitForTimeout(500);
+      release();
+      await expect(page.getByTestId('odx-verdict-title')).toHaveText('Waiting for OmniDefence');
+
+      for (let tick = 0; tick < 3; tick++) {
+        await page.clock.runFor(15_500);
+        await page.waitForTimeout(300);
+      }
+      await expect(page.getByTestId('odx-verdict-title')).toHaveText('2 things to look at');
+      await expect(page.getByTestId('map-count')).toContainText(/[1-9]\d*.*shown/);
+      await expect(page.getByTestId('odx-feed').first()).toContainText('blocked automatically');
+
+      const before = api.directGets.length;
+      for (let tick = 0; tick < 5; tick++) {
+        await page.clock.runFor(15_500);
+        await page.waitForTimeout(100);
+      }
+      const later = () => api.directGets.slice(before).filter(path => path.startsWith('/omnidefence/ip-map'));
+      await expect.poll(() => later().length).toBeGreaterThan(0);
+      expect(later().filter(path => !path.startsWith('/omnidefence/ip-map/compact?since='))).toEqual([]);
+    });
+  }
 
   test('the traffic table is not drawn again each second for a clock it does not show', async ({ page }) => {
     await openDefence(page);

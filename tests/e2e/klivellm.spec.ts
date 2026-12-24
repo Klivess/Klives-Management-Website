@@ -383,4 +383,51 @@ test.describe('KliveLLM console', () => {
     await expect(page.locator('.llx-hists')).toContainText('First token');
     await expect(page.locator('.llx-week')).toBeVisible();
   });
+
+  test('another window asks for each changed read once, and the overview waits for no chart', async ({ page }) => {
+    const options: LlmMockOptions = {};
+    const api = await openLlm(page, options);
+    await page.getByTestId('tab-analytics').click();
+    await expect(page.locator('.llx-week')).toBeVisible();
+    await page.waitForTimeout(500);
+
+    const from = api.batchCalls.length;
+    let release = () => {};
+    options.hold = { [api.requestedPaths.filter(p => p.startsWith('/klivellm/heatmap')).pop()!.replace('range=30d', 'range=7d')]: new Promise<void>(resolve => { release = resolve; }) };
+    const overviewAnswered = page.waitForResponse(async r => new URL(r.url()).pathname === '/batch' && (r.request().postData() ?? '').includes('/klivellm/overview?range=7d'));
+    await page.getByTestId('range-7d').click();
+    await overviewAnswered; // while the heatmap is still held
+    release();
+    await page.waitForTimeout(500);
+    const asked = api.batchCalls.slice(from).flat();
+    expect(asked.filter(p => p.startsWith('/klivellm/overview'))).toHaveLength(1);
+    expect(asked.some(p => p.startsWith('/klivellm/heatmap') && p.includes('range=7d'))).toBe(true);
+    expect(asked.filter((p, i) => asked.indexOf(p) !== i)).toEqual([]);
+    expect(asked.filter(p => p.includes('range=90d'))).toEqual([]);
+
+    // The same window chosen again is a wish for fresh figures: everything is read.
+    const again = api.batchCalls.length;
+    await page.getByTestId('range-7d').click();
+    await expect.poll(() => api.batchCalls.slice(again).flat().filter(p => p.startsWith('/klivellm/heatmap')).length).toBe(1);
+  });
+
+  test('a link to a tab and a window reads each path once, and shows that tab from the start', async ({ page }) => {
+    // The first visit warms the dev server, so the second is one plain load.
+    await openLlm(page);
+    const reads: string[] = [];
+    page.on('request', r => { if (new URL(r.url()).pathname === '/batch') reads.push(...JSON.parse(r.postData() ?? '[]').map((x: any) => x.path)); });
+    await page.goto('/klivellm?tab=analytics&range=7d');
+    await expect(page.getByTestId('window-label')).toHaveText('Last 7d');
+    await expect(page.locator('.llx-week')).toBeVisible();
+    await page.waitForTimeout(500);
+    const llm = reads.filter(p => p.startsWith('/klivellm/'));
+    expect(llm.filter(p => p.startsWith('/klivellm/overview'))).toEqual(['/klivellm/overview?range=7d']);
+    expect(llm.filter((p, i) => llm.indexOf(p) !== i)).toEqual([]);
+
+    const to = Date.now(), from = to - 3 * 3_600_000;
+    await page.goto(`/klivellm?tab=costs&from=${from}&to=${to}`);
+    await expect(page.getByTestId('tab-costs')).toHaveAttribute('aria-selected', 'true');
+    await expect.poll(() => reads.some(p => p.startsWith('/klivellm/overview?') && p.includes(`from=${from}`))).toBe(true);
+    await expect(page).toHaveURL(new RegExp(`from=${from}`));
+  });
 });

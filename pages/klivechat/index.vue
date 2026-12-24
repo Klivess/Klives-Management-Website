@@ -136,6 +136,7 @@ const parsedLink = computed(() => parseRoomInput(linkInput.value));
 let stopWatching: (() => void) | null = null;
 let clock: ReturnType<typeof setInterval> | null = null;
 let errorTimer: ReturnType<typeof setTimeout> | null = null;
+let gone = false;
 
 function showError(message: string) {
     error.value = message;
@@ -263,7 +264,9 @@ async function remove(room: RoomSummary) {
 
 onMounted(async () => {
     clock = setInterval(() => { now.value = Date.now(); }, 30_000);
-    me.value = await fetchMe();
+    const answer = await fetchMe();
+    if (gone) return; // left before the answer: a room watch begun now would never be stopped
+    me.value = answer;
     checking.value = false;
     if (!me.value) return;
     stopWatching = watchRooms({
@@ -279,6 +282,7 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+    gone = true;
     stopWatching?.();
     if (clock) clearInterval(clock);
     if (errorTimer) clearTimeout(errorTimer);

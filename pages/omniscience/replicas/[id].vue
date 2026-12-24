@@ -322,7 +322,7 @@ async function readiness() {
 async function train() {
     const result = await run('train', () => omniPost<ReplicaTrainResultDto>('replica/train', { personId: personId.value, reason: 'requested' }),
         r => (r.alreadyRunning ? `Version #${r.number} is already being built.` : `Building version #${r.number}. It takes a while; the version in use stays in use until then.`));
-    if (result) { void card.refresh(); void versions.refresh(); }
+    if (result) { void card.refresh(); if (versions.asked()) void versions.refresh(); }
 }
 async function cancelBuild() {
     const result = await run('cancel', () => omniPost<ReplicaActionResultDto>('replica/train/cancel', { personId: personId.value }), r => r.detail ?? 'Stopped.');
@@ -368,7 +368,8 @@ async function deleteChat(chat: ReplicaChatDto) {
 }
 
 // ── versions and their test replies ────────────────────────────────────────
-const versions = useOmniResource(signal => omniGet<ReplicaVersionListDto>('replica/versions', { personId: personId.value }, signal));
+const versions = useOmniResource(signal => omniGet<ReplicaVersionListDto>('replica/versions', { personId: personId.value }, signal),
+    { when: () => view.tab === 'versions' || view.tab === 'eval' });
 const version = useOmniResource<ReplicaVersionDto | null>(
     signal => (view.version ? omniGet<ReplicaVersionDto>('replica/version', { id: view.version }, signal) : Promise.resolve(null)), { immediate: false });
 watch(() => view.version, id => { version.data.value = null; if (id) void version.refresh(); }, { immediate: true });
@@ -385,7 +386,8 @@ useOmniDebounced(() => `${view.version}|${view.split}`, () => { void evals.reloa
 
 // ── blind test ─────────────────────────────────────────────────────────────
 const OPTIONS = ['A', 'B'] as const;
-const results = useOmniResource(signal => omniGet<ReplicaBlindResultsDto>('replica/blind/results', { personId: personId.value }, signal));
+const results = useOmniResource(signal => omniGet<ReplicaBlindResultsDto>('replica/blind/results', { personId: personId.value }, signal),
+    { when: () => !(['chat', 'versions', 'eval'] as string[]).includes(view.tab) });
 /**
  * The test on screen is named in the link (`view.blind`), so a reload or a link carries on where it was.
  * `blindRead` is that test as last read or answered here; until it arrives, the copy in the results list stands in.
@@ -444,7 +446,7 @@ function leaveBlind() {
     void results.refresh();
 }
 
-function refresh() { void card.refresh(); void chats.reload(); void versions.refresh(); void results.refresh(); if (view.version) { void version.refresh(); void evals.reload(); } }
+function refresh() { void card.refresh(); void chats.reload(); if (versions.asked()) void versions.refresh(); if (results.asked()) void results.refresh(); if (view.version) { void version.refresh(); void evals.reload(); } }
 </script>
 
 <style scoped>

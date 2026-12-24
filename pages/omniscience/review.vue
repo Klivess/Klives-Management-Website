@@ -172,8 +172,9 @@ async function resolve(item: KnowledgeReviewItemDto, state: 'resolved' | 'dismis
 }
 
 // ── same person? ───────────────────────────────────────────────────────────
-const links = useOmniPaged<IdentityLinkDto, string>((cursor, signal) => omniGet<IdentityLinkPageDto>('knowledge/identity-links', { verdict: view.verdict, person: view.person, cursor, limit: 50 }, signal));
-useOmniDebounced(() => `${view.verdict}|${view.person}`, () => { void links.reload(); }, 50);
+const links = useOmniPaged<IdentityLinkDto, string>((cursor, signal) => omniGet<IdentityLinkPageDto>('knowledge/identity-links', { verdict: view.verdict, person: view.person, cursor, limit: 50 }, signal),
+    { when: () => view.tab !== 'queue' });
+useOmniDebounced(() => `${view.verdict}|${view.person}`, () => { if (links.asked()) void links.reload(); }, 50);
 
 async function decide(link: IdentityLinkDto, accept: boolean) {
     if (accept && !window.confirm(`Merge ${name(link.personB)} into ${name(link.personA)}? They become one person and their facts are worked out again together. It can be undone.`)) return;

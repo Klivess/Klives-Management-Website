@@ -262,6 +262,8 @@ export function useOmniDefence() {
       routesMissing.value = true;
       return;
     }
+    // Back after a restart: what the server before it could not do says nothing about this one.
+    if (routesMissing.value) { compactSupported.value = true; eventsSupported.value = true; }
     routesMissing.value = false;
     missingSince.value = null;
     const body = parseBody<DefenceOverview & { pending?: boolean }>(item.body);
@@ -296,11 +298,15 @@ export function useOmniDefence() {
     return null;
   }
 
-  function applyList(key: string, item: { status: number; body: unknown; text?: string } | undefined): boolean {
+  /** `routesAnswer`: other OmniDefence routes answered in the same batch, so a missing one is not just a server still starting. */
+  function applyList(key: string, item: { status: number; body: unknown; text?: string } | undefined, routesAnswer = false): boolean {
     if (!item) return false;
     if (item.status === 202) return false; // queued: asked again directly below
     // A server from before the feed: the route is missing while the rest of OmniDefence answers.
-    if (key === 'events' && item.status === 404 && !routesMissing.value) { eventsSupported.value = false; eventFeed.value = null; return true; }
+    if (key === 'events' && item.status === 404) {
+      if (routesAnswer) { eventsSupported.value = false; eventFeed.value = null; }
+      return true;
+    }
     if (item.status !== 200) {
       if (item.status !== 403) errors.value = { ...errors.value, [key]: `The server answered ${item.status}` };
       return true;
@@ -378,7 +384,7 @@ export function useOmniDefence() {
 
       if (list) {
         const item = results.get(list.path);
-        const done = applyList(list.key, item ? { status: item.status, body: item.body, text: batchText(item) } : undefined);
+        const done = applyList(list.key, item ? { status: item.status, body: item.body, text: batchText(item) } : undefined, !routesMissing.value);
         if (!done && !routesMissing.value) void refreshList();
       }
 
@@ -416,15 +422,14 @@ export function useOmniDefence() {
       const incremental = compactSupported.value && mapCompact.value && ipIndex.value.size > 0 && !force
         && mapLoadedAt.value > 0 && Date.now() - mapFullAt < MAP_FULL_MS;
       const since = Math.floor(mapLoadedAt.value / 1000) - 120;
-      let path = compactSupported.value
+      const path = compactSupported.value
         ? (incremental ? `/omnidefence/ip-map/compact?since=${since}` : '/omnidefence/ip-map/compact')
         : '/omnidefence/ip-map';
       let result = await getJson<unknown>(path, 3);
       if (compactSupported.value && result.status === 404 && !routesMissing.value) {
-        // A server from before the compact form: read the full records.
-        compactSupported.value = false;
-        path = '/omnidefence/ip-map';
-        result = await getJson<unknown>(path, 3);
+        // A server from before the compact form has the full records; one still starting has neither.
+        result = await getJson<unknown>('/omnidefence/ip-map', 3);
+        if (result.status === 200) compactSupported.value = false;
       }
       if (result.status !== 200 || result.body == null) {
         if (isRouteMissing(result.status, result.text)) { routesMissing.value = true; missingSince.value ??= Date.now(); }
@@ -476,9 +481,11 @@ export function useOmniDefence() {
     setBusy('slow', true);
     try {
       const results = await withTimeout(signal => RequestBatchFromKliveAPI(paths, signal));
+      // Nothing there yet (a server still starting): read again at the next tick, not in a minute.
+      if (![...results.values()].some(item => !isRouteMissing(item.status, batchText(item)))) { slowReadAt = 0; return; }
       if (feed) {
         const ev = results.get(EVENTS_PATH);
-        if (ev) applyList('events', { status: ev.status, body: ev.body, text: batchText(ev) });
+        if (ev) applyList('events', { status: ev.status, body: ev.body, text: batchText(ev) }, true);
       }
       const fp = results.get('/omnidefence/fingerprint/status');
       if (fp?.status === 200) fpStatus.value = parseBody(fp.body);
@@ -908,13 +915,14 @@ export function useOmniDefence() {
     try { window.localStorage.setItem(PREFS_KEY, JSON.stringify(value)); } catch { /* storage blocked */ }
   }, { deep: true });
 
-  onMounted(async () => {
+  onMounted(() => {
     const stored = readStored(PREFS_KEY, DEFAULT_PREFS);
     prefs.value = { ...stored, tab: TABS.some(tab => tab.id === stored.tab) ? stored.tab : DEFAULT_PREFS.tab };
     hidden.value = document.visibilityState === 'hidden';
     document.addEventListener('visibilitychange', onVisibility);
     clockTimer = window.setInterval(() => { now.value = Date.now(); }, 1_000);
-    await refreshFast();
+    // The map waits for nothing: the overview's batch is as slow as the slowest thing in it.
+    void refreshFast();
     void refreshMap(true);
     void refreshSlow(true);
     startTimers();

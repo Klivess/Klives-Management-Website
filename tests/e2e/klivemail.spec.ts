@@ -20,6 +20,9 @@ async function hide(page: Page, hidden: boolean) {
 
 const noSideScroll = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
+/** Another page through the app's own router: the tab keeps whatever was not stopped. */
+const go = (page: Page, path: string) => page.evaluate(to => (document.querySelector('#__nuxt') as any).__vue_app__.$nuxt.$router.push(to), path);
+
 test.describe('KliveMail', () => {
   test('shows the inbox at a glance: health, codes, addresses by activity, rows grouped by day', async ({ page }) => {
     await page.setViewportSize({ width: 1600, height: 1000 });
@@ -50,10 +53,10 @@ test.describe('KliveMail', () => {
     // With nothing open, the reader offers the latest codes.
     await expect(page.getByTestId('kml-recent-codes')).toContainText('483 920');
 
-    // One batch: the summary, the open list and the latest codes.
+    // The open list by itself, so it does not wait for the rest; beside it one batch with the summary and the latest codes.
     await expect.poll(() => batches(api)).toBeGreaterThanOrEqual(1);
     expect(api.batchCalls[0]).toEqual(expect.arrayContaining(['/klivemail/mailboxes', '/klivemail/messages?page=1&pageSize=8&codes=1']));
-    expect(api.batchCalls[0].some(p => p.startsWith('/klivemail/messages?page=1&pageSize=50'))).toBe(true);
+    expect(api.requestedPaths.filter(p => p === '/klivemail/messages?page=1&pageSize=50')).toHaveLength(1);
     await expect.poll(() => noSideScroll(page)).toBeLessThanOrEqual(1);
   });
 
@@ -280,5 +283,39 @@ test.describe('KliveMail', () => {
     await page.getByRole('button', { name: 'Back to the list' }).click();
     await expect(page.getByTestId('kml-list')).toBeVisible();
     await expect.poll(() => noSideScroll(page)).toBeLessThanOrEqual(1);
+  });
+
+  test('the codes view asks for its list once and still offers the latest codes', async ({ page }) => {
+    const api = await openMail(page, { path: '/klivemail?folder=codes' });
+    await expect(page.getByTestId('kml-recent-codes')).toContainText('483 920');
+    await expect(page.getByTestId('kml-list').locator('[data-testid^="row-"]').first()).toBeVisible();
+    const lists = api.requestedPaths.filter(p => p.startsWith('/klivemail/messages?'));
+    expect(new Set(lists).size).toBe(lists.length);
+  });
+
+  test('leaving before the first answers starts no poll', async ({ page }) => {
+    await page.clock.install({ time: Date.now() });
+    const api = await openMail(page);
+    await expect.poll(() => batches(api)).toBeGreaterThanOrEqual(1);
+    await go(page, '/schemes');
+    await expect(page.getByTestId('kml-root')).toHaveCount(0, { timeout: 45_000 });
+
+    let release = () => {};
+    const held = new Promise<void>(resolve => { release = resolve; });
+    let asked = 0;
+    await page.route(/klive\.dev\/klivemail\/messages/, async route => {
+      if (route.request().method() === 'GET') { asked++; await held; }
+      await route.fallback();
+    });
+    await go(page, '/klivemail');
+    await expect.poll(() => asked).toBeGreaterThanOrEqual(1);
+    await go(page, '/schemes');
+    await expect(page.getByTestId('kml-root')).toHaveCount(0);
+    release();
+    await page.waitForTimeout(300);
+
+    const before = api.requestedPaths.filter(p => p.startsWith('/klivemail/')).length;
+    for (let i = 0; i < 3; i++) { await page.clock.runFor(15_500); await page.waitForTimeout(150); }
+    expect(api.requestedPaths.filter(p => p.startsWith('/klivemail/')).length).toBe(before);
   });
 });

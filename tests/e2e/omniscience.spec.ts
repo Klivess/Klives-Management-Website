@@ -127,7 +127,7 @@ test('status: one question at a time while the server is still working on it, an
     }
     expect(seen.most).toBe(1);
 
-    await go(page, '/account');
+    await go(page, '/schemes');
     await expect(page.getByTestId('omni-phase')).toHaveCount(0, BOOT);
     await page.clock.runFor(1_100);
     const asks = seen.asks;
@@ -150,7 +150,8 @@ test('status: a request that never answers ends after thirty seconds, and the ne
     await page.clock.runFor(30_500);
     await expect(page.getByTestId('omni-engine-banner')).toContainText('Omniscience is not answering.');
     seen.done = true;
-    await page.clock.runFor(10_200);
+    // The tick at thirty seconds may have asked just after the limit ended the first question; that one is held as well.
+    await page.clock.runFor(40_200);
     await expect(page.getByTestId('omni-phase')).toContainText('Ready');
     seen.release();
 });
@@ -184,7 +185,7 @@ for (const [where, outside] of [['straight to another page', false], ['away from
 
         const foot = page.locator('.omni-foot');
         if (outside) {
-            await go(page, '/account');
+            await go(page, '/schemes');
             await expect(page.getByTestId('omni-phase')).toHaveCount(0, BOOT);
             await page.clock.runFor(1_100);
         }

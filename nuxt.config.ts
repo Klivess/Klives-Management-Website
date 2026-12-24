@@ -37,7 +37,7 @@ export default defineNuxtConfig({
   vite: {
     // Pre-bundled so the first chart or editor does not trigger a dev-server re-optimise and reload.
     optimizeDeps: {
-      include: ['lightweight-charts', '@codemirror/state', '@codemirror/view', '@codemirror/commands', '@codemirror/language',
+      include: ['chart.js/auto', 'lightweight-charts', '@codemirror/state', '@codemirror/view', '@codemirror/commands', '@codemirror/language',
         '@codemirror/legacy-modes/mode/clike', '@codemirror/autocomplete', '@codemirror/lint', '@codemirror/search', '@lezer/highlight'],
     },
     css: {

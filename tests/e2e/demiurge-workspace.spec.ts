@@ -865,3 +865,18 @@ test('a figure that failed next to the record is asked for once more', async ({ 
   await page.goto('/demiurge/storefront');
   await expect(page.getByRole('region', { name: 'Steward at a glance' })).toContainText('$12.50', { timeout: 30_000 });
 });
+
+test('Chart.js waits until the browser is idle, and the Results tab has it by then', async ({ page }) => {
+  await page.addInitScript(() => { const waiting: (() => void)[] = []; (window as any).__idle = waiting; window.requestIdleCallback = (fn: any) => waiting.push(fn); });
+  await workspace(page);
+  const chart: string[] = [];
+  page.on('request', r => { if (/chart[._]+js/i.test(r.url())) chart.push(r.url()); });
+  await page.goto('/demiurge/storefront');
+  await expect(page.locator('.po-obs')).toContainText('Revenue this week', { timeout: 30_000 });
+  await page.waitForTimeout(1000);
+  expect(chart).toEqual([]);
+  await page.evaluate(() => (window as any).__idle.splice(0).forEach((fn: any) => fn({ didTimeout: false, timeRemaining: () => 50 })));
+  await expect.poll(() => chart.length).toBeGreaterThan(0);
+  await page.getByRole('tab', { name: 'Results' }).click();
+  await expect(page.locator('.dmx-ws-main').getByText('Revenue this week').first()).toBeVisible();
+});

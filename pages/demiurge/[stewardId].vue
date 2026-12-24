@@ -169,7 +169,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue';
+import { ref, computed, defineAsyncComponent, h, onMounted, onBeforeUnmount, nextTick, watch, type Component } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { RequestGETFromKliveAPI, RequestPOSTFromKliveAPI } from '~/scripts/APIInterface';
 import { useEventStream } from '~/composables/useEventStream';
@@ -190,10 +190,8 @@ import DemiurgeCard from '~/components/Demiurge/Card.vue';
 import DemiurgeOverviewTab from '~/components/Demiurge/OverviewTab.vue';
 import DemiurgeTimeline from '~/components/Demiurge/Timeline.vue';
 import DemiurgeConversationPanel from '~/components/Demiurge/ConversationPanel.vue';
-import DemiurgeAnalyticsDashboard from '~/components/Demiurge/AnalyticsDashboard.vue';
 import DemiurgeComputersPanel from '~/components/Demiurge/ComputersPanel.vue';
 import DemiurgeAgentsPanel from '~/components/Demiurge/AgentsPanel.vue';
-import DemiurgeObservablesPanel from '~/components/Demiurge/ObservablesPanel.vue';
 import DemiurgeCouncilsPanel from '~/components/Demiurge/CouncilsPanel.vue';
 import DemiurgeGrandPlanPanel from '~/components/Demiurge/GrandPlanPanel.vue';
 import DemiurgeStepsPanel from '~/components/Demiurge/StepsPanel.vue';
@@ -204,6 +202,25 @@ import DemiurgeFilesPanel from '~/components/Demiurge/FilesPanel.vue';
 import DemiurgeHistoryExport from '~/components/Demiurge/HistoryExport.vue';
 
 definePageMeta({ layout: 'navbar' });
+
+// Analytics and Results bring Chart.js with them, which no other tab needs: they are fetched when the page has
+// loaded and the browser is idle, so the first click on them does not wait either.
+const chartTabs: Record<string, () => Promise<{ default: Component }>> = {
+  analytics: () => import('~/components/Demiurge/AnalyticsDashboard.vue'),
+  observables: () => import('~/components/Demiurge/ObservablesPanel.vue'),
+};
+const chartTab = (loader: () => Promise<{ default: Component }>) => defineAsyncComponent({
+  loader, suspensible: false,
+  loadingComponent: () => h('p', { class: 'dmx-note', role: 'status' }, 'Loading…'),
+  errorComponent: () => h('p', { class: 'dmx-note', 'data-tone': 'fault', role: 'alert' }, 'This tab could not be loaded. Open it again, or reload the page.'),
+});
+const DemiurgeAnalyticsDashboard = chartTab(chartTabs.analytics), DemiurgeObservablesPanel = chartTab(chartTabs.observables);
+function fetchChartTabs() {
+  const fetchThem = () => { if (!left) for (const load of Object.values(chartTabs)) load().catch(() => { /* asked for again when the tab opens */ }); };
+  if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(fetchThem, { timeout: 4000 });
+  else setTimeout(fetchThem, 1500);
+}
+let left = false;
 
 const route = useRoute();
 const router = useRouter();
@@ -503,6 +520,7 @@ async function read(reads: Read[]) {
   const got = await others;
   await Promise.all((firstLoad ? EVERYTHING : reads).filter((_, i) => !got?.[i]).map(load => load()));
   detailsLoading.value = '';
+  if (firstLoad) fetchChartTabs();
 }
 function refresh() { return read(EVERYTHING); }
 
@@ -584,6 +602,7 @@ watch(headBox, el => {
 
 onMounted(() => {
   window.addEventListener('resize', fitChat);
+  chartTabs[tab.value]?.().catch(() => { /* the tab says so */ }); // the tab he opened the page on does not wait for the record
   refresh();
   activityStream.connect();
   // Safety net only; never while the tab is hidden.
@@ -592,6 +611,7 @@ onMounted(() => {
   window.addEventListener('keydown', onKey);
 });
 onBeforeUnmount(() => {
+  left = true;
   if (poll) clearInterval(poll);
   if (clock) clearInterval(clock);
   if (refreshTimer) clearTimeout(refreshTimer);

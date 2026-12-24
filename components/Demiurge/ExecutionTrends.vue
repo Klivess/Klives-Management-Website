@@ -43,11 +43,7 @@
 <script lang="ts">
 import Chart from 'chart.js/auto';
 import { dmxZoom } from '~/composables/useDemiurgeConsole';
-
-/** The chart colours of Analytics and Costs. Checked for colour blindness against the page background. */
-export const DCH = { main: '#8f80ff', good: '#2f9e73', bad: '#d9596c', quiet: '#6b7189', faint: '#444a60', page: '#0b0c11' };
-export interface DchLabels { full: string[]; short: string[] }
-export interface DchSet { label: string; values: (number | null)[]; color: string; dashed?: boolean; fill?: boolean }
+import { DCH, type DchLabels, type DchSet } from './chartColors';
 
 const SMALL = ['minute', '5minute', '15minute', 'hour'];
 /** The words under a chart, and the longer ones its tooltip shows. The server cuts time in UTC. */

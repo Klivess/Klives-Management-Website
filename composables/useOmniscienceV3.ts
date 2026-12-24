@@ -26,16 +26,25 @@ export interface OmniResource<T> {
     /** The last request failed but an earlier answer is still on screen. */
     stale: Ref<boolean>;
     refresh: () => Promise<void>;
+    /** False while a resource made with `when` has never been asked for. */
+    asked: () => boolean;
 }
+
+/** A timed read leaves an open request alone until it is this old: these reads have no time limit of their own, and one that hangs must not end the polling. */
+const POLL_GIVE_UP_MS = 60_000;
 
 /**
  * Loads one panel's data. A new request aborts the one before it, and leaving the page aborts
  * whatever is in flight, so a slow answer can never overwrite a newer one. A failed refresh
  * keeps the last good data on screen and marks it stale instead of blanking the panel.
+ * The timer and a return to the tab ask the same question again, so they wait for an open request
+ * instead of aborting it: a panel slower than its own timer would never fill.
+ * `when` holds the first read back until it is true (the tab that shows it is open); until then
+ * `loading` stays true, so the panel never says there is nothing before anyone asked.
  */
 export function useOmniResource<T>(
     load: (signal: AbortSignal) => Promise<T>,
-    options: { immediate?: boolean; pollMs?: number } = {},
+    options: { immediate?: boolean; pollMs?: number; when?: () => boolean } = {},
 ): OmniResource<T> {
     const data = shallowRef<T | null>(null);
     const error = ref<OmniApiError | null>(null);
@@ -45,11 +54,13 @@ export function useOmniResource<T>(
     const stale = computed(() => error.value !== null && data.value !== null);
     let controller: AbortController | null = null;
     let timer: ReturnType<typeof setInterval> | null = null;
+    let askedAt = 0;
 
     async function refresh() {
         controller?.abort();
         const mine = new AbortController();
         controller = mine;
+        askedAt = Date.now();
         refreshing.value = true;
         try {
             const value = await load(mine.signal);
@@ -69,12 +80,19 @@ export function useOmniResource<T>(
         }
     }
 
-    const onVisible = () => { if (!document.hidden && options.pollMs) void refresh(); };
+    const asked = () => askedAt > 0;
+    function poll() {
+        if (document.hidden || (options.when && !asked())) return;
+        if (controller && Date.now() - askedAt < POLL_GIVE_UP_MS) return;
+        void refresh();
+    }
+    const onVisible = () => { if (options.pollMs) poll(); };
 
     onMounted(() => {
-        if (options.immediate !== false) void refresh();
+        if (options.when) watch(options.when, open => { if (open && !asked()) void refresh(); }, { immediate: true });
+        else if (options.immediate !== false) void refresh();
         if (options.pollMs) {
-            timer = setInterval(() => { if (!document.hidden) void refresh(); }, options.pollMs);
+            timer = setInterval(poll, options.pollMs);
             document.addEventListener('visibilitychange', onVisible);
         }
     });
@@ -84,7 +102,7 @@ export function useOmniResource<T>(
         document.removeEventListener('visibilitychange', onVisible);
     });
 
-    return { data, error, loading, refreshing, loadedAt, stale, refresh };
+    return { data, error, loading, refreshing, loadedAt, stale, refresh, asked };
 }
 
 // ── keyset-paged lists ───────────────────────────────────────────────────────
@@ -93,11 +111,12 @@ export function useOmniResource<T>(
  * A list read page by page with the server's cursor (never an offset, so rows that arrive
  * while you read cannot shift or repeat). `reload` starts again from the newest page;
  * `loadMore` appends the next one. While only the first page is loaded the list can be
- * refreshed in the background without moving anything the reader has scrolled to.
+ * refreshed in the background without moving anything the reader has scrolled to. `when` holds
+ * the first page back until it is true, as for a single panel.
  */
 export function useOmniPaged<T, C>(
     fetchPage: (cursor: C | null, signal: AbortSignal) => Promise<{ items: T[]; nextCursor?: C | null }>,
-    options: { pollMs?: number } = {},
+    options: { pollMs?: number; when?: () => boolean } = {},
 ) {
     const items = shallowRef<T[]>([]);
     const error = ref<OmniApiError | null>(null);
@@ -109,8 +128,11 @@ export function useOmniPaged<T, C>(
     const hasMore = computed(() => next.value !== null && next.value !== undefined);
     let controller: AbortController | null = null;
     let timer: ReturnType<typeof setInterval> | null = null;
+    let wasAsked = false;
+    const asked = () => wasAsked;
 
     async function reload(quiet = false) {
+        wasAsked = true;
         controller?.abort();
         const mine = new AbortController();
         controller = mine;
@@ -153,10 +175,11 @@ export function useOmniPaged<T, C>(
     }
 
     onMounted(() => {
-        void reload();
+        if (options.when) watch(options.when, open => { if (open && !wasAsked) void reload(); }, { immediate: true });
+        else void reload();
         if (options.pollMs) {
             timer = setInterval(() => {
-                if (!document.hidden && pages.value <= 1 && !controller) void reload(true);
+                if (!document.hidden && pages.value <= 1 && !controller && (wasAsked || !options.when)) void reload(true);
             }, options.pollMs);
         }
     });
@@ -165,7 +188,7 @@ export function useOmniPaged<T, C>(
         if (timer) clearInterval(timer);
     });
 
-    return { items, error, loading, loadingMore, hasMore, pages, loadedAt, reload, loadMore };
+    return { items, error, loading, loadingMore, hasMore, pages, loadedAt, reload, loadMore, asked };
 }
 
 // ── engine status (shared by the shell and every page) ───────────────────────

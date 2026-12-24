@@ -213,8 +213,9 @@ const openedName = computed(() => {
 function unnamedPlace(kind: string): string { return kind === 'guild' ? 'A server with no name' : 'A chat with no name'; }
 const maxDay = computed(() => Math.max(1, ...(p.value?.days ?? []).map(d => d.messages)));
 
-const circles = useOmniResource(signal => omniGet<CommunitiesDto>('insights/communities', {}, signal));
-const map = useOmniResource(signal => omniGet<PeopleMapDto>('insights/map', { limit: 5000 }, signal));
+// Read when a tab that shows them first opens (the map also draws the circles); the map is the heaviest read here.
+const circles = useOmniResource(signal => omniGet<CommunitiesDto>('insights/communities', {}, signal), { when: () => filters.tab !== 'places' });
+const map = useOmniResource(signal => omniGet<PeopleMapDto>('insights/map', { limit: 5000 }, signal), { when: () => filters.tab !== 'places' && filters.tab !== 'circles' });
 
 async function rebuild() {
     await run('space-refresh', () => omniPost<InsightsRefreshDto>('insights/space/refresh', { scopeKind: filters.scopeKind, scopeId: filters.scopeId }),

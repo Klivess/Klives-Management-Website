@@ -220,15 +220,18 @@ useHead({ title: computed(() => `Omniscience · ${d.value?.displayName ?? 'Perso
 const { note: noteOpened } = useOmniRecent();
 watch(() => d.value?.displayName, name => { if (name) noteOpened(personId.value, name); }, { immediate: true });
 
-const brief = useOmniResource(signal => omniGet<PersonBriefDto>('briefs/person', { personId: personId.value }, signal));
+// These four are shown by the Overview tab alone: each is read when that tab first opens.
+const when = () => !(['knowledge', 'timeline', 'audit'] as string[]).includes(view.tab);
+const brief = useOmniResource(signal => omniGet<PersonBriefDto>('briefs/person', { personId: personId.value }, signal), { when });
 // "No brief yet" is an empty panel, not a failure.
 const briefError = computed(() => (brief.error.value?.status === 404 ? null : brief.error.value));
-const relationships = useOmniResource(signal => omniGet<PersonRelationshipsDto>('insights/person', { personId: personId.value, limit: 25 }, signal));
-const similar = useOmniResource(signal => omniGet<SimilarPeopleDto>('insights/similar', { personId: personId.value, limit: 10 }, signal));
-const links = useOmniResource(signal => omniGet<PersonLinksDto>('links/person', { personId: personId.value, days: 90, limit: 15 }, signal));
+const relationships = useOmniResource(signal => omniGet<PersonRelationshipsDto>('insights/person', { personId: personId.value, limit: 25 }, signal), { when });
+const similar = useOmniResource(signal => omniGet<SimilarPeopleDto>('insights/similar', { personId: personId.value, limit: 10 }, signal), { when });
+const links = useOmniResource(signal => omniGet<PersonLinksDto>('links/person', { personId: personId.value, days: 90, limit: 15 }, signal), { when });
 
 function refreshAll() {
-    void dossier.refresh(); void brief.refresh(); void relationships.refresh(); void similar.refresh(); void links.refresh();
+    void dossier.refresh();
+    for (const own of [brief, relationships, similar, links]) if (own.asked()) void own.refresh();
     knowledgeTab.value?.refresh(); timelineTab.value?.refresh(); auditTab.value?.refresh();
 }
 

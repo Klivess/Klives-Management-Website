@@ -648,3 +648,56 @@ test('a read the server is still working on is asked again until its answer is t
     expect(asks).toBe(3);
     await expect(page.getByText('could not load')).toHaveCount(0);
 });
+
+const reads = (state: Awaited<ReturnType<typeof mockV3>>, sub: string) => state.requests.filter(r => new URL(r.replace(/^[A-Z]+ /, ''), 'https://klive.dev').pathname === `${V3}/${sub}`).length;
+
+test('a tab that is not open is not read, and waits instead of saying there is nothing once it is', async ({ page }) => {
+    const state = await mockV3(page);
+    await loadPage(page, `${BASE}/communities`);
+    await expect(page.getByTestId('spaces-list').locator('li')).toHaveCount(2, BOOT);
+    expect(reads(state, 'insights/map') + reads(state, 'insights/communities')).toBe(0);
+
+    let release = () => {};
+    const held = new Promise<void>(resolve => { release = resolve; });
+    await page.route(/\/omniscience\/v3\/insights\/communities/, async route => { await held; await route.fallback(); });
+    await page.getByTestId('communities-tab-circles').click();
+    await expect(page.getByTestId('omni-skeleton')).toBeVisible();
+    await expect(page.getByText('No circles yet')).toHaveCount(0);
+    release();
+    await expect(page.getByTestId('circles')).toBeVisible();
+    expect(reads(state, 'insights/map')).toBe(0);
+    await page.getByTestId('communities-tab-map').click();
+    await expect.poll(() => reads(state, 'insights/map')).toBe(1);
+    // Back and forth: what was read stays.
+    await page.getByTestId('communities-tab-circles').click();
+    await page.getByTestId('communities-tab-map').click();
+    await page.waitForTimeout(300);
+    expect([reads(state, 'insights/map'), reads(state, 'insights/communities')]).toEqual([1, 1]);
+
+    const own = ['briefs/person', 'insights/person', 'insights/similar', 'links/person'];
+    await go(page, `${BASE}/people/person-a?tab=knowledge`);
+    await expect(page.getByTestId('person-name')).toContainText('Synthetic Ada', BOOT);
+    await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+    await page.waitForTimeout(500);
+    expect(own.map(sub => reads(state, sub))).toEqual([0, 0, 0, 0]);
+    await page.getByTestId('person-tab-overview').click();
+    await expect.poll(() => own.map(sub => reads(state, sub))).toEqual([1, 1, 1, 1]);
+    await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+    await expect.poll(() => own.map(sub => reads(state, sub))).toEqual([2, 2, 2, 2]);
+
+    await go(page, `${BASE}/review`);
+    await expect(page.getByTestId('review-list')).toBeVisible(BOOT);
+    expect(reads(state, 'knowledge/identity-links')).toBe(0);
+    await page.getByTestId('review-tab-links').click();
+    await expect.poll(() => reads(state, 'knowledge/identity-links')).toBe(1);
+
+    await go(page, `${BASE}/replicas/person-a`);
+    await expect(page.getByTestId('replica-tab-versions')).toBeVisible(BOOT);
+    await page.waitForTimeout(500);
+    expect([reads(state, 'replica/versions'), reads(state, 'replica/blind/results')]).toEqual([0, 0]);
+    await page.getByTestId('replica-tab-versions').click();
+    await expect(page.getByTestId('replica-versions')).toBeVisible();
+    await page.getByTestId('replica-tab-blind').click();
+    await expect.poll(() => reads(state, 'replica/blind/results')).toBe(1);
+    expect(reads(state, 'replica/versions')).toBe(1);
+});

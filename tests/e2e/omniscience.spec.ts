@@ -628,3 +628,32 @@ test('links to the first Omniscience land on the page that has the same thing no
     await page.goto('/omniscience-search?q=who%20likes%20tea');
     await expect(page.locator('#ask-q')).toHaveValue('who likes tea', BOOT);
 });
+
+test('a panel slower than its own timer fills, whatever the timer and returns to the tab ask meanwhile', async ({ page }) => {
+    await mockV3(page);
+    await page.clock.install({ time: NOW });
+    let asks = 0;
+    const aborted: string[] = [];
+    page.on('requestfailed', r => { if (/\/omniscience\/v3\/modules/.test(r.url())) aborted.push(r.failure()?.errorText ?? ''); });
+    let release = () => {};
+    let held = new Promise<void>(resolve => { release = resolve; });
+    await page.route(url => url.pathname === `${V3}/modules`, async route => { asks++; await held; await route.fallback().catch(() => undefined); });
+    await loadPage(page, `${BASE}/modules`);
+    await expect.poll(() => asks, BOOT).toBe(1);
+
+    await page.clock.runFor(32_000);
+    for (let i = 0; i < 3; i++) await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await page.waitForTimeout(300);
+    expect(asks).toBe(1);
+    expect(aborted).toEqual([]);
+
+    // One that hangs does not end the polling: after a minute it is replaced.
+    await page.clock.runFor(45_000);
+    await expect.poll(() => asks).toBe(2);
+    expect(aborted).toHaveLength(1);
+    release();
+    held = Promise.resolve();
+    await expect(page.getByTestId('omni-skeleton')).toHaveCount(0, BOOT);
+    await page.clock.runFor(16_000);
+    await expect.poll(() => asks).toBe(3);
+});

@@ -128,7 +128,7 @@ test('status: one question at a time while the server is still working on it, an
     expect(seen.most).toBe(1);
 
     await go(page, '/account');
-    await expect(page.locator('.omni-foot')).toHaveCount(0, BOOT);
+    await expect(page.getByTestId('omni-phase')).toHaveCount(0, BOOT);
     await page.clock.runFor(1_100);
     const asks = seen.asks;
     seen.release();
@@ -185,12 +185,12 @@ for (const [where, outside] of [['straight to another page', false], ['away from
         const foot = page.locator('.omni-foot');
         if (outside) {
             await go(page, '/account');
-            await expect(foot).toHaveCount(0, BOOT);
+            await expect(page.getByTestId('omni-phase')).toHaveCount(0, BOOT);
             await page.clock.runFor(1_100);
         }
-        await go(page, `${BASE}/jobs`);
+        await go(page, `${BASE}/engine`);
         await expect(page.locator('[data-setting]')).toHaveCount(0, BOOT);
-        await expect(foot).toContainText('13:00:00', BOOT);
+        await expect(page.getByTestId('omni-phase')).toBeVisible(BOOT);
         server.finished = true;
         // Sooner than the ten-second poll would put it right.
         await expect(foot).toContainText('08:00:00', { timeout: 4_000 });

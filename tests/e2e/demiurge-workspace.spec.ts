@@ -899,21 +899,22 @@ test('a live screen rests while nobody can see it, keeps its picture, and is bac
   await workspace(page);
   const { open, started } = await screens(page);
   await page.goto('/demiurge/storefront');
-  const picture = page.locator('.live-desktop img');
+  // A computer that sleeps shows its last picture too: one stream that ends with it.
+  const picture = page.locator('.dmpc__watch .live-desktop img');
   await expect(picture).toBeVisible({ timeout: 30_000 });
-  expect(open.size).toBe(1);
+  await expect.poll(() => [open.size, started()]).toEqual([1, 2]);
 
   // A quick look at another tab changes nothing.
   await hide(page, true);
   await page.waitForTimeout(1500);
   await hide(page, false);
   await page.waitForTimeout(5500);
-  expect([open.size, started()]).toEqual([1, 1]);
+  expect([open.size, started()]).toEqual([1, 2]);
 
   await hide(page, true);
   await expect.poll(() => open.size, { timeout: 8_000 }).toBe(0);
   await page.waitForTimeout(2500); // a stream that broke would be tried again by now
-  expect([open.size, started()]).toEqual([0, 1]);
+  expect([open.size, started()]).toEqual([0, 2]);
   await expect(picture).toBeVisible();
   await hide(page, false);
   await expect.poll(() => open.size, { timeout: 1_500 }).toBe(1);

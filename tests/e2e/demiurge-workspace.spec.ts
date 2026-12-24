@@ -880,3 +880,62 @@ test('Chart.js waits until the browser is idle, and the Results tab has it by th
   await page.getByRole('tab', { name: 'Results' }).click();
   await expect(page.locator('.dmx-ws-main').getByText('Revenue this week').first()).toBeVisible();
 });
+
+// ── live screens ──
+/** Counts the open screen streams by frame rate; each sends one picture when it opens. */
+async function screens(page: Page) {
+  const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  const open = new Set<any>();
+  let started = 0;
+  await page.routeWebSocket(/^wss:\/\/klive\.dev\/demiurge\/containers\/screen\/stream/, ws => {
+    started++; open.add(ws); ws.onClose(() => open.delete(ws));
+    ws.send(PIXEL);
+  });
+  return { open, started: () => started };
+}
+
+test('a live screen rests while nobody can see it, keeps its picture, and is back at once', async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await workspace(page);
+  const { open, started } = await screens(page);
+  await page.goto('/demiurge/storefront');
+  const picture = page.locator('.live-desktop img');
+  await expect(picture).toBeVisible({ timeout: 30_000 });
+  expect(open.size).toBe(1);
+
+  // A quick look at another tab changes nothing.
+  await hide(page, true);
+  await page.waitForTimeout(1500);
+  await hide(page, false);
+  await page.waitForTimeout(5500);
+  expect([open.size, started()]).toEqual([1, 1]);
+
+  await hide(page, true);
+  await expect.poll(() => open.size, { timeout: 8_000 }).toBe(0);
+  await page.waitForTimeout(2500); // a stream that broke would be tried again by now
+  expect([open.size, started()]).toEqual([0, 1]);
+  await expect(picture).toBeVisible();
+  await hide(page, false);
+  await expect.poll(() => open.size, { timeout: 1_500 }).toBe(1);
+
+  // Scrolled well out of the window, and back.
+  await page.evaluate(() => { document.querySelector<HTMLElement>('.dmx-ws-main')!.style.paddingBottom = '3000px'; window.scrollTo(0, 2800); });
+  await expect.poll(() => open.size, { timeout: 8_000 }).toBe(0);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect.poll(() => open.size, { timeout: 1_500 }).toBe(1);
+});
+
+test('somebody who controls a computer keeps it when the tab is hidden', async ({ page }) => {
+  await workspace(page);
+  const { open, started } = await screens(page);
+  await page.goto('/demiurge/storefront?tab=computers');
+  await page.getByRole('button', { name: 'Take control of' }).first().click({ timeout: 30_000 });
+  await expect(page.getByRole('dialog', { name: /^Control / })).toBeVisible();
+  await expect.poll(() => open.size).toBe(2);
+  const mine = [...open].at(-1), before = started();
+  await hide(page, true);
+  await expect.poll(() => open.size, { timeout: 8_000 }).toBe(1);
+  await page.waitForTimeout(2500);
+  expect([...open]).toEqual([mine]);
+  expect(started()).toBe(before);
+});

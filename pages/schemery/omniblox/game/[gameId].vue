@@ -12,7 +12,7 @@
       <!-- ── who it is and what it is doing ── -->
       <section class="obx-card obx-gamehead" :data-stage="game?.Stage ?? summary?.Stage" aria-label="Game" data-testid="obx-gamehead">
         <div class="obx-gamehead__art">
-          <ObxImg v-if="summary?.HasIcon" :path="bloxMediaPath(gameId, 'icon.png', game?.UpdatedUtc)" :alt="`${title} icon`" fallback="" eager />
+          <ObxImg v-if="summary?.HasIcon" :path="bloxIconPath(summary)" :alt="`${title} icon`" fallback="" eager />
           <template v-else>{{ obxInitials(title) }}</template>
         </div>
         <div class="obx-gamehead__text">
@@ -103,7 +103,7 @@
             <ObxTabOverview v-if="tab === 'overview'" :game="game" :now="now" :approvals="detail.Approvals?.History" @tab="id => setTab(id as TabId)" />
             <ObxTabWorld v-else-if="tab === 'world'" :game="game" :playable="detail.Playtest.Playable" :now="now" @play="setPlay(true)" />
             <ObxTabTests v-else-if="tab === 'tests'" :game="game" :engine-available="detail.EngineAvailable" :local-engine="detail.LocalEngine ?? false" :can-act="canAct" :now="now" @changed="load" />
-            <ObxTabStore v-else-if="tab === 'store'" :game="game" :media="detail.Media" :now="now" />
+            <ObxTabStore v-else-if="tab === 'store'" :game="game" :media="detail.Media" :versions="detail.MediaVersions" :now="now" />
             <ObxTabNumbers v-else-if="tab === 'numbers'" :game="game" :now="now" />
             <ObxTabBrain v-else-if="tab === 'brain'" :game="game" :cycle-logs="detail.CycleLogs" :now="now" />
             <ObxTabFiles v-else-if="tab === 'files'" :game-id="gameId" :revision="game.Build.Revision" />
@@ -139,7 +139,7 @@ import { useRoute } from 'vue-router';
 import { useLinkQuery } from '~/composables/useLinkQuery';
 import { useAccess } from '~/composables/useAccess';
 import { usePoll } from '~/composables/useOmniTumblr';
-import { bloxGet, bloxMediaPath, bloxPost, bloxRobloxGameUrl, useBloxOverview, type BloxEvent, type BloxGameDetail } from '~/composables/useOmniBlox';
+import { bloxGet, bloxIconPath, bloxPost, bloxRobloxGameUrl, useBloxOverview, type BloxEvent, type BloxGameDetail } from '~/composables/useOmniBlox';
 import { obxConfirm, obxToast } from '~/composables/useObxConsole';
 import {
   obxAgo, obxDate, obxInbox, obxInitials, obxReached, obxSpan, obxStageWord, obxUnplayable, type ObxCommand, type ObxTone,

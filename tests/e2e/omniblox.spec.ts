@@ -1202,6 +1202,57 @@ test('asset library: after a search the new pictures come first, from the top, a
     expect(most).toBeLessThanOrEqual(4);
 });
 
+test('a game being worked on keeps its icon and store art; one made again is fetched again', async ({ page }) => {
+    await page.setViewportSize({ width: 1600, height: 1000 }); // the rail shows its icons
+    let steps = 0, icon: string | undefined = 'a1', trailer = 't1';
+    const moved = () => new Date(new Date(meta.NowUtc).getTime() + ++steps * 1000).toISOString();
+    const state = await mockApi(page, {
+        patchGame: (_id, detail) => {
+            detail.Game.UpdatedUtc = detail.Summary.UpdatedUtc = moved();
+            detail.Summary.IconVersion = icon;
+            detail.Media = [...new Set([...detail.Media, 'trailer.mp4'])];
+            detail.MediaVersions = icon && { 'icon.png': icon, 'thumb1.png': 'b1', 'trailer.mp4': trailer };
+        },
+    });
+    const card = state.overview.Games.find((g: any) => g.GameId === meta.Live);
+    card.IconVersion = icon;
+    const asked: string[] = [];
+    page.on('request', request => {
+        const url = new URL(request.url());
+        if (request.method() === 'GET' && url.pathname === '/omniblox/game/media') asked.push(`${url.searchParams.get('file')} ${url.searchParams.get('v')}`);
+    });
+    const again = async () => {
+        card.UpdatedUtc = moved();
+        const read = page.waitForResponse(r => r.url().includes('/omniblox/overview') && r.request().method() === 'GET');
+        await page.getByTestId('obx-live').click();
+        await read;
+        await page.waitForTimeout(400);
+    };
+    await page.goto('/schemery/omniblox');
+    await expect(page.getByTestId(`rail-game-${meta.Live}`).locator('img')).toBeVisible(BOOT);
+    await again();
+    await again();
+    expect(asked).toEqual(['icon.png a1']);
+
+    // Its page: the same icon, and the art of the open Store tab once.
+    await page.getByTestId(`rail-game-${meta.Live}`).click();
+    await expect(page.getByTestId('obx-gamehead').locator('img')).toBeVisible();
+    await page.getByTestId('tab-store').click();
+    await expect.poll(() => asked.length).toBe(3);
+    await again();
+    expect([...asked].sort()).toEqual(['icon.png a1', 'thumb1.png b1', 'trailer.mp4 t1']);
+
+    icon = card.IconVersion = 'a2';
+    trailer = 't2';
+    await again();
+    await expect.poll(() => asked.slice(3).sort()).toEqual(['icon.png a2', 'trailer.mp4 t2']);
+
+    // A server from before the versions: the game's last change stands in.
+    icon = card.IconVersion = undefined;
+    await again();
+    await expect.poll(() => asked.some(a => a === `icon.png ${card.UpdatedUtc}`)).toBe(true);
+});
+
 test('playbook: lessons and filters', async ({ page }) => {
     await mockApi(page);
     await page.setViewportSize({ width: 1400, height: 1000 });

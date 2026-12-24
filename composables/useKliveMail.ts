@@ -165,8 +165,8 @@ export function useKliveMail() {
   let fastInFlight = false;
   let listGeneration = 0;
 
-  /** The 15 s tier: summary, the open list's first page and the latest codes, in one request. */
-  async function refresh(): Promise<void> {
+  /** The 15 s tier: summary, the open list's first page and the latest codes, in one request. `list: false` while loadList() reads that page itself. */
+  async function refresh(options: { list?: boolean } = {}): Promise<void> {
     if (fastInFlight || (!allowed.value.summary && !allowed.value.read)) return;
     fastInFlight = true;
     const generation = listGeneration;
@@ -174,7 +174,7 @@ export function useKliveMail() {
       const paths: string[] = [];
       if (allowed.value.summary) paths.push('/klivemail/mailboxes');
       // The first page only while Klives has not paged further, so his place in a long list holds.
-      const listNow = allowed.value.read && page.value === 1 ? currentListPath(1) : null;
+      const listNow = options.list !== false && allowed.value.read && page.value === 1 ? currentListPath(1) : null;
       if (listNow) paths.push(listNow);
       const wantCodes = allowed.value.read && features.value.codes !== false && !selectedId.value;
       if (wantCodes && listNow !== CODES_PATH) paths.push(CODES_PATH);
@@ -605,6 +605,8 @@ export function useKliveMail() {
 
   let pollTimer: number | null = null;
   let clockTimer: number | null = null;
+  /** The page was left: what start() still waits for must not begin anything nobody would stop. */
+  let gone = false;
 
   function schedule() {
     if (pollTimer != null) window.clearInterval(pollTimer);
@@ -637,14 +639,17 @@ export function useKliveMail() {
     document.addEventListener('visibilitychange', onVisibility);
     clockTimer = window.setInterval(() => { now.value = Date.now(); }, 30_000);
     await access.ensureLoaded(); // permissions decide what is asked for
+    if (gone) return;
     if (initial.view) view.value = { ...view.value, ...initial.view };
-    await Promise.all([loadList(), refresh()]);
+    await Promise.all([loadList(), refresh({ list: false })]);
+    if (gone) return;
     if (initial.open) void open(initial.open);
     void loadAccounts();
     schedule();
   }
 
   onBeforeUnmount(() => {
+    gone = true;
     if (pollTimer != null) window.clearInterval(pollTimer);
     if (clockTimer != null) window.clearInterval(clockTimer);
     document.removeEventListener('visibilitychange', onVisibility);

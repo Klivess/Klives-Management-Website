@@ -436,3 +436,43 @@ test('a real call between two browsers', async ({ browser }) => {
     await klivesContext.close();
     await samContext.close();
 });
+
+test('leaving the lobby or a room before the first answer opens no socket and no call', async ({ page, context }) => {
+    await signIn(context);
+    await mockApi(page, 'klives');
+    let sockets = 0;
+    await page.routeWebSocket(/klive\.dev/, ws => ws.close({ code: 1000 }));
+    await page.routeWebSocket(/\/klivechat\/lobby/, ws => { sockets++; ws.onMessage(() => undefined); });
+    await page.routeWebSocket(/\/KMProfiles\/SessionWatch/, ws => {
+        ws.send(JSON.stringify({ type: 'session-state', state: 'SessionActive' }));
+        ws.onMessage(() => undefined);
+    });
+    await gotoReady(page, '/klivechat', '.ot-top');
+    await expect.poll(() => sockets).toBe(1);
+    const go = (page: Page, path: string) => page.evaluate(to => (document.querySelector('#__nuxt') as any).__vue_app__.$nuxt.$router.push(to), path);
+    await go(page, '/schemes');
+    await expect(page).toHaveURL(/\/schemes/, BOOT);
+
+    let asked = 0;
+    let release = () => {};
+    const held = new Promise<void>(resolve => { release = resolve; });
+    await page.route(/klive\.dev\/klivechat\/me/, async route => {
+        if (route.request().method() === 'GET') { asked++; await held; }
+        await route.fallback();
+    });
+    await page.evaluate(() => {
+        const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+        (window as any).__micAsks = 0;
+        navigator.mediaDevices.getUserMedia = constraints => { (window as any).__micAsks++; return real(constraints); };
+    });
+    await go(page, '/klivechat');
+    await expect.poll(() => asked, BOOT).toBe(1);
+    await go(page, `/shared/klivechat/${ROOM_ID}`);
+    await expect.poll(() => asked, BOOT).toBe(2);
+    await go(page, '/schemes');
+    await expect(page).toHaveURL(/\/schemes/, BOOT);
+    release();
+    await page.waitForTimeout(800);
+    expect(sockets).toBe(1);
+    expect(await page.evaluate(() => (window as any).__micAsks)).toBe(0);
+});

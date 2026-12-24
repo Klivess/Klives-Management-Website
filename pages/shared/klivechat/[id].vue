@@ -428,6 +428,7 @@ function onBlur() {
 }
 
 let clockTimer: ReturnType<typeof setInterval> | null = null;
+let gone = false;
 
 onMounted(async () => {
     clockTimer = setInterval(() => { now.value = Date.now(); }, 500);
@@ -440,6 +441,7 @@ onMounted(async () => {
         fetchMe(),
         fetchRoom(roomId).catch(() => undefined), // unreachable: let the socket decide
     ]);
+    if (gone) return; // left before the answers: a call made now would never be ended
     me.value = profile;
     if (summary === null) {
         notFound.value = true;
@@ -455,10 +457,11 @@ onMounted(async () => {
     booting.value = false;
     await instance.prepare();
     // From the lobby the click to get here was the gesture audio needs: go straight in.
-    if (autoJoin && profile) await instance.join();
+    if (autoJoin && profile && !gone) await instance.join();
 });
 
 onBeforeUnmount(() => {
+    gone = true;
     if (clockTimer) clearInterval(clockTimer);
     if (previewTimer) clearTimeout(previewTimer);
     window.removeEventListener('keydown', onKeyDown);

@@ -129,3 +129,34 @@ test('the timeline speaks plainly, and an event opens from a click or its menu',
   await item(page, 'Show everything').click();
   await expect(mark).toHaveCount(1);
 });
+
+test('pointing at the timeline leaves its marks alone, and a mark still opens its own event after panning', async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await open(page, 'timeline');
+  const mark = page.locator('.tl-mark[data-type="approval-requested"]'), board = page.locator('.tl-canvas-wrap');
+  await expect(mark).toBeVisible({ timeout: 30_000 });
+  const box = (await board.boundingBox())!, before = (await mark.boundingBox())!;
+  const y = box.y + box.height - 8; // under the lanes, where no mark is
+  await page.mouse.move(box.x + 300, y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 360, y, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(async () => Math.round((await mark.boundingBox())!.x - before.x)).toBeGreaterThan(40); // panned, and no longer following
+
+  // The dev build of Vue keeps an element's last drawing on it: a new one means the mark was drawn again.
+  await page.evaluate(() => document.querySelectorAll<any>('.tl-mark').forEach(m => { m.__drawn = m.__vnode; }));
+  for (let i = 0; i < 20; i++) await page.mouse.move(box.x + 100 + i * 9, y);
+  const hair = page.locator('.tl-svg .hair');
+  await expect.poll(async () => Math.abs((await hair.boundingBox())!.x - (box.x + 271))).toBeLessThan(3);
+  await expect(page.locator('.tl-say')).toContainText(/\d\d:\d\d:\d\d/);
+  expect(await page.evaluate(() => [...document.querySelectorAll<any>('.tl-mark')].filter(m => !m.__drawn || m.__drawn !== m.__vnode).length)).toBe(0);
+  await page.mouse.move(box.x + 100, box.y - 40);
+  await expect(hair).toHaveCount(0);
+
+  await mark.click();
+  await expect(page.getByRole('dialog', { name: /Asked for your approval/ })).toContainText('Refund a buyer $14.50');
+  await page.keyboard.press('Escape');
+  await page.locator('.tl-mark[data-type="wake-failed"]').click({ button: 'right' });
+  await item(page, 'Show details').click();
+  await expect(page.getByRole('dialog')).toContainText('The shop page did not answer for two minutes');
+});

@@ -101,7 +101,7 @@
               <span class="tmb-kpi__label"><TumblrIcon name="play" />Up next</span>
               <div v-if="upNext.length" class="tmb-upnext">
                 <button v-for="p in upNext" :key="p.PostId" :title="tmbCaption(p)" @click="openPost(p.PostId)">
-                  <TumblrThumb :path="tmbThumb(p)" :kind="p.Kind" size="xs" />
+                  <TumblrThumb eager :path="tmbThumb(p)" :kind="p.Kind" size="xs" />
                   <span class="tmb-truncate"><b>@{{ p.BlogName }}</b> <span class="tmb-dim">{{ tmbCaption(p) }}</span></span>
                   <span :class="isOverdue(p) ? 'tmb-neg' : 'tmb-dim'" style="white-space: nowrap; font-size: 11px">{{ isOverdue(p) ? 'due' : fmtRelative(tmbDueUtc(p), now).replace('in ', '') }}</span>
                 </button>

@@ -1,4 +1,4 @@
-import { computed, onBeforeUnmount, onMounted } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import Swal from 'sweetalert2';
 import { useCookie, useState } from '#imports';
 import { KliveAPIUrl, RequestGETFromKliveAPI, RequestPOSTFromKliveAPI, AuthorizationHeaderValue, ReportXhrAccess } from '~/scripts/APIInterface';
@@ -543,8 +543,11 @@ const MEDIA_CACHE_LIMIT = 240;
 const mediaAbandoned = new WeakSet<Promise<MediaResult>>();
 /** How often a picture the server is still making (202 "pending") is asked for before that is what is said. */
 const MEDIA_PENDING_ASKS = 20;
-/** Requests open at a time for the pictures of {@link loadMediaInTurn}, and how many of them may ask again for one still being made. */
-const MEDIA_AT_ONCE = 6;
+/**
+ * Requests open at a time for the pictures of {@link loadMediaInTurn}, and how many of them may ask again for one still
+ * being made. A browser opens six connections to the server at most: the other two are for what is clicked meanwhile.
+ */
+const MEDIA_AT_ONCE = 4;
 const MEDIA_AGAIN_AT_ONCE = 3;
 
 /** The wait a "pending" answer asks for, in ms; null for any other answer (a picture, or an error). */
@@ -583,11 +586,12 @@ export function loadMedia(path: string, signal?: AbortSignal): Promise<MediaResu
 
 function startMedia(path: string, signal: AbortSignal | undefined, inTurn: boolean): Promise<MediaResult> {
     const cached = mediaCache.get(path);
+    if (cached && !inTurn) mediaLine.find(place => place.path === path)?.start(); // wanted now: no longer in turn
     if (cached) return cached.then(media => (!media.url && mediaAbandoned.has(cached) && !signal?.aborted ? startMedia(path, signal, inTurn) : media));
     const promise = (async (): Promise<MediaResult> => {
         try {
             for (let asked = 1; ; asked++) {
-                const done = inTurn ? await mediaTurn(asked > 1, signal) : null;
+                const done = inTurn ? await mediaTurn(path, asked > 1, signal) : null;
                 if (inTurn && !done) return { url: null, error: null, status: 0 };
                 let wait: number | null;
                 try {
@@ -626,16 +630,19 @@ function startMedia(path: string, signal: AbortSignal | undefined, inTurn: boole
 
 let mediaOpen = 0;
 let mediaOpenAgain = 0;
-const mediaLine: { again: boolean; start: () => void }[] = [];
+const mediaLine: { path: string; again: boolean; start: () => void }[] = [];
 
 /** Waits for a place among the open requests; the answer gives it back. Null when `signal` gave up first. */
-function mediaTurn(again: boolean, signal?: AbortSignal): Promise<(() => void) | null> {
+function mediaTurn(path: string, again: boolean, signal?: AbortSignal): Promise<(() => void) | null> {
     return new Promise(resolve => {
         if (signal?.aborted) return resolve(null);
-        const gone = () => { mediaLine.splice(mediaLine.indexOf(place), 1); resolve(null); };
+        const leave = () => { mediaLine.splice(mediaLine.indexOf(place), 1); };
+        const gone = () => { leave(); resolve(null); };
         const place = {
+            path,
             again,
             start() {
+                leave();
                 signal?.removeEventListener('abort', gone);
                 mediaOpen++;
                 if (again) mediaOpenAgain++;
@@ -658,7 +665,7 @@ function nextMediaTurns() {
         let at = mediaLine.findIndex(place => !place.again);
         if (at < 0 && mediaOpenAgain < MEDIA_AGAIN_AT_ONCE) at = 0;
         if (at < 0) return;
-        mediaLine.splice(at, 1)[0]!.start();
+        mediaLine[at]!.start();
     }
 }
 
@@ -669,6 +676,64 @@ function nextMediaTurns() {
  */
 export function loadMediaInTurn(path: string, signal?: AbortSignal): Promise<MediaResult> {
     return startMedia(path, signal, true);
+}
+
+/**
+ * The picture of a thumbnail: asked for once `root` is near the screen, a few at a time, and given up when it goes away or
+ * shows something else. A list of 200 posts used to ask for all of its pictures at once, and everything else waited behind
+ * them. `eager` asks at once and out of turn. A new version of the same picture (`v`) leaves the old one up until it arrives.
+ */
+export function useThumbPicture(path: () => string | null | undefined, eager: () => boolean) {
+    const root = ref<HTMLElement | null>(null);
+    const url = ref<string | null>(null);
+    let near = false;
+    let asked: string | null = null;
+    let giveUp: AbortController | null = null;
+    let observer: IntersectionObserver | null = null;
+
+    async function load() {
+        const wanted = path();
+        if (!wanted || wanted === asked || !(near || eager())) return;
+        asked = wanted;
+        const mine = giveUp = new AbortController();
+        const media = await (eager() ? loadMedia : loadMediaInTurn)(wanted, mine.signal);
+        if (giveUp !== mine) return;
+        giveUp = null;
+        // A failure is no reason to take down the version before; "there is none" is.
+        if (media.url || media.status === 404) url.value = media.url;
+    }
+
+    function stop() {
+        giveUp?.abort();
+        giveUp = null;
+        asked = null;
+    }
+
+    const withoutVersion = (value: string | null | undefined) => value?.replace(/&v=[^&]*/, '');
+
+    watch(path, (now, before) => {
+        stop();
+        if (withoutVersion(now) !== withoutVersion(before)) url.value = null;
+        void load();
+    });
+
+    onMounted(() => {
+        if (typeof IntersectionObserver === 'undefined') near = true;
+        else if (root.value) {
+            observer = new IntersectionObserver(entries => {
+                near = entries[entries.length - 1]!.isIntersecting;
+                void load();
+            }, { rootMargin: '240px' });
+            observer.observe(root.value);
+        }
+        void load();
+    });
+    onBeforeUnmount(() => {
+        observer?.disconnect();
+        stop();
+    });
+
+    return { root, url };
 }
 
 export function forgetMedia(prefix: string) {

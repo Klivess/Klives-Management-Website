@@ -202,6 +202,60 @@ test.describe('OmniTumblr console', () => {
     expect(api.directGets.filter(g => g.startsWith('/omnitumblr/media')).every(g => !g.includes('&v='))).toBe(true);
   });
 
+  test('a long list asks for the pictures near the screen only, four at a time, but at once for the post that is opened', async ({ page }) => {
+    await page.setViewportSize({ width: 1400, height: 900 });
+    const api = await openTumblr(page);
+    const model = api.state.posts.find(p => p.PostId === 'p-pub1')!;
+    api.state.posts.push(...Array.from({ length: 120 }, (_, i) => ({ ...model, PostId: `p-old${i}`, MediaVersion: `v-old${i}`, PublishedUtc: new Date(Date.now() - (i + 30) * 86_400_000).toISOString() as any })));
+    const asked: string[] = [];
+    let go = () => {};
+    const gate = new Promise<void>(resolve => { go = resolve; });
+    await page.route('https://klive.dev/omnitumblr/media**', async route => {
+      if (route.request().method() !== 'GET') return route.fallback();
+      const id = new URL(route.request().url()).searchParams.get('postId')!;
+      asked.push(id);
+      if (!id.startsWith('p-old')) return route.fallback();
+      await gate;
+      return route.fallback();
+    });
+    await page.getByTestId('tab-published').click();
+    await page.getByTestId('tmb-refresh').click();
+    const row = (i: number) => page.getByTestId(`history-p-old${i}`);
+    await expect(row(119)).toBeAttached();
+    await page.getByTestId('tab-published').scrollIntoViewIfNeeded();
+    await row(0).scrollIntoViewIfNeeded();
+    await page.waitForTimeout(800);
+    expect(asked.filter(id => id.startsWith('p-old'))).toHaveLength(4);
+    const waiting = [0, 1, 2, 3, 4].find(i => !asked.includes(`p-old${i}`))!;
+    await row(waiting).click();
+    await expect(page.getByTestId('tmb-post-sheet')).toBeVisible();
+    await expect.poll(() => asked.includes(`p-old${waiting}`)).toBe(true);
+    expect(asked.filter(id => id.startsWith('p-old'))).toHaveLength(5);
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('tmb-post-sheet')).toHaveCount(0);
+    go();
+    await expect(row(0).locator('img')).toBeVisible();
+    await page.waitForTimeout(1_000);
+    const first = asked.filter(id => id.startsWith('p-old'));
+    expect(first.length).toBeLessThan(40);
+    expect(new Set(first).size).toBe(first.length);
+    await row(119).scrollIntoViewIfNeeded();
+    await expect(row(119).locator('img')).toBeVisible();
+
+    // A new version of a picture on the screen: the old one stays up until the new one is there.
+    let release = () => {};
+    const held = new Promise<void>(resolve => { release = resolve; });
+    await page.route(/omnitumblr\/media.*v=v-again/, async route => { if (route.request().method() === 'GET') await held; return route.fallback(); });
+    const before = await row(119).locator('img').getAttribute('src');
+    (api.state.posts.find(p => p.PostId === 'p-old119') as any).MediaVersion = 'v-again';
+    const again = page.waitForRequest(/omnitumblr\/media.*v=v-again/);
+    await page.getByTestId('tmb-refresh').click();
+    await again;
+    expect(await row(119).locator('img').getAttribute('src')).toBe(before);
+    release();
+    await expect.poll(() => row(119).locator('img').getAttribute('src')).not.toBe(before);
+  });
+
   test('nothing is read while the tab is hidden, and it catches up when shown', async ({ page }) => {
     await page.setViewportSize({ width: 1400, height: 900 });
     const api = await openTumblr(page);

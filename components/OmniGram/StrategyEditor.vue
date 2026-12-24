@@ -281,7 +281,7 @@
                 </div>
                 <p v-if="previewError" class="neg small">{{ previewError }}</p>
                 <div v-if="previewResult" class="previewcard">
-                    <OmniTumblrThumb size="md" :kind="previewResult.Content.Kind" :path="contentThumbPath(accountId, previewResult.Content.Key)" />
+                    <OmniTumblrThumb eager size="md" :kind="previewResult.Content.Kind" :path="contentThumbPath(accountId, previewResult.Content.Key)" />
                     <div class="previewtext">
                         <p class="cap">{{ previewResult.ComposedCaption || previewResult.Caption }}</p>
                         <p v-if="previewResult.FirstComment" class="muted small">First comment: {{ previewResult.FirstComment }}</p>

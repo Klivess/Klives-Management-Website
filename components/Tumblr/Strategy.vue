@@ -205,7 +205,7 @@
           </div>
           <p v-if="previewError" class="tmb-error">{{ previewError }}</p>
           <div v-if="previewResult" class="tmb-panel" style="display: flex; gap: 12px; background: var(--tmb-surface-2)">
-            <TumblrThumb size="md" :kind="previewResult.Content.Kind" :path="contentThumbPath(blogId, previewResult.Content.Key)" />
+            <TumblrThumb eager size="md" :kind="previewResult.Content.Kind" :path="contentThumbPath(blogId, previewResult.Content.Key)" />
             <div style="min-width: 0; display: grid; gap: 4px; align-content: start">
               <p style="font-size: 15px">{{ previewResult.Caption }}</p>
               <p class="tmb-row__tags"><span v-for="t in previewResult.Tags" :key="t" class="tmb-tag">#{{ t }}</span></p>

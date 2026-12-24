@@ -1,6 +1,6 @@
 <template>
     <!-- Stored attachments sit behind auth, which an <img src> cannot send: they load as blobs. -->
-    <span class="omni-media" :class="[state, { contain }]" :style="ratio ? { aspectRatio: ratio } : undefined">
+    <span ref="root" class="omni-media" :class="[state, { contain }]" :style="ratio ? { aspectRatio: ratio } : undefined">
         <img v-if="url" :src="url" :alt="alt" draggable="false" @error="onError" />
         <span v-else class="ph">{{ state === 'loading' ? '…' : late ? 'Still being prepared' : fallback }}</span>
     </span>
@@ -14,8 +14,8 @@ import { omniMediaPath } from '~/scripts/omniscience/api';
 /**
  * One stored attachment, as its thumbnail or the file itself. A file that is not stored (not
  * downloaded yet, expired at the source, not an image) says so instead of showing a broken image.
- * One the server is still making is asked for again until it is there. Thumbnails are asked for six at a time;
- * the file itself, opened by hand, does not wait behind them.
+ * One the server is still making is asked for again until it is there. Thumbnails are asked for once they are near
+ * the screen, four at a time; the file itself, opened by hand, waits for neither.
  */
 const props = withDefaults(defineProps<{
     attachmentId: string | null;
@@ -28,12 +28,15 @@ const props = withDefaults(defineProps<{
     contain?: boolean;
 }>(), { full: false, alt: '', fallback: 'No image stored', contain: false });
 
+const root = ref<HTMLElement | null>(null);
 const url = ref<string | null>(null);
 const state = ref<'loading' | 'ready' | 'missing'>('loading');
 /** The server never finished making it while this was waiting: not the same as having none. */
 const late = ref(false);
 let request = 0;
 let giveUp: AbortController | null = null;
+let near = false;
+let observer: IntersectionObserver | null = null;
 
 async function load() {
     const mine = ++request;
@@ -62,9 +65,18 @@ function onError() {
     state.value = 'missing';
 }
 
-watch(() => [props.attachmentId, props.full], load);
-onMounted(load);
-onBeforeUnmount(() => { request++; giveUp?.abort(); });
+watch(() => [props.attachmentId, props.full], () => { if (near || props.full) return load(); });
+onMounted(() => {
+    if (props.full || !root.value || typeof IntersectionObserver === 'undefined') { near = true; return load(); }
+    observer = new IntersectionObserver(entries => {
+        if (!entries.some(entry => entry.isIntersecting)) return;
+        near = true;
+        observer?.disconnect();
+        void load();
+    }, { rootMargin: '400px' });
+    observer.observe(root.value);
+});
+onBeforeUnmount(() => { observer?.disconnect(); request++; giveUp?.abort(); });
 </script>
 
 <style scoped>

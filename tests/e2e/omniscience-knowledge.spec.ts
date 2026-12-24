@@ -641,16 +641,16 @@ async function searchFinds(page: Page, count: number) {
     });
 }
 
-test('images: pictures still being made keep no ready one waiting, and four are asked for at a time', async ({ page }) => {
+test('images: pictures still being made keep no ready one waiting, and twelve are asked for at a time', async ({ page }) => {
     await mockV3(page);
     await page.setViewportSize({ width: 1600, height: 1000 }); // all of them near the screen
-    await searchFinds(page, 14);
+    await searchFinds(page, 22);
     let made = false, open = 0, most = 0;
     const slow = new Set<string>();
     await page.route(/\/omniscience\/v3\/media\/thumb/, async route => {
         if (route.request().method() !== 'GET') return route.fallback();
         const id = new URL(route.request().url()).searchParams.get('attachment')!;
-        if (slow.size < 4) slow.add(id); // the first four, as many as are asked for at once
+        if (slow.size < 12) slow.add(id); // the first twelve, as many as are asked for at once
         most = Math.max(most, ++open);
         await new Promise(resolve => setTimeout(resolve, 100));
         open--;
@@ -661,12 +661,12 @@ test('images: pictures still being made keep no ready one waiting, and four are 
     await page.getByTestId('image-query').fill('ada');
     await page.getByRole('button', { name: 'Search' }).click();
     const results = page.getByTestId('image-results').locator('> li');
-    await expect(results).toHaveCount(14, BOOT);
+    await expect(results).toHaveCount(22, BOOT);
     await expect(results.locator('img')).toHaveCount(10);
-    await expect(results.getByText('…', { exact: true })).toHaveCount(4);
+    await expect(results.getByText('…', { exact: true })).toHaveCount(12);
     made = true;
-    await expect(results.locator('img')).toHaveCount(14);
-    expect(most).toBe(4);
+    await expect(results.locator('img')).toHaveCount(22);
+    expect(most).toBe(12);
 });
 
 test('images: only the pictures near the screen are asked for, the others once scrolled to', async ({ page }) => {
@@ -684,7 +684,7 @@ test('images: only the pictures near the screen are asked for, the others once s
     await expect(results).toHaveCount(60, BOOT);
     await expect(results.first().locator('img')).toBeVisible();
     await page.waitForTimeout(1_000);
-    expect(asked.size).toBeGreaterThan(4);
+    expect(asked.size).toBeGreaterThan(12);
     expect(asked.size).toBeLessThan(40);
     expect(asked.has('ada-60')).toBe(false);
     await results.last().scrollIntoViewIfNeeded();
@@ -693,7 +693,8 @@ test('images: only the pictures near the screen are asked for, the others once s
 
 test('images: a new search does not wait for the pictures of the one before', async ({ page }) => {
     await mockV3(page);
-    await searchFinds(page, 8);
+    await page.setViewportSize({ width: 1600, height: 1000 });
+    await searchFinds(page, 16);
     let release = () => {};
     const held = new Promise<void>(resolve => { release = resolve; });
     const asked = new Set<string>();
@@ -712,12 +713,12 @@ test('images: a new search does not wait for the pictures of the one before', as
     };
     const results = page.getByTestId('image-results').locator('> li');
     await search('ada');
-    await expect(results).toHaveCount(8, BOOT);
-    await expect.poll(() => asked.size).toBe(4);
+    await expect(results).toHaveCount(16, BOOT);
+    await expect.poll(() => asked.size).toBe(12);
     await search('bo');
-    await expect(results.locator('img')).toHaveCount(8);
+    await expect(results.locator('img')).toHaveCount(16);
     // The four that were still in line left it.
-    expect([...asked].filter(id => id.startsWith('ada'))).toHaveLength(4);
+    expect([...asked].filter(id => id.startsWith('ada'))).toHaveLength(12);
     release();
 });
 

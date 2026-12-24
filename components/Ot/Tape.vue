@@ -22,7 +22,7 @@ const last = shallowRef<{ symbols: string; rows: QuoteRow[]; at: number } | null
 </script>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { fmtChg, fmtPrice, shortSymbol, tGet, tone, useTicker } from '~/composables/useTerminal';
 
@@ -30,10 +30,15 @@ const props = withDefaults(defineProps<{ symbols: string[] }>(), {});
 const router = useRouter();
 const REFRESH_MS = 20000;
 const key = () => props.symbols.join(',');
-const kept = last.value && last.value.symbols === key() && Date.now() - last.value.at < REFRESH_MS ? last.value.rows : null;
+const keptFor = last.value && last.value.symbols === key() ? REFRESH_MS - (Date.now() - last.value.at) : 0;
+const kept = keptFor > 0 ? last.value!.rows : null;
 const items = ref<QuoteRow[]>(kept ?? []);
 /** No answer yet: the bar keeps its place, empty. Afterwards a tape with nothing to show takes none. */
-const answered = ref(kept !== null);
+const answered = ref(false);
+// The rows of the page before go when they are too old and no answer has replaced them.
+let dropKept = kept ? setTimeout(() => { dropKept = null; items.value = []; }, keptFor) : null;
+function keep() { if (dropKept) clearTimeout(dropKept); dropKept = null; }
+onBeforeUnmount(keep);
 const waiting = computed(() => !answered.value && props.symbols.length > 0);
 
 const label = (q: QuoteRow) => shortSymbol(q.Symbol).replace(/USDT$/, '');
@@ -43,6 +48,7 @@ useTicker(async () => {
     const symbols = key();
     try {
         items.value = (await tGet<QuoteRow[]>('/terminal/quotes', { symbols })).filter(q => q.Price);
+        keep();
         last.value = { symbols, rows: items.value, at: Date.now() };
     } catch { /* the tape is decoration; keep the last good set */ }
     finally { answered.value = true; }

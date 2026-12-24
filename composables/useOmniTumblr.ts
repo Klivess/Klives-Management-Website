@@ -545,9 +545,9 @@ const mediaAbandoned = new WeakSet<Promise<MediaResult>>();
 const MEDIA_PENDING_ASKS = 20;
 /**
  * Requests open at a time for the pictures of {@link loadMediaInTurn}, and how many of them may ask again for one still
- * being made. A browser opens six connections to the server at most: the other two are for what is clicked meanwhile.
+ * being made. klive.dev speaks HTTP/2, where open requests do not keep a click waiting, so a screenful may load together.
  */
-const MEDIA_AT_ONCE = 4;
+const MEDIA_AT_ONCE = 12;
 const MEDIA_AGAIN_AT_ONCE = 3;
 
 /** The wait a "pending" answer asks for, in ms; null for any other answer (a picture, or an error). */

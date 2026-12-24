@@ -767,14 +767,14 @@ test('an event reads what it can have changed, and nothing else', async ({ page 
     ['grand-plan-progress', {}, ['grandplan']],
     ['agent-handover', {}, ['grandplan']],
     ['approval-resolved', {}, ['grandplan']],
-    ['wake-completed', {}, ['councils', 'grandplan', 'observables']],
+    ['wake-completed', {}, ['activity', 'councils', 'grandplan', 'observables']],
   ];
   for (const [type, over, more] of cases) {
     reads.length = 0;
     push(type, over);
     await expect.poll(() => of(reads, ['get']).length, { message: type }).toBe(1);
     await page.waitForTimeout(400);
-    expect(of(reads, ALL), type).toEqual([...CORE, ...more].sort());
+    expect(of(reads, ALL), type).toEqual([...CORE, ...more].sort()); // a turn that ended: who is working, should the socket have lost that
   }
   // Two in the same second are one refresh with what both need.
   reads.length = 0;
@@ -1019,4 +1019,12 @@ test('a chart tab whose code did not arrive offers a reload, which opens that ta
   await expect(page.locator('.dmx-ws-main').getByText('Revenue this week').first()).toBeVisible({ timeout: 30_000 });
   await expect(page).toHaveURL(/tab=observables/);
   await expect(page.getByRole('tab', { name: 'Results' })).toHaveAttribute('aria-selected', 'true');
+});
+
+test('events the server had to drop are made good at once', async ({ page }) => {
+  await workspace(page);
+  const { open } = await stewardSockets(page), reads = watchReads(page);
+  await settled(page, reads, open);
+  open.forEach(send => send({ kind: 'resync', reason: 'client-fell-behind' }));
+  await expect.poll(() => ALL.every(name => reads.includes(name)), { timeout: 5_000 }).toBe(true);
 });

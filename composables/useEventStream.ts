@@ -28,7 +28,7 @@ export function useEventStream(opts: {
   onActivity?: (a: any) => void;
   onActivityEnded?: (agentID: string) => void;
   /** The socket is listening, and something may have happened that it will not send: between the page's reads and its
-   *  first start (`first`), or while it was down (who stopped working is never replayed). Once per connection. */
+   *  first start (`first`), or while it was down (who stopped working is never replayed). Once per connection, and when events were dropped. */
   onResync?: (first: boolean) => void;
 }) {
   const connected = ref(false);
@@ -72,7 +72,9 @@ export function useEventStream(opts: {
         } else if (msg.kind === 'steward-event') {
           opts.onFleet?.(msg.stewardID, msg.type);
         } else if (msg.kind === 'resync') {
+          // This page was too slow and the server dropped events.
           opts.onFleet?.('', 'resync');
+          opts.onResync?.(false);
         } else if (msg.kind === 'activity' && msg.activity) {
           opts.onActivity?.(msg.activity);
         } else if (msg.kind === 'activity-snapshot') {

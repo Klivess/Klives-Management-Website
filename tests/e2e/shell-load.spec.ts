@@ -135,3 +135,24 @@ test('nothing is loaded ahead while a page is being opened, and it goes on after
   await expect(page).toHaveURL(/\/klivetools$/);
   await expect.poll(() => code.started().length, { timeout: 20_000 }).toBeGreaterThan(during.length + 2);
 });
+
+test('a stylesheet that failed while its page was loaded ahead is asked for again when the page is opened', async ({ page }) => {
+  // The dev server puts styles in scripts; only a build has files of them.
+  test.skip(!process.env.PLAYWRIGHT_BASE_URL, 'needs a build');
+  let down = true;
+  const lost = new Set<string>();
+  await page.route(/\/_nuxt\/.*\.css/, route => {
+    if (!down || route.request().frame().url() === 'about:blank') return route.continue();
+    lost.add(route.request().url());
+    return route.fulfill({ status: 502, body: '' });
+  });
+  await openDashboard(page, 'Klives', { visits: [{ path: '/klivellm', score: 9 }] });
+  await expect.poll(() => [...lost].length, { timeout: 40_000 }).toBeGreaterThan(3);
+  await page.waitForTimeout(3_000);
+  down = false;
+  const again = new Set<string>();
+  page.on('requestfinished', request => { if (lost.has(request.url())) again.add(request.url()); });
+  await page.locator('a[href="/klivellm"]').first().click();
+  await expect(page).toHaveURL(/klivellm/, { timeout: 15_000 });
+  await expect.poll(() => [...lost].filter(url => !again.has(url))).toEqual([]);
+});

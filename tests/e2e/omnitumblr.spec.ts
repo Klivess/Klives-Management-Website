@@ -202,8 +202,8 @@ test.describe('OmniTumblr console', () => {
     expect(api.directGets.filter(g => g.startsWith('/omnitumblr/media')).every(g => !g.includes('&v='))).toBe(true);
   });
 
-  test('a long list asks for the pictures near the screen only, four at a time, but at once for the post that is opened', async ({ page }) => {
-    await page.setViewportSize({ width: 1400, height: 900 });
+  test('a long list asks for the pictures near the screen only, twelve at a time, but at once for the post that is opened', async ({ page }) => {
+    await page.setViewportSize({ width: 1400, height: 1400 }); // more than twelve rows
     const api = await openTumblr(page);
     const model = api.state.posts.find(p => p.PostId === 'p-pub1')!;
     api.state.posts.push(...Array.from({ length: 120 }, (_, i) => ({ ...model, PostId: `p-old${i}`, MediaVersion: `v-old${i}`, PublishedUtc: new Date(Date.now() - (i + 30) * 86_400_000).toISOString() as any })));
@@ -225,19 +225,19 @@ test.describe('OmniTumblr console', () => {
     await page.getByTestId('tab-published').scrollIntoViewIfNeeded();
     await row(0).scrollIntoViewIfNeeded();
     await page.waitForTimeout(800);
-    expect(asked.filter(id => id.startsWith('p-old'))).toHaveLength(4);
-    const waiting = [0, 1, 2, 3, 4].find(i => !asked.includes(`p-old${i}`))!;
+    expect(asked.filter(id => id.startsWith('p-old'))).toHaveLength(12);
+    const waiting = Array.from({ length: 13 }, (_, i) => i).find(i => !asked.includes(`p-old${i}`))!;
     await row(waiting).click();
     await expect(page.getByTestId('tmb-post-sheet')).toBeVisible();
     await expect.poll(() => asked.includes(`p-old${waiting}`)).toBe(true);
-    expect(asked.filter(id => id.startsWith('p-old'))).toHaveLength(5);
+    expect(asked.filter(id => id.startsWith('p-old'))).toHaveLength(13);
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('tmb-post-sheet')).toHaveCount(0);
     go();
     await expect(row(0).locator('img')).toBeVisible();
     await page.waitForTimeout(1_000);
     const first = asked.filter(id => id.startsWith('p-old'));
-    expect(first.length).toBeLessThan(40);
+    expect(first.length).toBeLessThan(60);
     expect(new Set(first).size).toBe(first.length);
     await row(119).scrollIntoViewIfNeeded();
     await expect(row(119).locator('img')).toBeVisible();
@@ -319,4 +319,33 @@ test.describe('OmniTumblr console', () => {
     expect(overflow).toBeLessThanOrEqual(1);
     await page.screenshot({ path: `${SHOTS}/phone.png`, fullPage: true });
   });
+});
+
+test('a strategy saved while an older read is still on its way does not jump back', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('tmb:prefs:v1', JSON.stringify({ tab: 'strategy', blogId: 'b-meme', live: false, days: 30, historyFilter: 'All' }));
+    // The server has answered; the answer arrives once __go is called.
+    const real = window.fetch, w = window as any;
+    window.fetch = async (...asked: Parameters<typeof fetch>) => {
+      const answer = await real(...asked);
+      if (w.__hold && String((asked[0] as Request).url ?? asked[0]).includes('/batch')) { w.__hold = false; await new Promise<void>(go => { w.__go = go; }); }
+      return answer;
+    };
+  });
+  await openTumblr(page);
+  const strategy = page.getByTestId('tmb-strategy'), slots = strategy.locator('.tmb-time');
+  await expect(strategy).toContainText('20.2k', { timeout: 45_000 });
+  await page.waitForTimeout(1_000);
+  const before = await slots.count();
+  await page.evaluate(() => { (window as any).__hold = true; });
+  await page.getByTestId('tmb-refresh').click();
+  await expect.poll(() => page.evaluate(() => !!(window as any).__go)).toBe(true);
+  await strategy.getByRole('button', { name: 'Daily 18:00' }).click();
+  const edited = await slots.count();
+  expect(edited).not.toBe(before);
+  await page.getByTestId('tmb-save-strategy').click();
+  await expect(page.getByTestId('tmb-toast').first()).toContainText('Strategy saved');
+  await page.evaluate(() => (window as any).__go());
+  await page.waitForTimeout(1_500);
+  await expect(slots).toHaveCount(edited);
 });

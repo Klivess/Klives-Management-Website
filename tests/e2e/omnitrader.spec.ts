@@ -335,3 +335,22 @@ test('the tape keeps its place from page to page, and takes none when it has not
     await expect(page.locator('.ot-tape')).toBeVisible(BOOT);
     await expect(page.locator('.ot-tape')).toHaveCount(0);
 });
+
+test('prices of the page before are gone once they are 20 s old and no answer has replaced them', async ({ page }) => {
+    await mockApi(page);
+    let down = false, last = 0;
+    await page.route(url => url.pathname === '/api/omnitrader/terminal/quotes', async route => {
+        if (route.request().method() !== 'GET') return route.fallback();
+        if (down) return; // never answered
+        last = Date.now();
+        await route.fallback();
+    });
+    await page.goto('/omnitrader/news');
+    await expect(page.locator('.ot-tape .item').first()).toBeVisible(BOOT);
+    down = true;
+    await go(page, '/omnitrader/macro');
+    await expect(page).toHaveURL(/macro/, BOOT);
+    await expect(page.locator('.ot-tape .item')).toHaveCount(0, { timeout: 25_000 });
+    expect(Date.now() - last).toBeGreaterThan(18_000);
+    await expect(page.locator('.ot-tape')).toBeVisible(); // its place is kept while the answer is awaited
+});

@@ -1374,3 +1374,23 @@ test('phone width keeps the studio, a game and playing it usable', async ({ page
     expect(await pageOverflow(page)).toEqual([]);
     await shot(page, 'play-phone', false);
 });
+
+test('a picture that failed once is asked for again, one that does not exist is not', async ({ page }) => {
+    await page.setViewportSize({ width: 1600, height: 1000 }); // the rail shows its icons
+    const state = await mockApi(page);
+    state.overview.Games.find((g: any) => g.GameId === meta.Live).IconVersion = 'a1';
+    const answers = [503, 200], other: string[] = [];
+    let asked = 0;
+    await page.route(/klive\.dev\/omniblox\/game\/media\?/, route => {
+        const p = new URL(route.request().url()).searchParams;
+        if (route.request().method() !== 'GET' || p.get('file') !== 'icon.png') return route.fallback();
+        const status = p.get('id') === meta.Live ? answers[asked++] ?? 200 : 404;
+        if (status === 404) other.push(p.get('id')!);
+        return status === 200 ? route.fallback() : route.fulfill({ status, headers: { 'access-control-allow-origin': '*' }, body: '' });
+    });
+    await page.goto('/schemery/omniblox');
+    await expect.poll(() => asked, BOOT).toBeGreaterThan(0);
+    await expect(page.getByTestId(`rail-game-${meta.Live}`).locator('img')).toBeVisible({ timeout: 15_000 });
+    expect(asked).toBe(2);
+    expect(new Set(other).size).toBe(other.length);
+});

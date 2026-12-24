@@ -319,3 +319,15 @@ test.describe('KliveMail', () => {
     expect(api.requestedPaths.filter(p => p.startsWith('/klivemail/')).length).toBe(before);
   });
 });
+
+test('a first list request that fails leaves the inbox to the batch, at once', async ({ page }) => {
+  const goto = page.goto.bind(page);
+  // After openMail's own server, so that this answers first.
+  page.goto = async (...asked: Parameters<typeof goto>) => {
+    await page.route(/klive\.dev\/klivemail\/messages\?page=1&pageSize=50/, route => route.request().method() === 'GET'
+      ? route.fulfill({ status: 500, headers: { 'access-control-allow-origin': '*' }, body: '' }) : route.fallback());
+    return goto(...asked);
+  };
+  await openMail(page);
+  await expect(page.locator('[data-testid="kml-list"] [data-testid^="row-"]').first()).toBeVisible({ timeout: 5_000 });
+});

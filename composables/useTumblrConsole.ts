@@ -102,6 +102,8 @@ export function useTumblrConsole() {
     let clock: number | null = null;
     let toastId = 0;
     let inFlight = false;
+    /** Something was changed while a read was open: its answer is from before that, so another read follows it. */
+    let changedMeanwhile: { history?: boolean } | null = null;
 
     const blogs = computed(() => overview.value?.Blogs ?? []);
     const blog = computed(() => blogs.value.find(b => b.BlogId === prefs.value.blogId) ?? null);
@@ -175,8 +177,12 @@ export function useTumblrConsole() {
     }
 
     /** Answers with the paths that were read, for {@link loadTab} to leave out; null when nothing was (another read was running, or it failed). */
-    async function refresh(options: { history?: boolean; extra?: string[] } = {}): Promise<Set<string> | null> {
-        if (!allowed.value.overview || inFlight) return null;
+    async function refresh(options: { history?: boolean; changed?: boolean } = {}): Promise<Set<string> | null> {
+        if (!allowed.value.overview) return null;
+        if (inFlight) {
+            if (options.changed) changedMeanwhile = { history: options.history || changedMeanwhile?.history };
+            return null;
+        }
         inFlight = true;
         busy.value = true;
         try {
@@ -187,10 +193,10 @@ export function useTumblrConsole() {
                 if (wantHistory) paths.push(HISTORY_PATH);
                 paths.push(...tabPaths());
             }
-            for (const extra of options.extra ?? []) if (!paths.includes(extra)) paths.push(extra);
             const results = await RequestBatchFromKliveAPI(paths);
-            const read = new Set(paths.filter(path => results.get(path)?.status === 200));
             if (!results.size) throw new Error('no answer');
+            if (changedMeanwhile) return null;
+            const read = new Set(paths.filter(path => results.get(path)?.status === 200));
             for (const path of paths) {
                 const item = results.get(path);
                 if (item) apply(path, item.status, item.body);
@@ -209,6 +215,9 @@ export function useTumblrConsole() {
         } finally {
             inFlight = false;
             busy.value = false;
+            const next = changedMeanwhile;
+            changedMeanwhile = null;
+            if (next) void refresh(next);
         }
     }
 
@@ -269,7 +278,7 @@ export function useTumblrConsole() {
         }
         const message = typeof done === 'function' ? done(result.data as T) : done;
         if (message && !options.quiet) notify('ok', message);
-        void refresh({ history: options.history ?? true });
+        void refresh({ history: options.history ?? true, changed: true });
         return (result.data ?? ({} as T));
     }
 
@@ -323,7 +332,7 @@ export function useTumblrConsole() {
             else notify('crit', result.error ?? 'Could not approve');
         }
         notify('ok', `Approved ${total} post${total === 1 ? '' : 's'}`);
-        void refresh();
+        void refresh({ changed: true });
     }
 
     const POST_ACTIONS: Record<string, { confirm?: [string, string, string, boolean]; done: string; route?: string }> = {

@@ -520,13 +520,9 @@ export function useHome() {
     restoreSnapshot();
     for (const tier of Object.keys(INTERVAL) as Tier[]) timers[tier] = setInterval(() => void refreshTier(tier), INTERVAL[tier]);
     // Fast tiers first; the vitals hour once the first figures are on screen.
-    void refreshTier('core', true).then(() => {
-      void loadHistory();
-      // The two that can take seconds wait for the server's own figures, answered or not, so that the
-      // first reads do not share the browser's six connections with them.
-      void refreshTier('intel', true);
-      void refreshTier('blox', true);
-    });
+    void refreshTier('core', true).then(() => void loadHistory());
+    void refreshTier('intel', true);
+    void refreshTier('blox', true);
     void refreshTier('systems', true);
     void refreshTier('slow', true);
     void refreshTier('heavy', true);

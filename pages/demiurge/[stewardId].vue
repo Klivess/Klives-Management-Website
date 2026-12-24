@@ -322,7 +322,7 @@ const activityStream = useEventStream({
   onEvent: (e: any) => scheduleRefresh(readsFor(e)),
   onActivity: (a: any) => { activity.value = { ...activity.value, [a.agentID]: a }; },
   onActivityEnded: (id: string) => { const next = { ...activity.value }; delete next[id]; activity.value = next; },
-  onResync: first => { if (!first) scheduleRefresh(); },
+  onResync: first => { if (first) loadActivity(); else scheduleRefresh(); },
 });
 
 function retryStewardSoon(delay = 1000) {
@@ -528,12 +528,14 @@ function refresh() { return read(EVERYTHING); }
 
 // Live push refreshes the page on any Steward event (debounced) instead of a tight poll.
 const TURN_ENDS = new Set(['wake-completed', 'wake-failed', 'wake-cancelled', 'wake-deferred']);
-/** What an event can have changed. Who is working comes over the socket itself, and the 30 s poll reads everything. */
+/** What an event can have changed. Who is working comes over the socket itself (and is read when a turn ends, should
+ *  that have been lost), and the 30 s poll reads everything. */
 function readsFor(e: any): Read[] {
   const type = String(e?.type ?? ''), reads = [...EVERY_EVENT];
   // A council that failed or was cut short has no event of its own: its turn or its tool call ends.
   const turnEnds = TURN_ENDS.has(type);
   if (turnEnds || type === 'observable-changed') reads.push(loadObservables);
+  if (turnEnds) reads.push(loadActivity);
   if (turnEnds || type.startsWith('council-') || (type === 'tool-result' && e.toolName === 'convene_council')) reads.push(loadCouncils);
   // An agent that leaves gives back its milestones.
   if (turnEnds || type === 'status' || /^(grand-plan-|approval-|agent-retired|agent-handover)/.test(type)) reads.push(loadGrandPlan);

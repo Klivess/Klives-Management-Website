@@ -83,6 +83,32 @@ export default defineNuxtPlugin((nuxtApp) => {
     }, delay);
   }
 
+  /**
+   * Stylesheets that did not arrive. The page's script did, and Vite does not ask for a stylesheet twice, so such a
+   * page used to open without its styles until the tab was reloaded.
+   */
+  const lostStyles = new Map<string, HTMLLinkElement>();
+  window.addEventListener('error', event => {
+    const link = event.target;
+    if (link instanceof HTMLLinkElement && link.rel === 'stylesheet' && link.href.startsWith(location.origin)) lostStyles.set(link.href, link);
+  }, true);
+  router.beforeResolve(async () => {
+    if (!lostStyles.size) return;
+    const lost = [...lostStyles];
+    lostStyles.clear(); // one that fails again comes back through the listener
+    await Promise.race([
+      Promise.all(lost.map(([href, before]) => new Promise<void>(resolve => {
+        const link = document.createElement('link');
+        link.rel = 'stylesheet';
+        link.href = href;
+        link.onload = link.onerror = () => resolve();
+        before.remove();
+        document.head.appendChild(link);
+      }))),
+      new Promise(resolve => setTimeout(resolve, 3_000)),
+    ]);
+  });
+
   router.beforeEach(() => { opening = true; clearTimeout(timer); });
   router.afterEach((_to, _from, failure) => {
     // Overtaken by another click: that one is still being opened.

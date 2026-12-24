@@ -24,7 +24,7 @@ import { loadMedia, type MediaResult } from '~/composables/useOmniTumblr';
 /**
  * An authenticated picture, loaded when it scrolls into view and through a small queue. The Assets page
  * used to start 60 fetches at once (asset/image peaked at 106 in flight): each took 1.6 s to arrive while
- * they shared the line, so the first rows came last. Four at a time, nearest the top of the view first; one that has
+ * they shared the line, so the first rows came last. Six at a time, nearest the top of the view first; one that has
  * left the page or shows something else by now is not asked for any more.
  */
 const props = withDefaults(defineProps<{
@@ -52,16 +52,20 @@ let giveUp: AbortController | null = null;
 let waiting: ReturnType<typeof setInterval> | null = null;
 let observer: IntersectionObserver | null = null;
 let visible = false;
+/** A picture that failed is asked for again after these waits. A 404 is not: there is no picture. */
+const AGAIN_MS = [5_000, 20_000, 60_000];
+let failures = 0;
+let again: ReturnType<typeof setTimeout> | null = null;
 
 async function load() {
   const mine = ++request;
   stopWaiting();
+  if (again) { clearTimeout(again); again = null; }
   if (!props.path) { url.value = null; state.value = 'missing'; return; }
-  if (!url.value) state.value = 'loading';
+  if (!url.value && !failures) state.value = 'loading';
   let next: MediaResult;
   if (props.hero) {
-    // A browser opens six connections to the server at most, for every tab together: a picture nobody waits for
-    // any more must not keep one while the server is slow.
+    // A picture nobody waits for any more must not keep a request open while the server is slow.
     giveUp = new AbortController();
     const from = performance.now();
     busy.value = true;
@@ -76,6 +80,10 @@ async function load() {
   url.value = next.url;
   error.value = next.error;
   state.value = next.url ? 'ready' : 'missing';
+  if (next.url) failures = 0;
+  // A hero picture says what went wrong and has Try again.
+  else if (!props.hero && next.status !== 404 && failures < AGAIN_MS.length)
+    again = setTimeout(() => { again = null; void load(); }, AGAIN_MS[failures++]);
 }
 
 function stopWaiting() {
@@ -88,7 +96,7 @@ function stopWaiting() {
 
 function onError() { url.value = null; state.value = 'missing'; }
 
-watch(() => props.path, () => { if (visible || props.eager) void load(); });
+watch(() => props.path, () => { failures = 0; if (visible || props.eager) void load(); });
 
 onMounted(() => {
   if (props.eager || typeof IntersectionObserver === 'undefined') { visible = true; void load(); return; }
@@ -101,12 +109,12 @@ onMounted(() => {
   }, { rootMargin: '240px' });
   if (root.value) observer.observe(root.value);
 });
-onBeforeUnmount(() => { observer?.disconnect(); request++; stopWaiting(); });
+onBeforeUnmount(() => { observer?.disconnect(); request++; stopWaiting(); if (again) clearTimeout(again); });
 </script>
 
 <script lang="ts">
-/** The browser opens six connections to the server at most: the other two are for what is clicked meanwhile. */
-const LIMIT = 4;
+/** More at once shared the line, and each took longer. */
+const LIMIT = 6;
 let active = 0;
 interface Waiting { alive: () => boolean; element: HTMLElement | null; eager: boolean; start: () => void; drop: () => void }
 let line: Waiting[] = [];

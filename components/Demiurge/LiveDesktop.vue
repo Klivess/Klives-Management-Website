@@ -56,7 +56,7 @@ function connect() {
   stop();
   if (!props.containerId || typeof window === 'undefined') { close(); return; }
   if (props.still && (!near.value || document.hidden)) { again(5_000); return; }
-  if (!props.still && !awake.value) return;
+  if (!props.still && !awake.value) { close(); return; }
   const asked = open(props.containerId, { fps: props.still ? 1 : props.fps ?? 4 });
   if (props.still) again(src.value ? STILL_EVERY : STILL_WAIT);
   else if (!asked) again(STREAM_AGAIN);

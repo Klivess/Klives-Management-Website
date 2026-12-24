@@ -641,11 +641,12 @@ export function useKliveMail() {
     await access.ensureLoaded(); // permissions decide what is asked for
     if (gone) return;
     if (initial.view) view.value = { ...view.value, ...initial.view };
+    schedule(); // before the answers: a list that hangs is then filled by the first poll
     await Promise.all([loadList(), refresh({ list: false })]);
     if (gone) return;
+    if (listError.value) void refresh();
     if (initial.open) void open(initial.open);
     void loadAccounts();
-    schedule();
   }
 
   onBeforeUnmount(() => {

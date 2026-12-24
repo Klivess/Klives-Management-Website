@@ -26,10 +26,17 @@ const props = withDefaults(defineProps<{
 const root = ref<HTMLElement | null>(null);
 const src = ref<string | null>(null);
 let observer: IntersectionObserver | null = null;
+let cancel: (() => void) | null = null;
 
-function begin() {
+function stop() {
     observer?.disconnect();
     observer = null;
+    cancel?.();
+    cancel = null;
+}
+
+function begin() {
+    stop();
     src.value = null;
     if (!hasThumbnail(props.item)) return;
     const have = readyThumb(props.item.id, props.resolution);
@@ -40,12 +47,14 @@ function begin() {
         if (!entries.some(entry => entry.isIntersecting)) return;
         observer?.disconnect();
         observer = null;
-        void loadThumb(id, props.resolution).then(url => { if (url && props.item.id === id) src.value = url; });
+        const thumb = loadThumb(id, props.resolution);
+        cancel = thumb.cancel;
+        void thumb.url.then(url => { if (url && props.item.id === id) src.value = url; });
     }, { rootMargin: '400px' });
     observer.observe(root.value);
 }
 
 onMounted(begin);
 watch(() => props.item.id, begin);
-onBeforeUnmount(() => observer?.disconnect());
+onBeforeUnmount(stop);
 </script>

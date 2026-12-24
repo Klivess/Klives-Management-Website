@@ -6,6 +6,7 @@
       </button>
     </div>
     <div v-else class="dmpc__screen dmpc__screen--rest dw-sleeping">
+      <DemiurgeLiveDesktop v-if="computer.state !== 'missing'" class="dmpc__before" :container-id="computer.containerID" still bare aria-hidden="true" />
       <svg v-if="computer.state === 'asleep'" class="dmx-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z" /></svg>
       <DemiurgeIcon v-else name="monitor" />
       <p>{{ restingText }}</p>
@@ -74,7 +75,7 @@ const props = defineProps<{
   label: string;
   /** Named on the page of every Steward's computers; inside one Steward it goes without saying. */
   stewardName?: string;
-  /** Watch it live. Off, the card shows one picture a minute. */
+  /** Watch it live. Off, the card shows its last picture and a new one a minute. */
   showLive?: boolean;
   compact?: boolean;
   busy?: boolean;

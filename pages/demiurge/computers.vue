@@ -86,7 +86,7 @@
         <div class="dmx-layer dmx-scrim" @click="control = null"></div>
         <section class="dmx-layer dmx-dialog dmx-control" role="dialog" aria-modal="true" :aria-label="`Control ${labelFor(control)}`" @keydown.esc="control = null">
           <header class="dmx-sheet__head">
-            <div class="dmx-sheet__titles"><div class="dmx-sheet__title">{{ labelFor(control) }}</div><div class="dmx-sheet__sub">{{ stewardName(control.stewardID) }}. What you type and click goes straight to this computer.</div></div>
+            <div class="dmx-sheet__titles"><div class="dmx-sheet__title">{{ labelFor(control) }}</div><div class="dmx-sheet__sub">{{ named ? `${stewardName(control.stewardID)}. ` : '' }}What you type and click goes straight to this computer.</div></div>
             <button class="dmx-iconbtn" aria-label="Close" @click="control = null"><DemiurgeIcon name="x" /></button>
           </header>
           <div class="dmx-control__body ot-os dmx-embed">
@@ -123,6 +123,8 @@ const { toast } = useDmxToasts();
 const { openPageMenu } = useDmxMenu();
 const computers = ref<DemiurgeComputer[]>([]);
 const stewards = ref<{ stewardID: string; name: string }[]>([]);
+/** The Stewards' names were asked for and answered. */
+const named = ref(false);
 const health = ref<DemiurgeHostHealth | null>(null);
 const loading = ref(true);
 const refreshing = ref(false);
@@ -131,7 +133,7 @@ const control = ref<DemiurgeComputer | null>(null);
 const inspecting = ref<DemiurgeComputer | null>(null);
 const drawer = ref<{ reload: () => void } | null>(null);
 // Off at first: a live screen makes the server read, compress and send it several times a second for as long
-// as this page is open. Until then each card shows one picture a minute.
+// as this page is open. Until then each card shows its last picture at once and a new one a minute.
 const livePreviews = ref(false);
 const filter = ref<'all' | 'running' | 'asleep' | 'problems'>('all');
 const stewardFilter = ref('');
@@ -189,7 +191,7 @@ const pageMenu = computed<DmxMenuItem[]>(() => [
   ...filters.value.map((f, i) => ({ label: f.key === 'all' ? 'Show all' : `Show only ${f.label.toLowerCase()}`, icon: f.key === filter.value ? 'check' : 'dot', gap: !i, run: () => { filter.value = f.key; } })),
 ]);
 
-function stewardName(id: string) { return stewards.value.find(p => p.stewardID === id)?.name || 'Unnamed Steward'; }
+function stewardName(id: string) { return stewards.value.find(p => p.stewardID === id)?.name || (named.value ? 'Unnamed Steward' : '…'); }
 function labelFor(c: DemiurgeComputer) { return computerName(c, rosters.value[c.stewardID]); }
 
 // A worker is named by its role, which each Steward's roster knows. A roster is read again only when
@@ -213,15 +215,18 @@ async function loadRosters() {
 
 async function load() {
   refreshing.value = true;
-  const [list, host, stewardList] = await Promise.all([
-    dmGet<DemiurgeComputer[]>('/demiurge/computers/list'),
-    dmGet<DemiurgeHostHealth>('/demiurge/computers/health'),
-    stewards.value.length ? Promise.resolve(null) : dmGet<any[]>('/demiurge/list'),
+  // Each part shows when it is there: the computers do not wait for the host's health or the Stewards' names.
+  await Promise.all([
+    dmGet<DemiurgeComputer[]>('/demiurge/computers/list').then(list => {
+      if (Array.isArray(list)) { computers.value = list; loadRosters(); }
+      loading.value = false;
+    }),
+    dmGet<DemiurgeHostHealth>('/demiurge/computers/health').then(host => { if (host) health.value = host; }),
+    stewards.value.length ? null : dmGet<any[]>('/demiurge/list').then(list => {
+      if (Array.isArray(list)) stewards.value = list.map((p: any) => ({ stewardID: p.stewardID, name: p.name }));
+      named.value = true;
+    }),
   ]);
-  if (Array.isArray(list)) { computers.value = list; loadRosters(); }
-  if (host) health.value = host;
-  if (Array.isArray(stewardList)) stewards.value = stewardList.map((p: any) => ({ stewardID: p.stewardID, name: p.name }));
-  loading.value = false;
   refreshing.value = false;
   now.value = Date.now();
 }

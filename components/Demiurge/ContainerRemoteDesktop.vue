@@ -4,7 +4,7 @@
       <button type="button" class="crd-btn crd-take" :aria-pressed="control" :title="control ? 'Stop sending what you type and click' : 'Send what you type and click to this computer'" @click="control = !control">
         <DemiurgeIcon :name="control ? 'pause' : 'play'" />{{ control ? 'Stop controlling' : 'Take control' }}
       </button>
-      <span class="crd-status" role="status"><i :data-on="(streamConnected && (inputConnected || !control)) || undefined"></i>{{ !streamConnected ? 'Connecting…' : !control ? 'Watching live' : inputConnected ? 'You are in control' : 'Reconnecting your keyboard and mouse…' }}<span v-if="label" class="crd-label">{{ label }}</span></span>
+      <span class="crd-status" role="status"><i :data-on="(live && (inputConnected || !control)) || undefined"></i>{{ status }}<span v-if="label" class="crd-label">{{ label }}</span></span>
 
       <div class="crd-tools">
         <div v-if="control" class="crd-keys" role="group" aria-label="Keys to send">
@@ -28,8 +28,9 @@
       @contextmenu.prevent.stop
       @keydown="onKeyDown"
     >
-      <img v-if="frameSrc" ref="img" :src="frameSrc" class="crd-frame" :alt="label ? `${label}'s screen` : 'An agent\'s screen'" draggable="false" />
-      <div v-else class="crd-empty"><DemiurgeIcon name="monitor" /><p>{{ streamConnected ? 'Waiting for the picture…' : 'Connecting…' }}</p></div>
+      <img v-if="frameSrc" ref="img" :src="frameSrc" class="crd-frame" :data-stored="!live || undefined" :alt="label ? `${label}'s screen` : 'An agent\'s screen'" draggable="false" />
+      <div v-else class="crd-empty"><DemiurgeIcon name="monitor" /><p>{{ asleep ? 'Asleep. It wakes when its agent needs it.' : streamConnected ? 'Waiting for the picture…' : 'Connecting…' }}</p></div>
+      <p v-if="stored" class="crd-stored">{{ stored }}</p>
     </div>
 
     <p class="crd-hint">{{ control ? 'When you stop or close this, the agent looks at its screen again and carries on.' : 'You are only watching. Take control to sign in or solve a CAPTCHA for the agent.' }}</p>
@@ -37,9 +38,12 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount, watch } from 'vue';
+import { computed, ref, onMounted, onBeforeUnmount, watch } from 'vue';
 import { KliveAPIUrl, GetAuthToken } from '~/scripts/APIInterface';
 import DemiurgeIcon from '~/components/Demiurge/Icon.vue';
+import { useComputerScreen } from '~/composables/useComputerScreen';
+import { useDmxPoll } from '~/composables/useDemiurgeConsole';
+import { ageWords } from '~/scripts/demiurgeConsole';
 
 const props = withDefaults(defineProps<{
   containerId: string;
@@ -61,35 +65,30 @@ const isFullscreen = ref(false);
 function authCredential() { return GetAuthToken(); }
 function wsBase() { return KliveAPIUrl.replace('https', 'wss').replace('http', 'ws'); }
 
-// ── Video stream (same endpoint as LiveDesktop, higher fps/quality for interaction) ──
-const frameSrc = ref('');
-const streamConnected = ref(false);
-let streamWs: WebSocket | null = null;
-let lastUrl = '';
-let streamReconnect: ReturnType<typeof setTimeout> | null = null;
+// ── The picture (as in LiveDesktop, sharper and more often for interaction) ──
 let stopped = false;
+let streamReconnect: ReturnType<typeof setTimeout> | null = null;
+const { src: frameSrc, live, takenAt, asleep, connected: streamConnected, open, close: closeStream } = useComputerScreen({ closed: scheduleStreamReconnect });
 
 function openStream() {
   if (stopped || !props.containerId || typeof window === 'undefined') return;
-  const url = `${wsBase()}/demiurge/containers/screen/stream?containerID=${encodeURIComponent(props.containerId)}&fps=${props.fps}&quality=${props.quality}&maxWidth=${props.maxWidth}&authorization=${encodeURIComponent(authCredential())}`;
-  try {
-    streamWs = new WebSocket(url);
-    streamWs.binaryType = 'blob';
-    streamWs.onopen = () => { streamConnected.value = true; };
-    streamWs.onclose = () => { streamConnected.value = false; scheduleStreamReconnect(); };
-    streamWs.onerror = () => { streamConnected.value = false; try { streamWs && streamWs.close(); } catch { /* ignore */ } };
-    streamWs.onmessage = (e) => {
-      if (!(e.data instanceof Blob)) return;
-      if (lastUrl) URL.revokeObjectURL(lastUrl);
-      lastUrl = URL.createObjectURL(e.data);
-      frameSrc.value = lastUrl;
-    };
-  } catch { scheduleStreamReconnect(); }
+  if (!open(props.containerId, { fps: props.fps, quality: props.quality, maxWidth: props.maxWidth })) scheduleStreamReconnect();
 }
 function scheduleStreamReconnect() {
   if (stopped || streamReconnect) return;
-  streamReconnect = setTimeout(() => { streamReconnect = null; if (!stopped) openStream(); }, 2000);
+  streamReconnect = setTimeout(() => { streamReconnect = null; openStream(); }, 2000);
 }
+
+const now = ref(Date.now());
+useDmxPoll(() => { now.value = Date.now(); }, 10_000);
+const status = computed(() => asleep.value ? 'Asleep' : !live.value ? 'Connecting…' : !control.value ? 'Watching live'
+  : inputConnected.value ? 'You are in control' : 'Reconnecting your keyboard and mouse…');
+/** What a picture that is not live is, so nobody takes it for the screen as it is now. */
+const stored = computed(() => {
+  if (!frameSrc.value || live.value) return '';
+  const age = takenAt.value ? ageWords(new Date(takenAt.value).toISOString(), now.value) : '';
+  return asleep.value ? `Asleep. This is its last picture${age ? `, from ${age} ago` : ''}.` : `Picture from ${age || 'some time'} ago. The live one is on its way.`;
+});
 
 // ── Input channel (two-way; same wire protocol as the host remote desktop) ──
 const inputConnected = ref(false);
@@ -110,6 +109,9 @@ function scheduleInputReconnect() {
   inputReconnect = setTimeout(() => { inputReconnect = null; openInput(); }, 1500);
 }
 function send(obj: Record<string, unknown>) {
+  // What you type and click belongs on the screen as it is, not on an earlier picture of it. Only letting go
+  // of a button always goes through, so that none is left held down.
+  if (!live.value && obj.t !== 'up') return;
   if (inputWs && inputWs.readyState === WebSocket.OPEN) {
     try { inputWs.send(JSON.stringify(obj)); } catch { /* ignore */ }
   }
@@ -236,11 +238,9 @@ function stop() {
   stopped = true;
   if (streamReconnect) { clearTimeout(streamReconnect); streamReconnect = null; }
   if (inputReconnect) { clearTimeout(inputReconnect); inputReconnect = null; }
-  try { streamWs && streamWs.close(); } catch { /* ignore */ }
+  closeStream();
   try { inputWs && inputWs.close(); } catch { /* ignore */ }
-  streamWs = null;
   inputWs = null;
-  streamConnected.value = false;
   inputConnected.value = false;
 }
 
@@ -250,7 +250,6 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   stop();
-  if (lastUrl) URL.revokeObjectURL(lastUrl);
   document.removeEventListener('fullscreenchange', onFsChange);
 });
 // A different container in the same modal → reconnect both channels cleanly.
@@ -278,6 +277,9 @@ defineExpose({ controlling: control });
 .crd-stage:focus-visible { box-shadow: inset 0 0 0 1.5px rgba(169, 157, 255, 0.6); }
 .crd-stage-control { cursor: crosshair; }
 .crd-frame { max-width: 100%; max-height: 100%; object-fit: contain; display: block; user-select: none; -webkit-user-drag: none; }
+/* As large as the live picture that follows, whatever size it was stored in. */
+.crd-frame[data-stored] { width: 100%; height: 100%; max-width: min(100%, 1920px); max-height: min(100%, 1080px); opacity: 0.72; }
+.crd .crd-stored { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); margin: 0; padding: 6px 12px; border-radius: 8px; font-size: 13px; white-space: nowrap; color: #e6e8f2; background: rgba(9, 10, 15, 0.82); pointer-events: none; }
 .crd-empty { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; font-size: 13.5px; color: var(--dmx-ink-3, var(--ot-muted)); }
 .crd-empty :deep(.dmx-icon) { width: 28px; height: 28px; fill: none; stroke: currentColor; stroke-width: 1.3; }
 .crd .crd-hint { flex: none; margin: 0; padding: 9px 16px 11px; font-size: 12.5px; color: var(--dmx-ink-3, var(--ot-muted)); }

@@ -71,9 +71,9 @@ test('sleeping computers preserve their setup and resume explicitly', async ({ p
   await expect(nav.getByRole('link', { name: 'Map', exact: true })).toHaveClass(/active/);
   await expect(nav.getByRole('link', { name: 'Computers', exact: true })).not.toHaveClass(/active/);
   await expect(page.getByText('Asleep. Its apps and files are kept.')).toBeVisible();
-  await expect(page.locator('.live-desktop')).toHaveCount(0);
+  await expect(page.locator('.dmpc__watch')).toHaveCount(0);
   await page.getByRole('button', { name: 'Resume Commander' }).click();
-  await expect(page.locator('.live-desktop')).toHaveCount(1);
+  await expect(page.locator('.dmpc__watch .live-desktop')).toHaveCount(1);
   expect(resumeCalls).toEqual([{ containerID: 'computer-1' }]);
 });
 
@@ -82,7 +82,7 @@ test('host outages have a diagnosis instead of an endless connecting screen', as
   await expect(page.getByText('The computer host is down')).toBeVisible();
   await expect(page.getByText('Docker engine is unreachable.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Resume Commander' })).toBeDisabled();
-  await expect(page.locator('.live-desktop')).toHaveCount(0);
+  await expect(page.locator('.dmpc__watch')).toHaveCount(0);
   expect(resumeCalls).toHaveLength(0);
 });
 
@@ -91,7 +91,7 @@ test('a running computer leads with its screen; its facts and repairs are inside
   const card = page.locator('[data-container-id="computer-1"]');
   await expect(card).toContainText('Commander');
   await expect(card).toContainText('On · used 2 minutes ago');
-  await expect(card.locator('.live-desktop')).toHaveCount(1);
+  await expect(card.locator('.dmpc__watch .live-desktop')).toHaveCount(1);
   await expect(card.getByRole('img', { name: 'Memory: 1.4 GB of 2 GB' })).toBeVisible();
   // Technical facts and ids stay off the card.
   expect(await card.innerText()).not.toMatch(/computer-1|VNC|Daemon|OOM|MB/);
@@ -125,7 +125,7 @@ test('right-click offers everything a computer can do', async ({ page }) => {
   await expect(item('Take control')).toHaveCount(0);
   await item('Resume').click();
   await expect.poll(() => resumeCalls).toEqual([{ containerID: 'computer-1' }]);
-  await expect(card.locator('.live-desktop')).toHaveCount(1);
+  await expect(card.locator('.dmpc__watch .live-desktop')).toHaveCount(1);
 
   await card.click({ button: 'right' });
   await expect(item('Resume')).toHaveCount(0);
@@ -144,4 +144,103 @@ test('nothing on the right-click menu acts on a computer while its host is down'
   const menu = page.getByTestId('menu');
   await expect(menu.getByRole('menuitem', { name: 'Resume', exact: true })).toBeDisabled();
   await expect(menu.getByRole('menuitem', { name: 'Restart computer', exact: true })).toBeDisabled();
+});
+
+/** The server's half of a screen: what each connection is sent, and how many there were. */
+async function screens(page: Page, serve: (socket: { note: (n: any) => void; picture: (width: number) => void }, nth: number) => void) {
+  const pictures = new Map<number, Buffer>();
+  for (const width of [640, 1280]) {
+    pictures.set(width, Buffer.from(await page.evaluate(w => {
+      const c = document.createElement('canvas'); c.width = w; c.height = w * 9 / 16;
+      const g = c.getContext('2d')!; g.fillStyle = '#1f6f78'; g.fillRect(0, 0, c.width, c.height); g.fillStyle = '#f2f2f2'; g.fillRect(c.width / 4, c.height / 4, c.width / 2, c.height / 2);
+      return c.toDataURL('image/jpeg').split(',')[1];
+    }, width), 'base64'));
+  }
+  const seen = { opened: 0, closed: 0 };
+  await page.routeWebSocket(/\/demiurge\/containers\/screen\/stream/, ws => {
+    ws.onClose(() => { seen.closed++; });
+    serve({ note: n => ws.send(JSON.stringify(n)), picture: w => ws.send(pictures.get(w)!) }, ++seen.opened);
+  });
+  return seen;
+}
+const agoIso = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+const widthOf = (page: Page, selector: string) => page.locator(selector).evaluate((i: HTMLImageElement) => i.naturalWidth).catch(() => 0);
+
+test('a tile shows the last picture at once, and opening it starts with that picture', async ({ page }, testInfo) => {
+  await computers(page, { suspended: false });
+  let live = () => {};
+  const seen = await screens(page, (socket, nth) => {
+    if (nth === 1) { socket.note({ live: false, takenAt: agoIso(1), asleep: false }); socket.picture(640); }
+    // The opened computer has not answered at all yet.
+    else live = () => { socket.note({ live: true }); socket.picture(1280); };
+  });
+  await page.goto('/demiurge/computers');
+  await expect.poll(() => widthOf(page, '.dmpc__watch img')).toBe(640);
+  await expect.poll(() => seen.closed).toBe(1); // one picture was enough: no stream is left running
+
+  await page.getByRole('button', { name: 'Take control of Commander' }).click();
+  const viewer = page.getByRole('dialog', { name: 'Control Commander' });
+  await expect(viewer.locator('.crd-frame')).toBeVisible({ timeout: 1_000 });
+  await expect(viewer).toContainText('Picture from 1 minute ago. The live one is on its way.');
+  await expect(viewer.getByRole('status')).toContainText('Connecting…');
+  const before = await viewer.locator('.crd-frame').boundingBox();
+  await page.screenshot({ path: testInfo.outputPath('viewer-stored.png') });
+
+  await expect.poll(() => seen.opened).toBe(2);
+  live();
+  await expect(viewer.getByRole('status')).toContainText('Watching live');
+  await expect(viewer.locator('.crd-stored')).toHaveCount(0);
+  await expect.poll(() => widthOf(page, '.crd-frame')).toBe(1280);
+  expect(before!.width).toBeGreaterThan(640); // not a small picture that jumps to full size
+});
+
+test('nothing is typed or clicked into a computer while only an earlier picture of it shows', async ({ page }) => {
+  await computers(page, { suspended: false });
+  let live = () => {};
+  const seen = await screens(page, socket => {
+    socket.note({ live: false, takenAt: agoIso(1), asleep: false }); socket.picture(640);
+    live = () => { socket.note({ live: true }); socket.picture(1280); };
+  });
+  const sent: any[] = [];
+  let inputs = 0;
+  await page.routeWebSocket(/\/containers\/remote\/input/, ws => { inputs++; ws.onMessage(m => { sent.push(JSON.parse(String(m))); }); });
+  await page.goto('/demiurge/computers');
+  await expect.poll(() => seen.closed).toBe(1);
+  await page.getByRole('button', { name: 'Take control of Commander' }).click();
+  const viewer = page.getByRole('dialog', { name: 'Control Commander' });
+  await viewer.getByRole('button', { name: 'Take control' }).click();
+  await expect.poll(() => inputs).toBe(1);
+  const act = async (letter: string) => {
+    await viewer.locator('.crd-frame').click();
+    await page.keyboard.press(letter);
+    await page.mouse.wheel(0, 100);
+  };
+  await act('a');
+  await page.waitForTimeout(300);
+  expect(sent.filter(m => m.t !== 'up')).toEqual([]);
+
+  live();
+  await expect(viewer.getByRole('status')).toContainText('You are in control');
+  await act('b');
+  await expect.poll(() => sent.map(m => m.t)).toEqual(expect.arrayContaining(['down', 'up', 'text', 'scroll']));
+  expect(sent.filter(m => m.t === 'text').map(m => m.text)).toEqual(['b']);
+});
+
+test('a sleeping computer shows what it last had on its screen', async ({ page }, testInfo) => {
+  await computers(page);
+  await screens(page, socket => { socket.note({ live: false, takenAt: agoIso(420), asleep: true }); socket.picture(640); });
+  await page.reload();
+  await page.getByRole('tab', { name: 'Computers' }).click();
+  await expect.poll(() => widthOf(page, '.dmpc__before img')).toBe(640);
+  await expect(page.getByText('Asleep. Its apps and files are kept.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Resume Commander' })).toBeEnabled();
+  await page.screenshot({ path: testInfo.outputPath('asleep.png') });
+});
+
+test('an old picture says how old it is', async ({ page }) => {
+  await computers(page, { suspended: false });
+  await screens(page, socket => { socket.note({ live: false, takenAt: agoIso(12), asleep: false }); socket.picture(640); });
+  await page.reload();
+  await page.getByRole('tab', { name: 'Computers' }).click();
+  await expect(page.getByText('Picture from 12 minutes ago')).toBeVisible();
 });

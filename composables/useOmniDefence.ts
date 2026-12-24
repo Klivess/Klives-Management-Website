@@ -908,13 +908,14 @@ export function useOmniDefence() {
     try { window.localStorage.setItem(PREFS_KEY, JSON.stringify(value)); } catch { /* storage blocked */ }
   }, { deep: true });
 
-  onMounted(async () => {
+  onMounted(() => {
     const stored = readStored(PREFS_KEY, DEFAULT_PREFS);
     prefs.value = { ...stored, tab: TABS.some(tab => tab.id === stored.tab) ? stored.tab : DEFAULT_PREFS.tab };
     hidden.value = document.visibilityState === 'hidden';
     document.addEventListener('visibilitychange', onVisibility);
     clockTimer = window.setInterval(() => { now.value = Date.now(); }, 1_000);
-    await refreshFast();
+    // The map waits for nothing: the overview's batch is as slow as the slowest thing in it.
+    void refreshFast();
     void refreshMap(true);
     void refreshSlow(true);
     startTimers();

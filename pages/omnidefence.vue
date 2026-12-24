@@ -202,7 +202,7 @@
             :error="errors.traffic"
             :classes="classes"
             :ip-index="ipIndex"
-            :now="now"
+            :now="minuteNow"
             :can-export="allowed.export"
             @apply="f => applyFilter('traffic', f)"
             @page="d => pageList('traffic', d)"

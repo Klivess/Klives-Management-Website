@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { openDefence, type DefenceApiMock } from './fixtures/omnidefence-api';
+import { defenceTestOrigin, installDefenceApiMock, openDefence, type DefenceApiMock } from './fixtures/omnidefence-api';
 
 /**
  * The OmniDefence console against a fake server shaped like production (fixtures/omnidefence-api.ts).
@@ -237,5 +237,36 @@ test.describe('OmniDefence console', () => {
     await openDefence(page);
     await expect(page.getByTestId('odx-verdict-title')).toBeVisible();
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), { timeout: 5_000 }).toBeLessThanOrEqual(1);
+  });
+
+  test('the map is asked for beside the overview, and drawn while that is still open', async ({ page }) => {
+    let release = () => {};
+    const held = new Promise<void>(resolve => { release = resolve; });
+    await installDefenceApiMock(page);
+    await page.route('https://klive.dev/batch', async route => {
+      if ((route.request().postData() ?? '').includes('/omnidefence/overview')) await held;
+      await route.fallback();
+    });
+    await page.context().addCookies([{ name: 'password', value: 'e2e-klives', url: defenceTestOrigin }]);
+    await page.goto('/omnidefence', { waitUntil: 'domcontentloaded' });
+    await expect(page.getByTestId('map-count')).toContainText(/[1-9]\d* shown|[1-9]\d*.*shown/, { timeout: 30_000 });
+    await expect(page.getByTestId('issue-hostile-answered')).toHaveCount(0);
+    release();
+    await expect(page.getByTestId('issue-hostile-answered')).toBeVisible();
+  });
+
+  test('the traffic table is not drawn again each second for a clock it does not show', async ({ page }) => {
+    await openDefence(page);
+    const table = page.getByTestId('traffic-table');
+    await expect(table.locator('tbody tr').first()).toBeVisible();
+    // Vue's own record of the table's panel: the times it was given over three seconds.
+    const clocks = await table.evaluate(async element => {
+      let panel = (element as any).__vueParentComponent;
+      while (panel && !('now' in panel.props)) panel = panel.parent;
+      const seen = new Set<number>();
+      for (let i = 0; i < 12; i++) { seen.add(panel.props.now); await new Promise(resolve => setTimeout(resolve, 250)); }
+      return seen.size;
+    });
+    expect(clocks).toBeLessThanOrEqual(2); // two when a minute ends meanwhile
   });
 });

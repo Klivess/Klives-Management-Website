@@ -15,7 +15,7 @@
         <div class="dmx-computers dmx-computers--large" :data-single="computers.length === 1 || undefined">
           <DemiurgeComputerCard
             v-for="c in computers" :key="c.containerID"
-            :computer="c" :label="labelFor(c)" show-live :host-down="hostDown && !isAwake(c)"
+            :computer="c" :label="labelFor(c)" :show-live="!control" :host-down="hostDown && !isAwake(c)"
             :busy="busy === c.containerID"
             @control="control = c" @inspect="inspecting = c" @resume="resume(c)" @repair="action => repair(c, action)"
           />
@@ -33,7 +33,7 @@
             <button class="dmx-iconbtn" aria-label="Close" @click="control = null"><DemiurgeIcon name="x" /></button>
           </header>
           <div class="dmx-control__body ot-os dmx-embed">
-            <DemiurgeContainerRemoteDesktop :container-id="control.containerID" :label="labelFor(control)" :fps="12" />
+            <DemiurgeContainerRemoteDesktop :container-id="control.containerID" :label="labelFor(control)" />
           </div>
         </section>
       </template>

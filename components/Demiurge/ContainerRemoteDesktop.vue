@@ -28,8 +28,9 @@
       @contextmenu.prevent.stop
       @keydown="onKeyDown"
     >
-      <img v-if="frameSrc" ref="img" :src="frameSrc" class="crd-frame" :data-stored="!live || undefined" :alt="label ? `${label}'s screen` : 'An agent\'s screen'" draggable="false" />
-      <div v-else class="crd-empty"><DemiurgeIcon name="monitor" /><p>{{ asleep ? 'Asleep. It wakes when its agent needs it.' : streamConnected ? 'Waiting for the picture…' : 'Connecting…' }}</p></div>
+      <canvas v-show="painted" ref="canvas" :class="painted ? 'crd-frame' : undefined" :data-stored="!live || undefined" role="img" :aria-label="label ? `${label}'s screen` : 'An agent\'s screen'"></canvas>
+      <img v-if="!painted && frameSrc" ref="img" :src="frameSrc" class="crd-frame" :data-stored="!live || undefined" :alt="label ? `${label}'s screen` : 'An agent\'s screen'" draggable="false" />
+      <div v-else-if="!painted" class="crd-empty"><DemiurgeIcon name="monitor" /><p>{{ asleep ? 'Asleep. It wakes when its agent needs it.' : streamConnected ? 'Waiting for the picture…' : 'Connecting…' }}</p></div>
       <p v-if="stored" class="crd-stored">{{ stored }}</p>
     </div>
 
@@ -53,7 +54,7 @@ const props = withDefaults(defineProps<{
   /* Full-resolution frames by default: precise clicking wants unscaled pixels. */
   maxWidth?: number;
   startControl?: boolean;
-}>(), { fps: 12, quality: 60, maxWidth: 1920, startControl: false });
+}>(), { fps: 20, quality: 60, maxWidth: 1920, startControl: false });
 
 const root = ref<HTMLElement | null>(null);
 const stage = ref<HTMLElement | null>(null);
@@ -68,11 +69,11 @@ function wsBase() { return KliveAPIUrl.replace('https', 'wss').replace('http', '
 // ── The picture (as in LiveDesktop, sharper and more often for interaction) ──
 let stopped = false;
 let streamReconnect: ReturnType<typeof setTimeout> | null = null;
-const { src: frameSrc, live, takenAt, asleep, connected: streamConnected, open, close: closeStream } = useComputerScreen({ closed: scheduleStreamReconnect });
+const { src: frameSrc, live, takenAt, asleep, connected: streamConnected, canvas, painted, open, close: closeStream } = useComputerScreen({ closed: scheduleStreamReconnect });
 
 function openStream() {
   if (stopped || !props.containerId || typeof window === 'undefined') return;
-  if (!open(props.containerId, { fps: props.fps, quality: props.quality, maxWidth: props.maxWidth })) scheduleStreamReconnect();
+  if (!open(props.containerId, { fps: props.fps, quality: props.quality, maxWidth: props.maxWidth }, true)) scheduleStreamReconnect();
 }
 function scheduleStreamReconnect() {
   if (stopped || streamReconnect) return;
@@ -82,16 +83,18 @@ function scheduleStreamReconnect() {
 const now = ref(Date.now());
 useDmxPoll(() => { now.value = Date.now(); }, 10_000);
 const status = computed(() => asleep.value ? 'Asleep' : !live.value ? 'Connecting…' : !control.value ? 'Watching live'
-  : inputConnected.value ? 'You are in control' : 'Reconnecting your keyboard and mouse…');
+  : !inputConnected.value ? 'Reconnecting your keyboard and mouse…' : agentBusy.value ? 'Its agent is finishing something. You are next…' : 'You are in control');
 /** What a picture that is not live is, so nobody takes it for the screen as it is now. */
 const stored = computed(() => {
-  if (!frameSrc.value || live.value) return '';
+  if (!(painted.value || frameSrc.value) || live.value) return '';
   const age = takenAt.value ? ageWords(new Date(takenAt.value).toISOString(), now.value) : '';
   return asleep.value ? `Asleep. This is its last picture${age ? `, from ${age} ago` : ''}.` : `Picture from ${age || 'some time'} ago. The live one is on its way.`;
 });
 
 // ── Input channel (two-way; same wire protocol as the host remote desktop) ──
 const inputConnected = ref(false);
+/** An agent's action that types or clicks is still running; what is typed and clicked now follows it. */
+const agentBusy = ref(false);
 let inputWs: WebSocket | null = null;
 let inputReconnect: ReturnType<typeof setTimeout> | null = null;
 
@@ -100,7 +103,8 @@ function openInput() {
   try {
     inputWs = new WebSocket(`${wsBase()}/demiurge/containers/remote/input?containerID=${encodeURIComponent(props.containerId)}&authorization=${encodeURIComponent(authCredential())}`);
     inputWs.onopen = () => { inputConnected.value = true; };
-    inputWs.onclose = () => { inputConnected.value = false; if (!stopped) scheduleInputReconnect(); };
+    inputWs.onmessage = e => { try { agentBusy.value = !!JSON.parse(e.data).waiting; } catch { /* ignore */ } };
+    inputWs.onclose = () => { inputConnected.value = agentBusy.value = false; if (!stopped) scheduleInputReconnect(); };
     inputWs.onerror = () => { try { inputWs && inputWs.close(); } catch { /* ignore */ } };
   } catch { scheduleInputReconnect(); }
 }
@@ -118,25 +122,28 @@ function send(obj: Record<string, unknown>) {
 }
 
 // ── Coordinate mapping: client pixel → normalized [0,1] of the streamed framebuffer ──
-// Accounts for object-fit: contain letterboxing inside the stage.
+// Accounts for object-fit: contain letterboxing inside the stage. While a button is down, a place beside
+// the picture counts as its edge, so that a drag can end there.
 function norm(e: { clientX: number; clientY: number }) {
-  const el = img.value;
-  if (!el || !el.naturalWidth || !el.naturalHeight) return null;
+  const el = painted.value ? canvas.value : img.value;
+  const width = el instanceof HTMLImageElement ? el.naturalWidth : el?.width, height = el instanceof HTMLImageElement ? el.naturalHeight : el?.height;
+  if (!el || !width || !height) return null;
   const rect = el.getBoundingClientRect();
-  const scale = Math.min(rect.width / el.naturalWidth, rect.height / el.naturalHeight);
-  const dispW = el.naturalWidth * scale;
-  const dispH = el.naturalHeight * scale;
+  const scale = Math.min(rect.width / width, rect.height / height);
+  const dispW = width * scale;
+  const dispH = height * scale;
   const offX = (rect.width - dispW) / 2;
   const offY = (rect.height - dispH) / 2;
   const x = (e.clientX - rect.left - offX) / dispW;
   const y = (e.clientY - rect.top - offY) / dispH;
-  if (x < 0 || x > 1 || y < 0 || y > 1) return null;
+  if (!pressed && (x < 0 || x > 1 || y < 0 || y > 1)) return null;
   return { x: Math.min(1, Math.max(0, x)), y: Math.min(1, Math.max(0, y)) };
 }
 
 const BTN: Record<number, string> = { 0: 'left', 1: 'middle', 2: 'right' };
 let pressed = false;
 let lastMoveSent = 0;
+let restingMove: ReturnType<typeof setTimeout> | null = null;
 let lastPt = { x: 0, y: 0 };
 
 function onPointerDown(e: PointerEvent) {
@@ -146,32 +153,53 @@ function onPointerDown(e: PointerEvent) {
   if (!p) return;
   lastPt = p;
   pressed = true;
+  forgetMove();
+  // The button may be let go anywhere on the page.
+  try { stage.value?.setPointerCapture(e.pointerId); } catch { /* ignore */ }
   send({ t: 'down', x: p.x, y: p.y, button: BTN[e.button] || 'left' });
 }
 function onPointerMove(e: PointerEvent) {
   if (!control.value) return;
-  const now = performance.now();
-  if (now - lastMoveSent < 22) return; // ~45 Hz cap
   const p = norm(e);
   if (!p) return;
-  lastMoveSent = now;
   lastPt = p;
-  send({ t: 'move', x: p.x, y: p.y });
+  // ~45 a second, and always the place where the mouse came to rest.
+  restingMove ??= setTimeout(() => {
+    restingMove = null;
+    lastMoveSent = performance.now();
+    if (control.value) send({ t: 'move', x: lastPt.x, y: lastPt.y });
+  }, Math.max(0, 22 - (performance.now() - lastMoveSent)));
+}
+/** A click says itself where it is, and a move sent after it would come late. */
+function forgetMove() {
+  if (restingMove) clearTimeout(restingMove);
+  restingMove = null;
 }
 function onPointerUp(e: PointerEvent) {
   if (!control.value) return;
   const p = norm(e) || lastPt;
+  forgetMove();
   if (pressed) send({ t: 'up', x: p.x, y: p.y, button: BTN[e.button] || 'left' });
   pressed = false;
 }
 function onWheel(e: WheelEvent) {
   if (!control.value) return;
   const p = norm(e) || lastPt;
-  const notch = (d: number) => Math.min(5, Math.max(1, Math.round(Math.abs(d) / 100)));
-  const dy = e.deltaY ? -Math.sign(e.deltaY) * notch(e.deltaY) : 0;
-  const dx = e.deltaX ? Math.sign(e.deltaX) * notch(e.deltaX) : 0;
-  if (dy || dx) send({ t: 'scroll', x: p.x, y: p.y, dy, dx });
+  // A trackpad sends dozens of small turns a second. One notch each scrolled far too much and went on for
+  // seconds, so they add up to whole notches of 100 pixels.
+  const pixels = e.deltaMode === 1 ? 100 / 3 : e.deltaMode === 2 ? 800 : 1;
+  if (e.timeStamp - wheel.at > 400 || Math.sign(e.deltaY) === -Math.sign(wheel.y)) wheel.x = wheel.y = 0;
+  wheel.at = e.timeStamp;
+  wheel.x += e.deltaX * pixels;
+  wheel.y += e.deltaY * pixels;
+  const notches = (d: number) => Math.min(5, Math.max(-5, Math.trunc(Math.round(d) / 100)));
+  const dy = notches(wheel.y), dx = notches(wheel.x);
+  if (!dy && !dx) return;
+  wheel.y -= dy * 100;
+  wheel.x -= dx * 100;
+  send({ t: 'scroll', x: p.x, y: p.y, dy: -dy, dx });
 }
+const wheel = { x: 0, y: 0, at: 0 };
 
 // ── Keyboard (X11 keysym names understood by the container's VNC transport) ──
 const KEYMAP: Record<string, string> = {
@@ -236,12 +264,13 @@ function start() {
 }
 function stop() {
   stopped = true;
+  forgetMove();
   if (streamReconnect) { clearTimeout(streamReconnect); streamReconnect = null; }
   if (inputReconnect) { clearTimeout(inputReconnect); inputReconnect = null; }
   closeStream();
   try { inputWs && inputWs.close(); } catch { /* ignore */ }
   inputWs = null;
-  inputConnected.value = false;
+  inputConnected.value = agentBusy.value = false;
 }
 
 onMounted(() => {

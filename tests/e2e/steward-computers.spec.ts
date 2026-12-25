@@ -159,9 +159,9 @@ test('nothing on the right-click menu acts on a computer while its host is down'
 });
 
 /** The server's half of a screen: what each connection is sent, and how many there were. */
-async function screens(page: Page, serve: (socket: { note: (n: any) => void; picture: (width: number) => void }, nth: number) => void) {
+async function screens(page: Page, serve: (socket: { note: (n: any) => void; picture: (width: number) => void; answers: () => number }, nth: number) => void) {
   const pictures = new Map<number, Buffer>();
-  for (const width of [640, 1280]) {
+  for (const width of [64, 640, 1280]) {
     pictures.set(width, Buffer.from(await page.evaluate(w => {
       const c = document.createElement('canvas'); c.width = w; c.height = w * 9 / 16;
       const g = c.getContext('2d')!; g.fillStyle = '#1f6f78'; g.fillRect(0, 0, c.width, c.height); g.fillStyle = '#f2f2f2'; g.fillRect(c.width / 4, c.height / 4, c.width / 2, c.height / 2);
@@ -170,13 +170,15 @@ async function screens(page: Page, serve: (socket: { note: (n: any) => void; pic
   }
   const seen = { opened: 0, closed: 0 };
   await page.routeWebSocket(/\/demiurge\/containers\/screen\/stream/, ws => {
+    let answers = 0;
     ws.onClose(() => { seen.closed++; });
-    serve({ note: n => ws.send(JSON.stringify(n)), picture: w => ws.send(pictures.get(w)!) }, ++seen.opened);
+    ws.onMessage(() => { answers++; });
+    serve({ answers: () => answers, note: n => ws.send(JSON.stringify(n)), picture: w => ws.send(pictures.get(w)!) }, ++seen.opened);
   });
   return seen;
 }
 const agoIso = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
-const widthOf = (page: Page, selector: string) => page.locator(selector).evaluate((i: HTMLImageElement) => i.naturalWidth).catch(() => 0);
+const widthOf = (page: Page, selector: string) => page.locator(selector).evaluate((i: HTMLImageElement & HTMLCanvasElement) => i.naturalWidth ?? i.width).catch(() => 0);
 
 test('a tile shows the last picture at once, and opening it starts with that picture', async ({ page }, testInfo) => {
   await computers(page, { suspended: false });
@@ -255,4 +257,62 @@ test('an old picture says how old it is', async ({ page }) => {
   await page.reload();
   await page.getByRole('tab', { name: 'Computers' }).click();
   await expect(page.getByText('Picture from 12 minutes ago')).toBeVisible();
+});
+
+/** Opens the only computer and takes control of it, with a server that says what `serve` sends. */
+async function controlled(page: Page) {
+  await computers(page, { suspended: false });
+  let server!: { note: (n: any) => void; picture: (width: number) => void; answers: () => number };
+  await screens(page, socket => { server = socket; socket.note({ live: true }); socket.picture(1280); });
+  const sent: any[] = [];
+  let input!: { send: (m: string) => void };
+  await page.routeWebSocket(/\/containers\/remote\/input/, ws => { input = ws; ws.onMessage(m => { sent.push(JSON.parse(String(m))); }); });
+  await page.goto('/demiurge/computers');
+  await page.getByRole('button', { name: 'Take control of Commander' }).click();
+  const viewer = page.getByRole('dialog', { name: 'Control Commander' });
+  await viewer.getByRole('button', { name: 'Take control' }).click();
+  await expect(viewer.getByRole('status')).toContainText('You are in control');
+  return { viewer, server: () => server, sent, input: () => input };
+}
+
+test('a part of the screen is painted where it changed, and every live picture is answered', async ({ page }) => {
+  const { viewer, server } = await controlled(page);
+  const screen = viewer.locator('.crd-frame');
+  const colour = (x: number, y: number) => screen.evaluate((c: HTMLCanvasElement, at) => Array.from(c.getContext('2d')!.getImageData(at[0], at[1], 1, 1).data.slice(0, 3)), [x, y]);
+  await expect.poll(() => widthOf(page, '.crd-frame')).toBe(1280);
+  await expect.poll(() => server().answers()).toBe(1);
+  const before = await colour(660, 340);
+  expect(before[0]).toBeGreaterThan(220); // the light middle of the whole picture
+
+  server().note({ part: { x: 656, y: 336 } });
+  server().picture(64);
+  await expect.poll(() => server().answers()).toBe(2);
+  expect((await colour(660, 340))[0]).toBeLessThan(60); // the part's own dark edge
+  expect(await colour(600, 340)).toEqual(await colour(610, 340));
+  expect((await colour(600, 340))[0]).toBeGreaterThan(220); // beside it nothing changed
+  expect(await widthOf(page, '.crd-frame')).toBe(1280);
+});
+
+test('small turns of a trackpad add up, and a drag may end beside the picture', async ({ page }) => {
+  const { viewer, sent } = await controlled(page);
+  const box = (await viewer.locator('.crd-frame').boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  for (let i = 0; i < 10; i++) await page.mouse.wheel(0, 30);
+  await expect.poll(() => sent.filter(m => m.t === 'scroll').reduce((n, m) => n + m.dy, 0)).toBe(-3);
+  await page.waitForTimeout(100);
+  expect(sent.filter(m => m.t === 'scroll').reduce((n, m) => n + m.dy, 0)).toBe(-3);
+
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2, 1, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(() => sent.at(-1)?.t).toBe('up');
+  expect(sent.at(-1).y).toBe(0);
+});
+
+test('the viewer says when an agent is still busy with the computer', async ({ page }) => {
+  const { viewer, input } = await controlled(page);
+  input().send(JSON.stringify({ waiting: true }));
+  await expect(viewer.getByRole('status')).toContainText('Its agent is finishing something. You are next…');
+  input().send(JSON.stringify({ waiting: false }));
+  await expect(viewer.getByRole('status')).toContainText('You are in control');
 });

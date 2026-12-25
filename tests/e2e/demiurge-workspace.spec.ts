@@ -932,11 +932,11 @@ test('somebody who controls a computer keeps it when the tab is hidden', async (
   await page.goto('/demiurge/storefront?tab=computers');
   await page.getByRole('button', { name: 'Take control of' }).first().click({ timeout: 30_000 });
   await expect(page.getByRole('dialog', { name: /^Control / })).toBeVisible();
-  await expect.poll(() => open.size).toBe(2);
+  // The small pictures behind it rest, so that this one has the connection to itself.
+  await expect.poll(() => [open.size, started() > 1]).toEqual([1, true]);
   const mine = [...open].at(-1), before = started();
   await hide(page, true);
-  await expect.poll(() => open.size, { timeout: 8_000 }).toBe(1);
-  await page.waitForTimeout(2500);
+  await page.waitForTimeout(8000); // small pictures rest after five seconds
   expect([...open]).toEqual([mine]);
   expect(started()).toBe(before);
 });

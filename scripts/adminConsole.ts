@@ -77,6 +77,20 @@ export interface AdminUpdater {
   LastNewCommitUtc: string | null;
 }
 
+/** How far the running build is from master, as GitHub counts it. The server asks while someone is looking. */
+export interface AdminMaster {
+  Branch: string;
+  /** Null until GitHub has answered once, or when it does not know the running commit. */
+  Behind: number | null;
+  Ahead: number | null;
+  CommitOnGitHub: boolean;
+  Url: string | null;
+  /** When the counts were true; null when GitHub has not answered yet. */
+  CheckedUtc: string | null;
+  /** Why the latest check got no answer. */
+  Error: string | null;
+}
+
 export interface AdminStats {
   TimeStatisticsGenerated: string;
   lastOmnipotentUpdate?: string;
@@ -110,6 +124,7 @@ export interface AdminStats {
   // Newer servers only.
   Build?: AdminBuild | null;
   Updater?: AdminUpdater | null;
+  Master?: AdminMaster | null;
   LastDeploy?: AdminLastDeploy | null;
   ErrorsLastHour?: number;
   ErrorsLoggedTotal?: number;
@@ -1061,6 +1076,44 @@ export function computeIssues(input: IssueInput): Issue[] {
   }
 
   return issues.sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]);
+}
+
+export interface MasterGap {
+  /** "3 commits behind master". */
+  text: string;
+  /** How fresh that is, and what went wrong since. */
+  title: string;
+  behind: number;
+  branch: string;
+  upToDate: boolean;
+  /** The commits in between, on GitHub. Null when there are none to show. */
+  url: string | null;
+}
+
+/** The running build against master, in words. Null until the server has asked, or when it never does (an older one). */
+export function masterGap(master: AdminMaster | null | undefined, now: number): MasterGap | null {
+  if (!master) return null;
+  const branch = master.Branch || 'master';
+  const behind = master.Behind ?? 0;
+  const ahead = master.Ahead ?? 0;
+  const commits = (count: number) => `${fmtInt(count)} commit${count === 1 ? '' : 's'}`;
+  let text = `up to date with ${branch}`;
+  if (!master.CheckedUtc) text = `not compared with ${branch} yet`;
+  else if (!master.CommitOnGitHub) text = 'built from a commit that is not on GitHub';
+  else if (behind) text = `${commits(behind)} behind ${branch}${ahead ? `, ${fmtInt(ahead)} ahead` : ''}`;
+  else if (ahead) text = `${commits(ahead)} ahead of ${branch}`;
+  return {
+    text,
+    title: [
+      master.CheckedUtc ? `Checked on GitHub ${fmtRelative(master.CheckedUtc, now)}.` : '',
+      master.Error ? `The last check failed: ${master.Error}` : '',
+      behind || ahead ? 'Opens the commits on GitHub.' : '',
+    ].filter(Boolean).join(' '),
+    behind,
+    branch,
+    upToDate: !!master.CheckedUtc && master.CommitOnGitHub && !behind && !ahead,
+    url: behind || ahead ? master.Url : null,
+  };
 }
 
 export function sameCommit(a: string, b: string): boolean {

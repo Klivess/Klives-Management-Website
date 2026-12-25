@@ -565,6 +565,9 @@
   font-size: 11.5px;
 }
 .adm-hero__foot b { color: var(--adm-ink-2); font-weight: 500; }
+.adm .adm-hero__gap { color: var(--adm-ink-3); }
+.adm .adm-hero__gap[data-tone] { color: color-mix(in srgb, var(--tone) 78%, white); font-weight: 500; }
+.adm a.adm-hero__gap:hover { color: var(--adm-ink); text-decoration: underline; }
 .adm .adm-hero__more { color: var(--adm-ink-3); font-size: 11.5px; }
 .adm .adm-hero__more:hover { color: var(--adm-ink); }
 

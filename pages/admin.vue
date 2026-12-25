@@ -34,7 +34,8 @@
         </button>
         <button v-if="can('system.update.deploy')" class="adm-btn" :disabled="deployBusy" data-testid="adm-deploy" @click="deployOpen = true">
           <AdminIcon name="deploy" />Update
-          <span v-if="stats?.Build?.CommitShort" class="adm-chip adm-chip--mono">{{ stats.Build.CommitShort }}</span>
+          <span v-if="gap?.behind" class="adm-chip" data-tone="warn" :title="gap.text">{{ fmtInt(gap.behind) }} behind</span>
+          <span v-else-if="stats?.Build?.CommitShort" class="adm-chip adm-chip--mono">{{ stats.Build.CommitShort }}</span>
         </button>
       </div>
     </header>
@@ -89,6 +90,7 @@
             :machine="stats?.MachineName ?? ''"
             :commit="stats?.Build?.CommitShort ?? ''"
             :built-label="builtLabel"
+            :gap="gap"
             @restart="name => admin.controlService(name, 'restart')"
             @deploy="deployOpen = true"
             @jump="jumpTo"
@@ -295,9 +297,7 @@
         <li v-if="stats?.Build?.CommitShort">
           <AdminIcon name="commit" />
           <span>Running <b class="adm-mono">{{ stats.Build.CommitShort }}</b>, built {{ fmtRelative(stats.Build.BuiltUtc, now) }}.
-            <template v-if="stats.Updater?.LastSeenSha">
-              {{ deployAhead ? `GitHub is at ${stats.Updater.LastSeenSha.slice(0, 7)}: this will bring it in.` : 'GitHub has nothing newer, so this rebuilds the same commit.' }}
-            </template>
+            {{ deployBrings }}
           </span>
         </li>
         <li>
@@ -336,7 +336,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { UPTIME_RANGES, useAdminConsole } from '~/composables/useAdminConsole';
 import {
-  driveTone, fmtDuration, fmtGB, fmtInt, fmtMB, fmtMs, fmtCompact, fmtRelative, logsLink, memoryTone, sameCommit, toMs, usageTone,
+  driveTone, fmtDuration, fmtGB, fmtInt, fmtMB, fmtMs, fmtCompact, fmtRelative, logsLink, masterGap, memoryTone, toMs, usageTone,
   type AdminCommand, type AdminDisk, type Tone,
 } from '~/scripts/adminConsole';
 import { HEALTH_PAGE } from '~/scripts/serverHealth';
@@ -479,10 +479,13 @@ const builtLabel = computed(() => {
 
 // ───────────────────────────── update ─────────────────────────────
 
-const deployAhead = computed(() => {
-  const build = stats.value?.Build;
-  const updater = stats.value?.Updater;
-  return !!(build?.Commit && updater?.LastSeenSha && !sameCommit(updater.LastSeenSha, build.Commit));
+const gap = computed(() => masterGap(stats.value?.Master, now.value));
+/** What an update would change, as far as GitHub has said. */
+const deployBrings = computed(() => {
+  if (!gap.value) return '';
+  const { behind, branch, upToDate } = gap.value;
+  if (behind) return `GitHub has ${fmtInt(behind)} newer commit${behind === 1 ? '' : 's'} on ${branch}: this will bring ${behind === 1 ? 'it' : 'them'} in.`;
+  return upToDate ? 'GitHub has nothing newer, so this rebuilds the same commit.' : '';
 });
 /** Long past the usual restart time: say so instead of spinning quietly. */
 const deployOverdue = computed(() => deployBusy.value && deployElapsed.value > Math.max(600, (typicalRestart.value ?? 300) * 2.5));

@@ -1,6 +1,7 @@
 import type { Page, Route } from '@playwright/test';
 import { catalogPayload, mePayload, permissionsForRank } from './permissions';
 import { serverHealthAnswer, type HealthVariant } from './server-health-api';
+import type { AdminMaster } from '../../../scripts/adminConsole';
 import type { HealthNow, Incident } from '../../../scripts/serverHealth';
 
 /**
@@ -59,6 +60,8 @@ export interface AdminApiMock {
   /** How the next update ends. 'restart' is the server from before it reported an outcome. */
   updateEnds: 'restart' | 'refused' | 'build-failed';
   lastDeploy: Record<string, unknown> | null;
+  /** What GitHub said about the running commit. Null is a server that has not asked yet. An update that works clears it. */
+  master: Partial<AdminMaster> | null;
   /** Holds back the reply to opening a terminal session, as the live server does while it starts a new one. */
   terminalOpenDelayMs: number;
 }
@@ -158,6 +161,7 @@ export async function installAdminApiMock(page: Page, options: AdminMockOptions 
     healthSays: options.healthSays ?? {},
     updateEnds: 'restart',
     lastDeploy: null,
+    master: {},
     terminalOpenDelayMs: 0,
     services: [
       ...SERVICE_NAMES.map(([Name, Anteriority]) => ({
@@ -295,6 +299,10 @@ export async function installAdminApiMock(page: Page, options: AdminMockOptions 
           Runtime: '.NET 9.0.4',
         },
         Updater: { Branch: 'master', LastSeenSha: commit, LastCheckUtc: new Date(now - 8_000).toISOString(), LastCheckOk: true, LastError: null, PollIntervalSeconds: 15, AutoDeploy: true, LastNewCommitUtc: null },
+        Master: state.master && {
+          Branch: 'master', Behind: 0, Ahead: 0, CommitOnGitHub: true, Url: `https://github.com/Klivess/Omnipotent/compare/${commit}...master`,
+          CheckedUtc: new Date(now - 65_000).toISOString(), Error: null, ...state.master,
+        },
         ...(state.lastDeploy ? { LastDeploy: state.lastDeploy } : {}),
         ErrorsLastHour: state.services.reduce((sum, service) => sum + service.errorsLastHour, 0),
         ErrorsLoggedTotal: v.errors,
@@ -514,7 +522,7 @@ export async function installAdminApiMock(page: Page, options: AdminMockOptions 
         if (offlineUntilCalls === 0) {
           // The process that comes back is a new one, on the new commit.
           processStartedAt = Date.now() - 4_000;
-          if (state.updateEnds !== 'build-failed') commit = COMMIT_B;
+          if (state.updateEnds !== 'build-failed') { commit = COMMIT_B; state.master = {}; }
           for (const service of state.services) service.startedAt = processStartedAt + 1_000;
         }
       }

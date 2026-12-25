@@ -95,14 +95,15 @@ const sessionWord = computed(() => {
   if (!props.status?.automationEnabled) return 'not used here';
   if (!s) return '—';
   if (s.loginPromptOpen) return 'waiting for you';
-  if (s.problem) return 'needs approving';
+  if (s.problem) return s.needsApproval === false ? 'retrying' : 'needs approving';
   return s.lastWorkedUtc ? 'working' : 'unchecked';
 });
 const sessionDetail = computed(() => {
   const s = session.value;
   if (!s) return '';
   if (s.problem) return `down since ${isRealDate(s.problemSinceUtc) ? fmtDateTime(s.problemSinceUtc) : '—'}${isRealDate(s.lastWorkedUtc) ? ` · last worked ${fmtAgo(s.lastWorkedUtc, props.now)}` : ''}`;
-  return isRealDate(s.lastWorkedUtc) ? `proved ${fmtAgo(s.lastWorkedUtc, props.now)}` : '';
+  const proved = isRealDate(s.lastWorkedUtc) ? `proved ${fmtAgo(s.lastWorkedUtc, props.now)}` : '';
+  return proved && isRealDate(s.approvalEndsUtc) ? `${proved} · renews itself` : proved;
 });
 const steps = computed(() => (props.status?.startupSteps ?? []).filter((s) => s.ms > 0));
 /** Null on a bot build that doesn't report them (the section is then hidden, not shown as "none"). */

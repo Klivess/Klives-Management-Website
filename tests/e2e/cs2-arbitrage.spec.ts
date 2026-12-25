@@ -333,6 +333,20 @@ test.describe('CS2 Arbitrage console', () => {
     await expect(verdict).toContainText('Steam exit off');
   });
 
+  test('asks for no approval while the bot is only waiting for Steam to answer', async ({ page }) => {
+    await openCs2(page, { steamUnreachableForMs: 10 * 60_000 });
+    await expect(page.getByTestId('steam-session')).toContainText('retrying');
+    await expect(page.getByTestId('need-stuck-buy-stuck')).toBeVisible();
+    await expect(page.getByTestId('need-steam-login')).toHaveCount(0);
+  });
+
+  test('says so when Steam has not answered for hours, still with nothing to approve', async ({ page }) => {
+    await openCs2(page, { steamUnreachableForMs: 3 * 3_600_000 });
+    await expect(page.getByTestId('need-steam-login')).toContainText('Steam not reachable');
+    await expect(page.getByTestId('need-steam-login')).toContainText('Nothing for you to approve');
+    await expect(page.getByTestId('need-action-steam-login')).toHaveCount(0);
+  });
+
   test('an older bot build degrades: no funnel counts, and new actions explain themselves', async ({ page }) => {
     await openCs2(page, { scenario: 'legacy' });
     await expect(page.getByTestId('funnel-totals')).toContainText('model not counted yet');

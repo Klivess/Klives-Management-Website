@@ -37,7 +37,7 @@ async function fulfil(route: Route, payload: unknown, status = 200) {
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
 /** `holdPositions` keeps the analytics back until it settles; 'unreadable' then answers them with a 500. */
-export async function installCs2ApiMock(page: Page, options: { scenario?: Cs2Scenario; role?: DashboardRole; holdPositions?: Promise<void | 'unreadable'> } = {}): Promise<Cs2ApiMock> {
+export async function installCs2ApiMock(page: Page, options: { scenario?: Cs2Scenario; role?: DashboardRole; holdPositions?: Promise<void | 'unreadable'>; steamUnreachableForMs?: number } = {}): Promise<Cs2ApiMock> {
   const scenario = options.scenario ?? 'normal';
   const legacy = scenario === 'legacy';
   const now = Date.now();
@@ -143,7 +143,11 @@ export async function installCs2ApiMock(page: Page, options: { scenario?: Cs2Sce
     steamSession: {
       problem: "Steam rejected the saved login; it needs approving in the Steam app", problemSinceUtc: iso(-16 * D), lastWorkedUtc: null, checkedUtc: iso(-60_000),
       loginPromptOpen: mock.state.loginPromptOpen, lastLoginPromptUtc: null, lastLoginPromptOutcome: null,
-      ...(legacy ? {} : { refreshTokenRejectedUtc: iso(-13.6 * H) }),
+      ...(legacy ? {} : { refreshTokenRejectedUtc: iso(-13.6 * H), needsApproval: true, approvalEndsUtc: null }),
+      ...(options.steamUnreachableForMs == null ? {} : {
+        problem: "Steam can't be reached to renew the login; the bot keeps trying", problemSinceUtc: iso(-options.steamUnreachableForMs),
+        needsApproval: false, refreshTokenRejectedUtc: null, lastWorkedUtc: iso(-options.steamUnreachableForMs), approvalEndsUtc: iso(180 * D),
+      }),
     },
     exitModel: {
       settings: { CapitalCostPerDay: 0.002, RiskAversion: 2, RelistHorizonDays: 21, ConversionSigma: 0.04 },
@@ -320,7 +324,7 @@ export async function installCs2ApiMock(page: Page, options: { scenario?: Cs2Sce
   return mock;
 }
 
-export async function openCs2(page: Page, options: { scenario?: Cs2Scenario; role?: DashboardRole; path?: string; holdPositions?: Promise<void | 'unreadable'> } = {}): Promise<Cs2ApiMock> {
+export async function openCs2(page: Page, options: { scenario?: Cs2Scenario; role?: DashboardRole; path?: string; holdPositions?: Promise<void | 'unreadable'>; steamUnreachableForMs?: number } = {}): Promise<Cs2ApiMock> {
   const api = await installCs2ApiMock(page, options);
   const role = options.role ?? 'Klives';
   await page.context().addCookies([{ name: 'password', value: `e2e-${role.toLowerCase()}`, url: dashboardTestOrigin }]);

@@ -326,8 +326,10 @@ export function cs2Pulse(status: any, now: number): HomePulse | null {
   const engine = status.engine ?? {};
   const findings: HomeFinding[] = [];
   const session = status.steamSession ?? {};
-  if (session.problem) {
-    const since = toMs(session.problemSinceUtc);
+  const sessionSince = toMs(session.problemSinceUtc);
+  // needsApproval false: Steam can't be reached and the bot is retrying, so it is a finding only once it lasts.
+  if (session.problem && (session.needsApproval !== false || (sessionSince != null && now - sessionSince > 60 * 60_000))) {
+    const since = sessionSince;
     findings.push({ id: 'cs2:steam', system: 'CS2 Arbitrage', tone: 'warn', title: clip(session.problem, 80), detail: since ? `Since ${fmtRelative(since, now)}; Steam selling and the wallet balance wait on it` : undefined, href: '/schemery/cs2arbitragebot', since });
   }
   const lastFeed = toMs(engine.LastFeedPollUtc);

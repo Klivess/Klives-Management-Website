@@ -375,6 +375,10 @@ export const CATEGORY_LABELS: Record<string, string> = {
 export interface Cs2SteamSession {
   problem?: string | null;
   problemSinceUtc?: string | null;
+  /** False when Steam just can't be reached and the bot keeps trying; missing on older bot builds, where every problem read as needing approval. */
+  needsApproval?: boolean;
+  /** When the approved login runs out unless a renewal extends it. */
+  approvalEndsUtc?: string | null;
   lastWorkedUtc?: string | null;
   checkedUtc?: string | null;
   loginPromptOpen?: boolean;
@@ -845,7 +849,12 @@ export function cs2Attention(ctx: Cs2Context): Cs2Attention[] {
   }
 
   const session = s?.steamSession;
-  if (s?.automationEnabled && session?.problem) {
+  if (s?.automationEnabled && session?.problem && session.needsApproval === false && !session.loginPromptOpen) {
+    // Nothing to approve: the bot is retrying. Only worth a line once it has gone on for a while.
+    if (isRealDate(session.problemSinceUtc) && now - ms(session.problemSinceUtc) > 60 * 60_000) {
+      items.push({ key: 'steam-login', tone: 'warn', title: 'Steam not reachable', detail: `${session.problem} (since ${fmtDateTime(session.problemSinceUtc)}). Nothing for you to approve.` });
+    }
+  } else if (s?.automationEnabled && session?.problem) {
     const since = session.problemSinceUtc ?? session.refreshTokenRejectedUtc;
     items.push({
       key: 'steam-login', tone: 'warn', title: session.loginPromptOpen ? 'Steam login waiting for you' : 'Steam login needs approving',

@@ -11,17 +11,7 @@
       <button class="dmx-btn dmx-btn--go" :disabled="busy" @click="runFleet('unhalt')"><DemiurgeIcon name="play" />Unhalt all</button>
     </template>
   </DemiurgeDialog>
-  <DemiurgeDialog :open="broadcastOpen" title="Broadcast to every Steward" subtitle="Sent to each live Steward's Commander as a task. Shelved and completed Stewards are skipped; paused ones read it when they next wake." @close="broadcastOpen = false">
-    <div class="dmx-field">
-      <label for="dmx-broadcast">Message</label>
-      <textarea id="dmx-broadcast" v-model="broadcastText" class="dmx-textarea" rows="5" :disabled="busy" @keydown.ctrl.enter="sendBroadcast"></textarea>
-    </div>
-    <template #foot>
-      <span class="dmx-dim" style="margin-right: auto; font-size: 11.5px; align-self: center"><span class="dmx-kbd">Ctrl</span> <span class="dmx-kbd">Enter</span> sends</span>
-      <button class="dmx-btn dmx-btn--ghost" @click="broadcastOpen = false">Cancel</button>
-      <button class="dmx-btn dmx-btn--primary" :disabled="busy || !broadcastText.trim()" @click="sendBroadcast"><DemiurgeIcon name="broadcast" />Send to all</button>
-    </template>
-  </DemiurgeDialog>
+  <DemiurgeBroadcastDialog :broadcast="props.fleet.broadcast" />
 
   <Teleport to="body">
     <template v-if="defaultsOpen">
@@ -42,7 +32,8 @@ import type { useDemiurgeFleet } from '~/composables/useDemiurgeFleet';
 import DemiurgeSettingsPanel from '~/components/Demiurge/SettingsPanel.vue';
 import DemiurgeIcon from '~/components/Demiurge/Icon.vue';
 import DemiurgeDialog from '~/components/Demiurge/Dialog.vue';
+import DemiurgeBroadcastDialog from '~/components/Demiurge/BroadcastDialog.vue';
 
 const props = defineProps<{ fleet: ReturnType<typeof useDemiurgeFleet> }>();
-const { confirm, haltable, haltedCount, busy, broadcastOpen, broadcastText, defaultsOpen, fleet: runFleet, sendBroadcast } = props.fleet;
+const { confirm, haltable, haltedCount, busy, defaultsOpen, fleet: runFleet } = props.fleet;
 </script>

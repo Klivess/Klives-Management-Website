@@ -1,6 +1,7 @@
 import { computed, ref, watch, type Ref } from 'vue';
 import { useAccess } from '~/composables/useAccess';
 import { dmxGet, dmxPost, useDmxPoll, useDmxToasts } from '~/composables/useDemiurgeConsole';
+import { useDemiurgeBroadcast } from '~/composables/useDemiurgeBroadcast';
 import { useDmxMenu, type DmxMenuItem } from '~/composables/useDemiurgeMenu';
 import type { OverviewSnapshot } from '~/composables/useDemiurgeOverview';
 import { fleetVerdict, isRunnable, type DmCacheHalt, type DmCommand, type DmNeed, type DmNeedGate } from '~/scripts/demiurgeConsole';
@@ -72,8 +73,8 @@ export function useDemiurgeFleet(data: Ref<OverviewSnapshot | null>, now: Ref<nu
   // ── actions ──
   const busy = ref(false);
   const confirm = ref<'' | 'halt' | 'unhalt'>('');
-  const broadcastOpen = ref(false);
-  const broadcastText = ref('');
+  const broadcast = useDemiurgeBroadcast(live);
+  const openBroadcast = broadcast.show;
   const defaultsOpen = ref(false);
 
   function nameOf(id: string) { return data.value?.stewards.find(p => p.stewardID === id)?.name || 'the Steward'; }
@@ -111,19 +112,6 @@ export function useDemiurgeFleet(data: Ref<OverviewSnapshot | null>, now: Ref<nu
     cacheHalt.value = r.body?.halt ?? cacheHalt.value;
     toast(r.pending ? 'Clearing the prompt-cache halt: still settling.' : unhalt ? `Halt cleared; ${r.body?.restored ?? 0} Steward(s) restored.` : 'Latch cleared. Stewards stay halted until you unhalt them.', r.pending ? 'need' : 'work', 6000);
     await Promise.all([refresh(), loadCacheHealth()]);
-  }
-
-  function openBroadcast() { broadcastText.value = ''; broadcastOpen.value = true; }
-  async function sendBroadcast() {
-    const text = broadcastText.value.trim();
-    if (busy.value || !text) return;
-    busy.value = true;
-    const r = await dmxPost('/demiurge/broadcast', { text });
-    busy.value = false;
-    if (!r.ok) { toast(r.error, 'fault', 6000); return; }
-    broadcastOpen.value = false;
-    const b = r.body ?? {};
-    toast(`Broadcast accepted by ${b.accepted ?? 0}: ${b.delivered ?? 0} delivered now, ${b.deferred ?? 0} on next wake${b.rejected ? `, ${b.rejected} refused` : ''}.`, b.rejected ? 'need' : 'work', 7000);
   }
 
   async function resolveGate(stewardID: string, gateID: string, decision: string, comment: string) {
@@ -181,7 +169,7 @@ export function useDemiurgeFleet(data: Ref<OverviewSnapshot | null>, now: Ref<nu
 
   return {
     can, live, working, haltedCount, haltable, cacheHalt, needs, verdict, busy, confirm,
-    broadcastOpen, broadcastText, defaultsOpen, commands,
-    act, fleet, clearCacheHalt, openBroadcast, sendBroadcast, resolveGate, stewardMenu, fleetMenu,
+    broadcast, defaultsOpen, commands,
+    act, fleet, clearCacheHalt, openBroadcast, resolveGate, stewardMenu, fleetMenu,
   };
 }

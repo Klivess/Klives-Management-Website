@@ -172,6 +172,111 @@ test('right-click on a Steward in the list offers what can be done to it', async
   await expect.poll(() => state.mutations.at(-1)).toEqual({ path:'/demiurge/pause', body:{ stewardID:'steward-5' } });
 });
 
+/** Answers a broadcast as the server does: at once, then one more Steward done at each look, as far as `upTo`. */
+async function answerBroadcast(page: Page, end: (i: number) => { state: string; reason?: string }) {
+  const seen = { body: null as any, looks: 0, upTo: Infinity, hold: Promise.resolve() as Promise<void>, gone: false };
+  const who = names.map((name, i) => ({ stewardID:`steward-${i}`, name }));
+  const progress = () => {
+    const done = Math.max(0, Math.min(who.length, seen.upTo, seen.looks - 1));
+    const recipients = who.map((w, i) => ({ ...w, reason: null as string | null, ms: null, ...(i < done ? end(i) : { state: seen.looks && i < done + 3 ? 'Sending' : 'Waiting' }) }));
+    const count = (state: string) => recipients.filter(r => r.state === state).length;
+    return { broadcastID:'cast-1', pending: done < who.length, total: who.length, done, delivered: count('Delivered'), deferred: count('Deferred'), rejected: count('Rejected'), skipped: 1, recipients };
+  };
+  await page.route('https://klive.dev/demiurge/broadcast**', async route => {
+    if (route.request().method() === 'POST') {
+      seen.body = route.request().postDataJSON();
+      await seen.hold;
+      await route.fulfill({ status:202, contentType:'application/json', body:JSON.stringify({ ok:true, pending:true, broadcastID:'cast-1', receipts:[], progress:progress() }) }); return;
+    }
+    if (seen.gone) { await route.fulfill({ status:404, body:'unknown broadcastID' }); return; }
+    seen.looks++;
+    await route.fulfill({ contentType:'application/json', body:JSON.stringify(progress()) });
+  });
+  return seen;
+}
+async function sendToAll(page: Page, text: string) {
+  await page.getByRole('button', { name:'Message all' }).click();
+  await page.getByLabel('Message', { exact:true }).fill(text);
+  await page.keyboard.press('Control+Enter');
+}
+
+test('a broadcast shows at once who it is going to, then how far it is and who reads it later', async ({ page }, testInfo) => {
+  await setup(page);
+  let answer!: () => void;
+  const cast = await answerBroadcast(page, i => i === 6 ? { state:'Deferred' } : i === 3 ? { state:'Rejected', reason:'It could not be sent: the disk is full' } : { state:'Delivered' });
+  cast.hold = new Promise(resolve => { answer = resolve; });
+  cast.upTo = 4;
+  await sendToAll(page, 'One line on how it goes.');
+  // The server has not said a word yet.
+  const sending = page.getByRole('dialog', { name:'Sending to 9 Stewards' });
+  await expect(sending).toBeVisible();
+  await expect(sending.getByRole('listitem')).toHaveCount(9);
+  await expect(sending.getByRole('progressbar')).toHaveAttribute('data-starting', 'true');
+  await expect(sending.getByRole('button', { name:'Close' })).toBeFocused();
+  await page.screenshot({ path:testInfo.outputPath('starting.png') });
+  answer();
+  await expect(sending.getByRole('status')).toHaveText('4 of 9');
+  await page.screenshot({ path:testInfo.outputPath('sending.png') });
+  cast.upTo = Infinity;
+  const sent = page.getByRole('dialog', { name:'Sent to 8 of 9 Stewards' });
+  await expect(sent.getByRole('status')).toHaveText('8 of 9');
+  await expect(sent.getByRole('listitem').filter({ hasText:'Hackforums research' })).toContainText('the disk is full');
+  await expect(sent.getByRole('listitem').filter({ hasText:'Market research lab' })).toContainText('Reads it on waking');
+  await page.screenshot({ path:testInfo.outputPath('sent.png') });
+  expect(cast.body).toEqual({ text:'One line on how it goes.', background:true });
+  await page.keyboard.press('Escape');
+  await expect(sent).toBeHidden();
+  // The next one starts from an empty field, ready to type in.
+  await page.getByRole('button', { name:'Message all' }).click();
+  await expect(page.getByLabel('Message', { exact:true })).toBeFocused();
+  await expect(page.getByLabel('Message', { exact:true })).toHaveValue('');
+});
+
+test('a broadcast that reaches everyone closes by itself, and one that was closed says how it ended', async ({ page }) => {
+  await setup(page);
+  let asleep = -1;
+  const cast = await answerBroadcast(page, i => ({ state: i === asleep ? 'Deferred' : 'Delivered' }));
+  await sendToAll(page, 'Hello.');
+  await expect(page.getByRole('dialog', { name:'Sent to all 9 Stewards' })).toBeVisible();
+  await expect(page.getByText('Sent to all 9 Stewards.')).toBeVisible();
+  await expect(page.getByRole('dialog')).toBeHidden();
+
+  cast.looks = 0; asleep = 4;
+  await sendToAll(page, 'Hello again.');
+  await page.getByRole('dialog', { name:'Sending to 9 Stewards' }).getByRole('button', { name:'Close' }).click();
+  await page.getByRole('button', { name:'Message all' }).click(); // the one on its way, not a second one
+  await expect(page.getByRole('dialog', { name:'Sending to 9 Stewards' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByText('Sent to all 9 Stewards: 1 will read it on waking.')).toBeVisible();
+});
+
+test('a broadcast the server refuses keeps the words, and one it forgets is not called sent', async ({ page }) => {
+  await setup(page);
+  await page.route('https://klive.dev/demiurge/broadcast', route => route.fulfill({ status:500, contentType:'application/json', body:JSON.stringify({ error:'The Steward store is unavailable.' }) }));
+  await sendToAll(page, 'Keep these words.');
+  await expect(page.getByText('The Steward store is unavailable.')).toBeVisible();
+  await expect(page.getByLabel('Message', { exact:true })).toHaveValue('Keep these words.');
+  await expect(page.getByLabel('Message', { exact:true })).toBeFocused();
+
+  const cast = await answerBroadcast(page, () => ({ state:'Delivered' }));
+  cast.gone = true;
+  await page.keyboard.press('Control+Enter');
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('The server restarted while this was being sent');
+  await expect(dialog.getByRole('listitem').first()).toContainText('Not known');
+  await expect(dialog).not.toContainText('Sent to');
+});
+
+test('a server that answers only when everyone has it still shows who got it', async ({ page }) => {
+  await setup(page);
+  await page.route('https://klive.dev/demiurge/broadcast', route => route.fulfill({ contentType:'application/json', body:JSON.stringify({ ok:true, broadcastID:'old', accepted:9, delivered:8, deferred:1, rejected:1,
+    receipts:[...names.map((_, i) => ({ stewardID:`steward-${i}`, status: i === 6 ? 'deferred' : 'delivered' })), { stewardID:'archived-steward', status:'rejected' }] }) }));
+  await sendToAll(page, 'Hello.');
+  const dialog = page.getByRole('dialog', { name:'Sent to all 9 Stewards' });
+  await expect(dialog.getByRole('listitem').filter({ hasText:'Delivered' })).toHaveCount(8);
+  await expect(dialog.getByRole('listitem').filter({ hasText:'Reads it on waking' })).toHaveCount(1);
+});
+
 test('halt all asks first and halts the fleet', async ({ page }) => {
   const state = await setup(page);
   await page.getByTestId('fleet-halt').click();

@@ -64,6 +64,8 @@
       <span v-if="machine"><b>{{ machine }}</b></span>
       <span v-if="commit">build <b class="adm-mono">{{ commit }}</b></span>
       <span v-if="builtLabel">{{ builtLabel }}</span>
+      <a v-if="gap?.url" class="adm-hero__gap" :data-tone="gap.behind ? 'warn' : null" :href="gap.url" target="_blank" rel="noopener" :title="gap.title" data-testid="adm-master-gap">{{ gap.text }}</a>
+      <span v-else-if="gap" class="adm-hero__gap" :title="gap.title" data-testid="adm-master-gap">{{ gap.text }}</span>
       <button v-if="muted.length" class="adm-hero__more" style="margin-left: auto" data-testid="muted-toggle" @click="showMuted = !showMuted">
         {{ showMuted ? 'Hide' : 'Show' }} {{ muted.length }} muted
       </button>
@@ -73,7 +75,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { fmtDuration, fmtInt, type Issue, type Tone } from '~/scripts/adminConsole';
+import { fmtDuration, fmtInt, type Issue, type MasterGap, type Tone } from '~/scripts/adminConsole';
 
 /*
  * The one question the page exists to answer, answered first: is everything all right? The headline
@@ -95,6 +97,8 @@ const props = defineProps<{
   machine: string;
   commit: string;
   builtLabel: string;
+  /** The running build against master; null until the server knows. */
+  gap: MasterGap | null;
 }>();
 
 const emit = defineEmits<{

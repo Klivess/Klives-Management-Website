@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { computeIssues, driveTone, memoryTone, type AdminDisk, type AdminStats, type AdminUptimePeriod, type IssueInput } from '../../scripts/adminConsole';
+import { computeIssues, driveTone, masterGap, memoryTone, type AdminDisk, type AdminMaster, type AdminStats, type AdminUptimePeriod, type IssueInput } from '../../scripts/adminConsole';
 import type { Incident } from '../../scripts/serverHealth';
 import { openAdmin, type AdminApiMock } from './fixtures/admin-api';
 
@@ -131,6 +131,31 @@ test.describe('What needs attention', () => {
     }));
     const looping = titles(overloaded({ samples: [], uptime, health: { open: [], lately: [crash()] } }));
     expect(looping).toEqual([expect.stringMatching(/^Omnipotent has restarted \d times in the last hour on the same build$/)]);
+  });
+});
+
+test.describe('The running build against master', () => {
+  const now = Date.now();
+  const said = (more: Partial<AdminMaster>) => masterGap({ Branch: 'master', Behind: 0, Ahead: 0, CommitOnGitHub: true, Url: 'https://github.com/x', CheckedUtc: new Date(now - 120_000).toISOString(), Error: null, ...more }, now);
+
+  test('is told in words, with a link only where there are commits to see', () => {
+    const rows = ([{ Behind: 3 }, { Behind: 1 }, { Behind: 1200, Ahead: 2 }, { Ahead: 1 }, {}, { Behind: null, Ahead: null, CommitOnGitHub: false, Url: null }] as Partial<AdminMaster>[]).map(said);
+    expect(rows.map(gap => [gap?.text, gap?.behind, gap?.upToDate, gap?.url])).toEqual([
+      ['3 commits behind master', 3, false, 'https://github.com/x'],
+      ['1 commit behind master', 1, false, 'https://github.com/x'],
+      ['1,200 commits behind master, 2 ahead', 1200, false, 'https://github.com/x'],
+      ['1 commit ahead of master', 0, false, 'https://github.com/x'],
+      ['up to date with master', 0, true, null],
+      ['built from a commit that is not on GitHub', 0, false, null],
+    ]);
+  });
+
+  test('says how old the count is, and never takes "could not ask" for "up to date"', () => {
+    expect(said({ Behind: 3 })?.title).toBe('Checked on GitHub 2m ago. Opens the commits on GitHub.');
+    expect(said({ Error: 'GitHub answered 502 Bad Gateway' })?.title).toBe('Checked on GitHub 2m ago. The last check failed: GitHub answered 502 Bad Gateway');
+    const never = said({ Behind: null, Ahead: null, Url: null, CheckedUtc: null, Error: 'No such host is known.' });
+    expect([never?.text, never?.upToDate, never?.title]).toEqual(['not compared with master yet', false, 'The last check failed: No such host is known.']);
+    expect([masterGap(null, now), masterGap(undefined, now)]).toEqual([null, null]);
   });
 });
 
@@ -538,6 +563,39 @@ test.describe('Admin console', () => {
     await expect(page.getByTestId('adm-deploy')).toBeEnabled();
   });
 
+  test('says how many commits the live build is behind master, until an update brings them in', async ({ page }) => {
+    await page.setViewportSize({ width: 1600, height: 1000 });
+    const api = await openAdmin(page);
+    const gap = page.getByTestId('adm-master-gap');
+    await expect(gap).toHaveText('up to date with master');
+    await expect(page.getByTestId('adm-deploy')).toContainText('59f29c2');
+
+    // Somebody pushes while the page is open.
+    api.master = { Behind: 3 };
+    await expect(gap).toHaveText('3 commits behind master');
+    await expect(gap).toHaveAttribute('href', 'https://github.com/Klivess/Omnipotent/compare/59f29c2dac3dfb52620b39f4d18d99ee376abbf7...master');
+    await expect(page.getByTestId('adm-deploy')).toContainText('3 behind');
+    // Commits waiting to be deployed are not a fault.
+    await expect(page.getByTestId('adm-verdict')).toHaveText('All systems nominal');
+
+    // It fits a phone, where the count is on the button as well.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(gap).toBeVisible();
+    await expectNoSidewaysScroll(page);
+    await page.setViewportSize({ width: 1600, height: 1000 });
+
+    await page.getByTestId('adm-deploy').click();
+    await expect(page.getByTestId('deploy-dialog')).toContainText('GitHub has 3 newer commits on master: this will bring them in.');
+    await page.getByTestId('deploy-confirm').click();
+    await expect(page.getByTestId('adm-deploy-banner')).toContainText('Back online on a1b2c3d', { timeout: 25_000 });
+    await expect(gap).toHaveText('up to date with master');
+    await expect(page.getByTestId('adm-deploy')).toContainText('a1b2c3d');
+
+    // Nothing is claimed before the server has asked.
+    api.master = null;
+    await expect(gap).toHaveCount(0);
+  });
+
   test('update: a refused or failed one ends, says why, and frees the controls', async ({ page }) => {
     await page.setViewportSize({ width: 1600, height: 1000 });
     const api = await openAdmin(page);
@@ -612,6 +670,7 @@ test.describe('Admin console', () => {
     await expect(page.getByTestId('service-KliveAPI')).toContainText(/2d \dh/);
     await expect(page.getByTestId('vital-uptime')).toHaveText(/\d/);
     await expect(page.getByTestId('adm-deploy')).not.toContainText('59f29c2');
+    await expect(page.getByTestId('adm-master-gap')).toHaveCount(0);
     await expect(page.getByTestId('vital-api')).toContainText('requests today');
 
     // The history route answered 404 once and is not asked for again.

@@ -860,6 +860,25 @@ test('a live game shows the icon and the rating the studio published, with its a
     await expect(publishing).toContainText('Does your experience contain violence? → No (because Violence: none)');
 });
 
+test('answers Roblox has not rated yet read as waiting, and refused ones as being answered again', async ({ page }) => {
+    const sent = { Utc: meta.NowUtc, QuestionnaireIds: ['main-1', 'add-1'], Published: true, RobloxState: 'pending', StoppedReason: null, AgeRating: 'Minimal', MinimumAge: 0, Answers: [] };
+    let record: Record<string, unknown> = sent;
+    await mockApi(page, {
+        patchGame: (id, detail) => {
+            if (id !== meta.Live || !detail.Game) return;
+            detail.Game.Publish.Reach = { Playable: false, Status: 'ContextualPlayabilityUnrated', Maturity: 'unrated', MaturityLabel: 'Unknown', CheckedUtc: meta.NowUtc, SinceUtc: meta.NowUtc, Error: null };
+            detail.Game.Publish.Questionnaire = record;
+        },
+    });
+    await page.setViewportSize({ width: 1400, height: 1000 });
+    await page.goto(`/schemery/omniblox/game/${meta.Live}?tab=store`);
+    const rating = page.getByTestId('obx-maturity');
+    await expect(rating).toContainText('answered, waiting for Roblox to rate it', BOOT);
+    record = { ...sent, Published: false, RobloxState: 'rejected', RefusedReason: 'Roblox rejected the answers' };
+    await page.reload();
+    await expect(rating).toContainText('the studio answers it again: Roblox rejected the answers', BOOT);
+});
+
 test('a live game whose thumbnails never reached its store page says so', async ({ page }) => {
     await mockApi(page, {
         patchGame: (id, detail) => {

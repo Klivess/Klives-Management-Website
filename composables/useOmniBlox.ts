@@ -24,9 +24,13 @@ export interface BloxStoreThumbnail {
 export interface BloxQuestionnaire {
     Utc: string;
     QuestionnaireIds: string[];
-    /** The rating is live on Roblox. */
+    /** Sent to Roblox to be rated; the rating comes afterwards (RobloxState). */
     Published: boolean;
-    /** Why the studio left it to the owner instead of publishing. */
+    /** Roblox's word on the answers sent: pending, assigned (rated), failed, error or rejected. */
+    RobloxState?: string | null;
+    /** Why Roblox refused the answers before; the studio answers again. */
+    RefusedReason?: string | null;
+    /** Why the studio left it to the owner instead of sending it. */
     StoppedReason: string | null;
     AgeRating: string | null;
     MinimumAge: number | null;

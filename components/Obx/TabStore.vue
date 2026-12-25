@@ -90,9 +90,11 @@
             </template>
             <template v-if="questionnaire">
               <dt>Maturity</dt>
-              <dd :style="{ color: !questionnaire.Published ? 'var(--obx-warn)' : undefined }">
-                <template v-if="questionnaire.Published">{{ questionnaire.AgeRating ?? 'rated' }}{{ questionnaire.MinimumAge ? ` (${questionnaire.MinimumAge}+)` : '' }} · answered {{ obxAgo(questionnaire.Utc, now) }}{{ questionnaire.ByOwner ? ' by you' : '' }}</template>
-                <template v-else>not published: {{ questionnaire.StoppedReason }}</template>
+              <dd :style="{ color: !questionnaire.Published ? 'var(--obx-warn)' : undefined }" data-testid="obx-maturity">
+                <template v-if="awaitingRating">answered, waiting for Roblox to rate it · sent {{ obxAgo(questionnaire.Utc, now) }}</template>
+                <template v-else-if="questionnaire.Published">{{ questionnaire.AgeRating ?? 'rated' }}{{ questionnaire.MinimumAge ? ` (${questionnaire.MinimumAge}+)` : '' }} · answered {{ obxAgo(questionnaire.Utc, now) }}{{ questionnaire.ByOwner ? ' by you' : '' }}</template>
+                <template v-else-if="questionnaire.StoppedReason">not sent: {{ questionnaire.StoppedReason }}</template>
+                <template v-else>the studio answers it again{{ questionnaire.RefusedReason ? `: ${questionnaire.RefusedReason}` : '' }}</template>
                 <details v-if="questionnaire.Answers.length" style="margin-top: 4px; color: var(--obx-ink-2)">
                   <summary class="obx-dim" style="font-size: 11.5px">{{ questionnaire.Answers.length }} answers</summary>
                   <ul class="obx-list" style="margin-top: 4px; font-size: 11.5px"><li v-for="(a, i) in questionnaire.Answers" :key="i">{{ a }}</li></ul>
@@ -124,6 +126,9 @@ const path = (file: string) => bloxMediaPath(props.game.GameId, file, props.vers
 
 const art = computed(() => props.media.filter(f => f.endsWith('.png')));
 const questionnaire = computed(() => props.game.Publish.Questionnaire ?? null);
+/** The answers are with Roblox, which has not rated the experience yet (a few days when a person reviews it). */
+const awaitingRating = computed(() => !!questionnaire.value?.Published && questionnaire.value.RobloxState !== 'assigned'
+  && (props.game.Publish.Reach?.Maturity?.toLowerCase() === 'unrated' || props.game.Publish.Reach?.Status === 'ContextualPlayabilityUnrated'));
 const hasTrailer = computed(() => props.media.includes('trailer.mp4'));
 /** How many of the game's thumbnails are on its store page (Publish.StoreThumbnails; older launches only counted them). */
 const thumbnails = computed(() => {

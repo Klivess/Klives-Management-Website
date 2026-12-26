@@ -421,6 +421,25 @@ export function useKliveTech() {
         }
     }
 
+    /** An empty nickname gives the gadget its own name back. Resolves to '' or what went wrong. */
+    async function setNickname(gadgetID: string, nickname: string): Promise<string> {
+        setPending(gadgetID, 'nickname');
+        try {
+            const names = await ktPostJson<{ name: string; deviceName: string; nickname: string }>('/klivetech/gadgets/nickname', { gadgetID, nickname });
+            const patch = { name: names.name, deviceName: names.deviceName, nickname: names.nickname };
+            gadgets.value = gadgets.value.map(g => (g.gadgetID === gadgetID ? { ...g, ...patch } : g));
+            streamables.value = streamables.value.map(s => (s.gadgetID === gadgetID ? { ...s, gadgetName: names.name } : s));
+            patchRemembered(gadgetID, patch);
+            notify('ok', names.nickname ? `Now called ${names.nickname}` : `Back to its own name, ${names.name}`);
+            void refresh();
+            return '';
+        } catch (reason: any) {
+            return reason?.message ?? 'The nickname could not be saved';
+        } finally {
+            setPending(gadgetID, null);
+        }
+    }
+
     async function forget(gadgetID: string) {
         setPending(gadgetID, 'forget');
         try {
@@ -514,6 +533,6 @@ export function useKliveTech() {
         loaded, error, lastOkAt, busy, hidden, now, prefs, fleet, selected, selectedKey, counts, verdict, linkState,
         pending, streamErrors, toasts,
         notify, dismissToast, refresh, rescanFirmware, setLive, setTab,
-        open, close, step, runAction, lastRun, setStream, retry, enrol, forget, startFirmware, sendSketch, cancelJob,
+        open, close, step, runAction, lastRun, setStream, retry, enrol, setNickname, forget, startFirmware, sendSketch, cancelJob,
     };
 }

@@ -106,6 +106,73 @@ test.describe('KliveTech console', () => {
     await expect(page.getByTestId('gadget-garage-1')).toHaveCount(0);
   });
 
+  test('gives a gadget a nickname, shows it everywhere, and gives its own name back', async ({ page }) => {
+    await page.setViewportSize({ width: 1600, height: 1000 });
+    const api = await openTech(page);
+    const sheet = page.getByTestId('ktx-sheet');
+    const title = page.getByTestId('ktx-sheet-title');
+
+    await page.getByRole('button', { name: 'Open KliveTech Desk Lamp' }).click();
+    await page.getByTestId('nickname-edit').click();
+    const input = page.getByTestId('nickname-input');
+    await expect(input).toBeFocused();
+
+    // Escape leaves the name alone and keeps the sheet open; letters type rather than move to the next gadget.
+    await input.pressSequentially('jk');
+    await expect(input).toHaveValue('jk');
+    await input.press('Escape');
+    await expect(title).toHaveText('KliveTech Desk Lamp');
+    expect(posts(api, '/klivetech/gadgets/nickname')).toHaveLength(0);
+
+    // A name that is taken is refused beside the field.
+    await page.getByTestId('nickname-edit').click();
+    await input.fill('KliveTech Garage Door');
+    await input.press('Enter');
+    await expect(page.getByTestId('nickname-form')).toContainText('Another gadget is already called KliveTech Garage Door.');
+
+    await input.fill('Reading light');
+    await page.getByTestId('nickname-save').click();
+    await expect(title).toHaveText('Reading light');
+    expect(posts(api, '/klivetech/gadgets/nickname').at(-1)!.body).toEqual({ gadgetID: 'lamp-1', nickname: 'Reading light' });
+    await expect(page.getByTestId('sheet-device-name')).toHaveText('KliveTech Desk Lamp');
+    await page.getByTestId('ktx-sheet-close').click();
+    await expect(page.getByTestId('gadget-lamp-1')).toContainText('Reading light');
+    await expect(page.locator('#ktx-work')).toContainText('Reading light');
+
+    // Still found by the name it reports, and still called that after a fresh read.
+    await page.getByTestId('fleet-search').fill('desk lamp');
+    await expect(page.getByTestId('gadget-lamp-1')).toBeVisible();
+    await page.reload();
+    await page.getByRole('button', { name: 'Open Reading light' }).click();
+    await page.getByTestId('nickname-edit').click();
+    await expect(input).toHaveValue('Reading light');
+    await input.fill('');
+    await input.press('Enter');
+    await expect(title).toHaveText('KliveTech Desk Lamp');
+    await expect(sheet.getByTestId('sheet-device-name')).toHaveCount(0);
+  });
+
+  test('nicknames a gadget that is offline', async ({ page }) => {
+    await page.setViewportSize({ width: 1600, height: 1000 });
+    await openTech(page, { path: '/klivetech?gadget=garage-1' });
+    await page.getByTestId('nickname-edit').click();
+    await page.getByTestId('nickname-input').fill('Garage');
+    await page.getByTestId('nickname-save').click();
+    await expect(page.getByTestId('ktx-sheet-title')).toHaveText('Garage');
+    await expect(page.getByTestId('issue-unreachable-garage-1')).toContainText("Garage didn't answer");
+  });
+
+  for (const [why, options] of Object.entries({
+    'without the permission': { permissions: ['klivetech.gadgets.read', 'klivetech.gadgets.act'] },
+    'on a server that keeps none': { scenario: 'legacy' as const },
+  })) {
+    test(`offers no nickname ${why}`, async ({ page }) => {
+      await openTech(page, { ...options, path: '/klivetech?gadget=lamp-1' });
+      await expect(page.getByTestId('ktx-sheet-title')).toHaveText('KliveTech Desk Lamp');
+      await expect(page.getByTestId('nickname-edit')).toHaveCount(0);
+    });
+  }
+
   test('opens a gadget with live telemetry; J and K move, Escape closes', async ({ page }) => {
     await page.setViewportSize({ width: 1600, height: 1000 });
     const api = await openTech(page);

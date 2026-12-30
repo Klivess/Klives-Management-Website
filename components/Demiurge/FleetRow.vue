@@ -13,7 +13,7 @@
     @keydown.space.prevent="$emit('peek', p.stewardID)"
   >
     <div class="dmx-row__who">
-      <label v-if="pickable" class="dmx-pick" @click.stop @keydown.stop><input type="checkbox" :checked="picked" :aria-label="`Select ${p.name || 'this Steward'}`" @click="$emit('pick', p.stewardID, $event.shiftKey)" /></label>
+      <label v-if="pickable" class="dmx-pick" @click.stop @keydown="$event.key === 'Escape' || $event.stopPropagation()"><input type="checkbox" :checked="picked" :aria-label="`Select ${p.name || 'this Steward'}`" @click="$emit('pick', p.stewardID, $event.shiftKey)" /></label>
       <DemiurgeFace :name="p.name || '?'" :size="46" :steward-id="p.stewardID" :artifact-id="p.latestMade?.artifactID" :file-path="cover" :state="attention ? 'need' : state.tone === 'work' ? 'work' : 'rest'" :live="state.live" />
       <div class="dmx-row__name">
         <NuxtLink class="dmx-row__title" :to="`/demiurge/${p.stewardID}`" :title="p.name" @click.stop>{{ p.name || '(untitled)' }}</NuxtLink>

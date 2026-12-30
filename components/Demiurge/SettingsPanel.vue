@@ -69,12 +69,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import DemiurgeIcon from '~/components/Demiurge/Icon.vue';
-import { dmxGet, dmxPost } from '~/composables/useDemiurgeConsole';
+import { dmxGet, dmxPost, useDmxToasts } from '~/composables/useDemiurgeConsole';
 import { changed, settingsPatch, settingValues, sharedValues, siteLines, SITE_LISTS, type SettingsOwner, type SettingValues } from '~/scripts/demiurgeSettings';
 
 /** The settings of one Steward, of several at once, or the defaults of new ones (`system`). */
 const props = defineProps<{ stewardId?: string; stewards?: { stewardID: string; name: string }[]; system?: boolean }>();
 const several = computed(() => !!props.stewards);
+const { toast } = useDmxToasts();
 const people = (n: number) => n === 1 ? '1 Steward' : `all ${n} Stewards`;
 
 const loading = ref(true);
@@ -164,10 +165,13 @@ const groups = computed<Group[]>(() => [
   ] },
 ]);
 
-function show() {
+/** Shows what the server has. What he changed since `sent` went out is still his, and still to be saved. */
+function show(sent?: SettingValues) {
+  const later = sent ? EDITABLE.filter(k => changed(form[k], sent[k])).map(k => [k, form[k]] as const) : [];
   before.value = { ...blank, ...sharedValues(owners.value) };
   for (const k of EDITABLE) form[k] = before.value[k] === undefined ? blank[k] : before.value[k];
   for (const k of EDITABLE) before.value[k] = form[k];
+  for (const [k, value] of later) form[k] = value;
 }
 
 /** Calls <paramref name="work"/> for each, a few at a time: the server reads and writes one file for each. */
@@ -210,18 +214,30 @@ async function save() {
   saveError.value = '';
   const wanted = { ...form }, was = before.value;
   const failed: string[] = [], unknown = new Set<string>();
+  const fail = (owner: SettingsOwner, problem: string) => { failed.push(several.value ? `${owner.name}: ${problem}` : problem); };
+  const sites = Object.keys(SITE_LISTS).some(k => changed(wanted[k], was[k]));
   await each(owners.value.length ? [...owners.value] : [{ stewardID: props.stewardId ?? '', name: '', values: { ...blank } }], async owner => {
+    if (sites) { // a list goes out whole, so it is built on the one this Steward has now
+      const now = await read(owner.stewardID, owner.name);
+      if ('problem' in now) { fail(owner, now.problem); return; }
+      owner.values = now.values;
+    }
     const patch = settingsPatch(owner, wanted, was, EDITABLE);
     const r = await dmxPost<any>(props.system ? '/demiurge/system/settings/update' : '/demiurge/settings/update', props.system ? patch : { stewardID: owner.stewardID, ...patch });
-    if (!r.ok) { failed.push(several.value ? `${owner.name}: ${r.error}` : r.error); return; }
+    if (!r.ok) { fail(owner, r.error); return; }
     savedCount.value++;
     for (const key of r.body?.unknown ?? []) unknown.add(key);
     if (r.body?.settings) owner.values = settingValues(r.body.settings, r.body.desktopAllocation ?? owner.values.desktopAllocation);
   });
   saving.value = false;
   // Nothing is forgotten when one failed: saving again sends the same to all of them, which changes nothing where it is already so.
-  if (failed.length) { saveError.value = several.value && owners.value.length > 1 ? `Saved for ${savedCount.value} of ${owners.value.length}. Not for ${failed.join(' ')}` : failed[0]; return; }
-  if (owners.value.length) show(); else await load();
+  if (failed.length) {
+    saveError.value = several.value && owners.value.length > 1 ? `Saved for ${savedCount.value} of ${owners.value.length}. Not for ${failed.join(' ')}` : failed[0];
+    if (closed) toast(`Settings not saved. ${saveError.value}`, 'fault', 15000);
+    return;
+  }
+  if (closed) { toast(several.value ? `Settings saved for ${people(owners.value.length)}.` : 'Settings saved.', 'work'); return; }
+  if (owners.value.length) show(wanted); else await load();
   justSaved.value = true;
   if (savedTimer) clearTimeout(savedTimer);
   savedTimer = setTimeout(() => { justSaved.value = false; }, 6000);
@@ -229,5 +245,8 @@ async function save() {
 }
 
 onMounted(load);
-onBeforeUnmount(() => { if (savedTimer) clearTimeout(savedTimer); });
+/** Closed while it was still saving: the rest goes out all the same, and how it went is told elsewhere on the page. */
+let closed = false;
+onBeforeUnmount(() => { closed = true; if (savedTimer) clearTimeout(savedTimer); });
+defineExpose({ unsaved: computed(() => dirty.value && !saving.value) });
 </script>

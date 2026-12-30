@@ -76,7 +76,7 @@ import { changed, settingsPatch, settingValues, sharedValues, siteLines, SITE_LI
 const props = defineProps<{ stewardId?: string; stewards?: { stewardID: string; name: string }[]; system?: boolean }>();
 const several = computed(() => !!props.stewards);
 const { toast } = useDmxToasts();
-const people = (n: number) => n === 1 ? '1 Steward' : `all ${n} Stewards`;
+const people = (n: number) => n === 1 ? '1 Steward' : n === 2 ? 'both Stewards' : `all ${n} Stewards`;
 
 const loading = ref(true);
 const loadError = ref('');

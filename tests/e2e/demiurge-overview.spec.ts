@@ -445,10 +445,10 @@ test('a Steward that cannot be saved is named, and saving again tries it once mo
   await page.getByRole('button', { name:'Change settings' }).click();
   const sheet = page.getByRole('dialog', { name:'Settings of 2 Stewards' });
   await sheet.getByLabel('Send email').click({ force:true });
-  await sheet.getByRole('button', { name:'Save for all 2 Stewards' }).click();
+  await sheet.getByRole('button', { name:'Save for both Stewards' }).click();
   await expect(sheet.getByRole('alert')).toContainText(`Saved for 1 of 2. Not for ${name}: The disk is full.`);
   refuse.clear(); posts.length = 0;
-  await sheet.getByRole('button', { name:'Save for all 2 Stewards' }).click();
+  await sheet.getByRole('button', { name:'Save for both Stewards' }).click();
   await expect(sheet.getByRole('button', { name:'Saved' })).toBeDisabled();
   expect(posts.find(p => p.stewardID === id)).toEqual({ stewardID:id, allowOutboundEmail:false });
 });
@@ -471,7 +471,7 @@ test('changes that are not saved are not thrown away by a key or a click beside 
   await page.screenshot({ path:testInfo.outputPath('not-saved.png') });
   await page.keyboard.press('Escape');
   await expect(sheet).not.toContainText('Your changes are not saved.');
-  await expect(sheet.getByRole('button', { name:'Save for all 2 Stewards' })).toBeEnabled();
+  await expect(sheet.getByRole('button', { name:'Save for both Stewards' })).toBeEnabled();
   await page.locator('.dmx-scrim').click({ position:{ x:5, y:5 } });
   await sheet.getByRole('button', { name:'Close without saving' }).click();
   await expect(sheet).toHaveCount(0);
@@ -485,7 +485,7 @@ test('closed while it saves, the page still says which one was not saved', async
   const sheet = await openFor(page, 2);
   await sheet.getByLabel('Send email').click({ force:true });
   let answer = () => {}; slow.wait = new Promise<void>(done => { answer = done; });
-  await sheet.getByRole('button', { name:'Save for all 2 Stewards' }).click();
+  await sheet.getByRole('button', { name:'Save for both Stewards' }).click();
   await expect(sheet.getByRole('button', { name:/^Saving/ })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(sheet).toHaveCount(0);
@@ -498,10 +498,10 @@ test('what is changed while it saves stays, and is still to be saved', async ({ 
   const sheet = await openFor(page, 2);
   await sheet.getByLabel('Send email').click({ force:true });
   let answer = () => {}; slow.wait = new Promise<void>(done => { answer = done; });
-  await sheet.getByRole('button', { name:'Save for all 2 Stewards' }).click();
+  await sheet.getByRole('button', { name:'Save for both Stewards' }).click();
   await sheet.getByLabel('Vision').click({ force:true });
   answer();
-  await sheet.getByRole('button', { name:'Save for all 2 Stewards' }).click();
+  await sheet.getByRole('button', { name:'Save for both Stewards' }).click();
   await expect(sheet.getByRole('button', { name:'Saved' })).toBeDisabled();
   await expect(sheet.getByLabel('Vision')).not.toBeChecked();
   expect(posts.slice(2).map(p => p.visionEnabled)).toEqual([false, false]);
@@ -514,7 +514,7 @@ test('a site another page added meanwhile is not taken out again', async ({ page
   settings[a].askFirstDomains = ['paypal.com']; settings[b].blockedDomains = []; // saved in another tab since
   await sheet.getByLabel('Ask-first sites').fill('x.com');
   await sheet.getByLabel('Blocked sites').fill('facebook.com\nreddit.com');
-  await sheet.getByRole('button', { name:'Save for all 2 Stewards' }).click();
+  await sheet.getByRole('button', { name:'Save for both Stewards' }).click();
   await expect(sheet.getByRole('button', { name:'Saved' })).toBeDisabled();
   expect(settings[a].askFirstDomains).toEqual(['x.com', 'paypal.com']);
   expect(settings[b].askFirstDomains).toEqual(['x.com']);

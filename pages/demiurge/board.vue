@@ -218,7 +218,7 @@ function onKey(e: KeyboardEvent) {
   const target = e.target as HTMLElement | null;
   const typing = !!target && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
   if (e.key === 'Escape' && sheetID.value) { sheetID.value = ''; return; }
-  if (e.key === 'Escape' && picked.value.size && !document.querySelector('.dmx-layer') && (!typing || (target as HTMLInputElement).type === 'checkbox')) { picked.value = new Set(); return; }
+  if (e.key === 'Escape' && picked.value.size && !document.querySelector('.dmx-layer:not(.dmx-toasts)') && (!typing || (target as HTMLInputElement).type === 'checkbox')) { picked.value = new Set(); return; }
   if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
   if (document.querySelector('.dmx-layer.dmx-dialog, .dmx-layer.dmx-palette, .dmx-layer.dmx-sheet')) return;
   if (e.key === '/') { e.preventDefault(); searchInput.value?.focus(); return; }

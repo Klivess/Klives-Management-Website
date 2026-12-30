@@ -27,9 +27,10 @@ const title = computed(() => props.stewards.length === 1 ? `Settings of ${names.
 const named = computed(() => names.value.length === 1 ? '' : names.value.length <= 4 ? names.value.join(', ') : `${names.value.slice(0, 3).join(', ')} and ${names.value.length - 3} more`);
 
 // Heard on the window: saving switches the pressed button off, the focus goes with it, and the sheet itself would hear nothing.
-function onKey(e: KeyboardEvent) { if (e.key === 'Escape' && props.stewards.length) emit('close'); }
-onMounted(() => window.addEventListener('keydown', onKey));
-onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
+// First of all listeners, and the only one: by the time the page's own hears the key the sheet is gone, and it would clear the selection too.
+function onKey(e: KeyboardEvent) { if (e.key === 'Escape' && props.stewards.length) { e.stopImmediatePropagation(); emit('close'); } }
+onMounted(() => window.addEventListener('keydown', onKey, true));
+onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true));
 
 const root = ref<HTMLElement | null>(null);
 watch(() => props.stewards.length > 0, async open => { if (open) { await nextTick(); root.value?.focus(); } });

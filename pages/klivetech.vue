@@ -240,6 +240,7 @@
       :jobs="selectedJobs"
       :pending-streams="pending"
       :stream-errors="streamErrors"
+      :set-nickname="kt.setNickname"
       @close="closeSheet"
       @step="d => kt.step(d)"
       @run="(action, value) => selected && kt.runAction(selected, action, value)"
@@ -268,7 +269,7 @@
     </TechDialog>
 
     <TechDialog :open="!!forgetTarget" :title="`Forget ${forgetTarget?.name ?? ''}?`" sub="Start-up and Bluetooth discovery stop trying it." icon="trash" tone="crit" testid="ktx-forget-dialog" @close="forgetTarget = null">
-      <p class="ktx-note">Its remembered file is deleted. It can be enrolled again later; it would get a new gadget ID.</p>
+      <p class="ktx-note">Its remembered file is deleted. It can be enrolled again later; it would get a new gadget ID{{ forgetTarget?.nickname ? ' and lose its nickname' : '' }}.</p>
       <template #actions>
         <button class="ktx-btn ktx-btn--ghost" @click="forgetTarget = null">Keep it</button>
         <button class="ktx-btn ktx-btn--danger" data-testid="ktx-forget-confirm" @click="confirmForget"><TechIcon name="trash" />Forget</button>
@@ -575,7 +576,7 @@ const namesComing = computed(() => !loaded.value && !error.value);
 const commands = computed<TechCommand[]>(() => {
   const list: TechCommand[] = [];
   for (const item of fleet.value) {
-    list.push({ id: `open-${item.key}`, group: 'Gadgets', title: item.name, hint: STATE_LABEL[item.state], icon: 'chip', keywords: `${item.address} ${item.hubName}`, run: () => kt.open(item.key) });
+    list.push({ id: `open-${item.key}`, group: 'Gadgets', title: item.name, hint: STATE_LABEL[item.state], icon: 'chip', keywords: `${item.deviceName} ${item.address} ${item.hubName}`, run: () => kt.open(item.key) });
   }
   if (allowed.value.act) {
     for (const item of fleet.value.filter(i => isLive(i.state))) {

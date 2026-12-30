@@ -30,7 +30,11 @@ export interface GadgetAction {
 }
 
 export interface Gadget {
+    /** What to call it: its nickname, or else the name its firmware reports. */
     name: string;
+    /** Both absent on a server without nicknames. */
+    deviceName?: string;
+    nickname?: string;
     IPAddress: string;
     IPAddressLong: number;
     gadgetID: string;
@@ -129,6 +133,8 @@ export type RememberedState = 'online' | 'connecting' | 'unreachable' | 'offline
 export interface RememberedStatus {
     gadgetID: string;
     name: string;
+    deviceName?: string;
+    nickname?: string;
     address: string;
     connectionType: string;
     isHub: boolean;
@@ -256,6 +262,7 @@ export const KT_LIMITS = {
     binaryFrameBytes: 512 * 1024,
     minIntervalMs: 25,
     streamIdLength: 48,
+    nicknameLength: 48,
     liveViewers: 32,
 } as const;
 
@@ -532,6 +539,10 @@ export interface FleetItem {
     key: string;
     gadgetID: string;
     name: string;
+    /** The name its firmware reports. */
+    deviceName: string;
+    /** Empty when it has none; null when this server doesn't keep nicknames. */
+    nickname: string | null;
     state: FleetState;
     transport: Transport;
     address: string;
@@ -616,6 +627,8 @@ export function buildFleet(
             key: gadget.gadgetID,
             gadgetID: gadget.gadgetID,
             name: gadget.name,
+            deviceName: gadget.deviceName ?? gadget.name,
+            nickname: gadget.nickname ?? null,
             state,
             transport: transportOf(gadget.connectionType),
             address: fmtAddress(gadget.IPAddress) !== NO_VALUE ? fmtAddress(gadget.IPAddress) : fmtMac(gadget.IPAddressLong),
@@ -633,6 +646,8 @@ export function buildFleet(
             key: rec.gadgetID || rec.address,
             gadgetID: rec.gadgetID,
             name: rec.name,
+            deviceName: rec.deviceName ?? rec.name,
+            nickname: rec.nickname ?? null,
             state: rec.state === 'online' ? 'offline' : rec.state,
             transport: transportOf(rec.connectionType),
             address: rec.address,
@@ -652,7 +667,7 @@ export function buildFleet(
 export function matchesFleet(item: FleetItem, text: string): boolean {
     const q = text.trim().toLowerCase();
     if (!q) return true;
-    return [item.name, item.address, item.gadgetID, item.hubName, TRANSPORT_LABEL[item.transport], STATE_LABEL[item.state],
+    return [item.name, item.deviceName, item.address, item.gadgetID, item.hubName, TRANSPORT_LABEL[item.transport], STATE_LABEL[item.state],
         ...item.actions.map(a => a.name), ...item.streams.map(s => s.streamID)]
         .some(value => (value || '').toLowerCase().includes(q));
 }
@@ -906,6 +921,7 @@ export const EVENT_ICON: Record<string, string> = {
     nearby: 'radar',
     enrolled: 'plus',
     forgotten: 'trash',
+    renamed: 'pencil',
     retry: 'refresh',
     action: 'bolt',
     'action-failed': 'bolt',

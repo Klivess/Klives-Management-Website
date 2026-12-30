@@ -1279,8 +1279,8 @@ export const PERMISSIONS: FixturePermission[] = [
     "area": "Gadgets",
     "tier": "Critical",
     "tierValue": 5,
-    "title": "Enrol and forget gadgets",
-    "description": "Let a nearby gadget enrol, and forget a remembered one.",
+    "title": "Enrol, name and forget gadgets",
+    "description": "Let a nearby gadget enrol, give one a nickname, and forget a remembered one.",
     "legacyRank": 5,
     "implies": [
       "klivetech.gadgets.act",

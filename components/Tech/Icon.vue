@@ -39,6 +39,7 @@ const ICONS = {
   plus: 'M12 5v14 M5 12h14',
   minus: 'M5 12h14',
   trash: 'M5 7h14 M10 4h4 M7 7l1 13h8l1-13 M10 11v6 M14 11v6',
+  pencil: 'M4 20l1-4.5L16 4.5l3.5 3.5L8.5 19z M13.5 7l3.5 3.5',
   copy: 'M9 9h11v11H9z M5 15H4V4h11v1',
   terminal: 'M4 5h16v14H4z M7.5 9.5l3 2.5-3 2.5 M12.5 15h4',
   image: 'M4 5h16v14H4z M4 16l4.5-4.5 4 4 2.5-2.5 5 5 M15.5 9.5h.01',

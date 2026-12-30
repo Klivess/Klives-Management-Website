@@ -98,6 +98,10 @@ export async function installTechApiMock(page: Page, options: TechMockOptions = 
     connectedViaHubID: 'AABBCCDDEE01', streamableCount: 1, lastMessageReceived: utc(4_000),
   });
 
+  // A server without the status route is also from before nicknames.
+  const names = (own: string) => (legacy ? {} : { deviceName: own, nickname: '' });
+  for (const g of [lamp, hub, plant]) Object.assign(g, names(g.name));
+
   const state = {
     gadgets: empty ? [] : legacy ? [lamp] : [lamp, hub, plant],
     remembered: empty || legacy ? [] as any[] : [
@@ -108,7 +112,7 @@ export async function installTechApiMock(page: Page, options: TechMockOptions = 
         gadgetID: 'garage-1', name: 'KliveTech Garage Door', address: '0A:1B:2C:3D:4E:09', state: 'unreachable', failedAttempts: 5, totalAttempts: 5,
         lastAttemptUtc: utc(600_000), lastError: 'no answer (it is off, out of range or not accepting connections)', lastErrorUtc: utc(600_000),
       }),
-    ],
+    ].map(r => ({ ...r, ...names(r.name) })),
     nearby: empty || legacy ? [] as any[] : [
       { address: '0A:1B:2C:3D:4E:77', name: 'KliveTech Porch Light', firstSeenUtc: utc(300_000), lastSeenUtc: utc(5_000), sightings: 12, enrolling: false },
     ],
@@ -289,6 +293,19 @@ export async function installTechApiMock(page: Page, options: TechMockOptions = 
         d.enrolling = true;
         record('enrolled', 'info', `Enrolment allowed for ${d.name}; connecting.`);
         await fulfil(route, { state: 'connecting' }, 202);
+        return;
+      }
+      case '/klivetech/gadgets/nickname': {
+        const same = (x: any) => x.gadgetID === body?.gadgetID;
+        const known = [...state.gadgets, ...state.remembered];
+        const own = known.find(same)?.deviceName;
+        if (!own) { await fulfil(route, { error: 'No remembered gadget has that ID.' }, 404); return; }
+        const taken = (x: any) => [x.name, x.deviceName].some(n => n.toLowerCase() === body.nickname.toLowerCase());
+        if (body.nickname && known.some(x => !same(x) && taken(x))) { await fulfil(route, { error: `Another gadget is already called ${body.nickname}.` }, 409); return; }
+        const next = { name: body.nickname || own, deviceName: own, nickname: body.nickname };
+        known.filter(same).forEach(x => Object.assign(x, next));
+        state.streams.filter(same).forEach(s => { s.gadgetName = next.name; });
+        await fulfil(route, { gadgetID: body.gadgetID, ...next });
         return;
       }
       case '/klivetech/gadgets/forget': {

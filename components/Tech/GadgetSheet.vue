@@ -6,7 +6,17 @@
         <header class="ktx-sheet__head">
           <span class="ktx-led ktx-led--lg" :data-tone="STATE_TONE[item.state]" :data-pulse="online || undefined"></span>
           <div class="ktx-sheet__id">
-            <h2 class="ktx-sheet__title ktx-truncate" data-testid="ktx-sheet-title">{{ item.name }}</h2>
+            <form v-if="naming" class="ktx-sheet__naming" data-testid="nickname-form" @submit.prevent="saveNickname" @keydown.esc.stop.prevent="stopNaming">
+              <input ref="nameInput" v-model="nameDraft" class="ktx-input" aria-label="Nickname" :placeholder="item.deviceName" :maxlength="KT_LIMITS.nicknameLength" :aria-invalid="!!nameError" autocomplete="off" data-testid="nickname-input" />
+              <button class="ktx-btn ktx-btn--sm" type="submit" :disabled="!!pending" data-testid="nickname-save">Save</button>
+              <button class="ktx-btn ktx-btn--sm ktx-btn--ghost" type="button" @click="stopNaming">Cancel</button>
+              <p v-if="nameError" class="ktx-err" role="alert">{{ nameError }}</p>
+              <p v-else-if="item.nickname" class="ktx-faint">Leave it empty to go back to {{ item.deviceName }}.</p>
+            </form>
+            <div v-else class="ktx-sheet__name">
+              <h2 class="ktx-sheet__title ktx-truncate" data-testid="ktx-sheet-title">{{ item.name }}</h2>
+              <button v-if="canManage && item.nickname !== null" ref="nameButton" class="ktx-iconbtn ktx-iconbtn--sm" :title="item.nickname ? 'Change its nickname' : 'Give it a nickname'" :aria-label="item.nickname ? 'Change its nickname' : 'Give it a nickname'" data-testid="nickname-edit" @click="startNaming"><TechIcon name="pencil" /></button>
+            </div>
             <div class="ktx-sheet__sub">
               <span class="ktx-chip" :data-tone="STATE_TONE[item.state]">{{ STATE_LABEL[item.state] }}</span>
               <span class="ktx-tx" :data-transport="item.transport"><TechIcon :name="txIcon" />{{ item.transport === 'relayed' && item.hubName ? `via ${item.hubName}` : TRANSPORT_LABEL[item.transport] }}</span>
@@ -161,6 +171,7 @@
           <section class="ktx-sheet__sec" aria-label="Details">
             <h3 class="ktx-sec-title"><TechIcon name="chip" />Details</h3>
             <dl class="ktx-kv">
+              <template v-if="item.nickname"><dt>Own name</dt><dd data-testid="sheet-device-name">{{ item.deviceName }}</dd></template>
               <dt>Gadget ID</dt><dd><button class="ktx-copy ktx-mono" @click="copy(item.gadgetID)">{{ item.gadgetID || '—' }}</button></dd>
               <dt>Address</dt><dd class="ktx-mono">{{ item.address }}</dd>
               <dt>Link</dt><dd>{{ item.gadget?.connectionType ?? rec?.connectionType ?? '—' }}</dd>
@@ -210,6 +221,8 @@ const props = defineProps<{
   jobs: FirmwareJob[];
   pendingStreams: Record<string, string>;
   streamErrors: Record<string, string>;
+  /** Resolves to '' once saved, or to what went wrong. */
+  setNickname: (gadgetID: string, nickname: string) => Promise<string>;
 }>();
 const emit = defineEmits<{
   close: [];
@@ -225,6 +238,12 @@ const emit = defineEmits<{
 
 const closer = ref<HTMLButtonElement | null>(null);
 const intervals = reactive<Record<string, string>>({});
+
+const naming = ref(false);
+const nameDraft = ref('');
+const nameError = ref('');
+const nameInput = ref<HTMLInputElement | null>(null);
+const nameButton = ref<HTMLButtonElement | null>(null);
 
 const online = computed(() => !!props.item && isLive(props.item.state));
 const rec = computed(() => props.item?.remembered ?? null);
@@ -301,6 +320,28 @@ function applyInterval(s: StreamableEntry) {
   emit('stream', s.streamID, { intervalMs: Number(intervals[s.streamID]) });
   intervals[s.streamID] = '';
 }
+async function startNaming() {
+  nameDraft.value = props.item?.nickname ?? '';
+  nameError.value = '';
+  naming.value = true;
+  await nextTick();
+  nameInput.value?.focus();
+  nameInput.value?.select();
+}
+async function stopNaming() {
+  naming.value = false;
+  await nextTick();
+  nameButton.value?.focus();
+}
+async function saveNickname() {
+  const id = props.item?.gadgetID;
+  if (!id || props.pending) return;
+  const problem = await props.setNickname(id, nameDraft.value.trim());
+  // The sheet may show another gadget by the time the answer arrives.
+  if (props.item?.gadgetID !== id) return;
+  nameError.value = problem;
+  if (!problem) await stopNaming();
+}
 async function copy(text: string) {
   if (text && await ktCopy(text)) emit('copied');
 }
@@ -314,7 +355,9 @@ function onKey(event: KeyboardEvent) {
 }
 
 watch(() => props.item?.key, async (key, previous) => {
-  if (!key || key === previous) return;
+  if (key === previous) return;
+  naming.value = false;
+  if (!key) return;
   await nextTick();
   closer.value?.focus({ preventScroll: true });
 });

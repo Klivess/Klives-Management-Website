@@ -367,3 +367,101 @@ test('the list reads nothing for events behind a hidden tab, and once on return'
   await page.waitForTimeout(1500);
   expect(reads).toBe(2);
 });
+
+// ── the settings of several Stewards at once ──
+
+const BASE = {
+  visionEnabled:true, containersEnabled:true, liveActivityStreaming:true, instantRepliesEnabled:true, momentumEnabled:true, planApprovalRequired:false,
+  desktopImage:'omnipotent/demiurge-desktop:latest', allowHostShell:true, allowWorkerHostShell:false, allowOutboundEmail:true, allowAccountCreation:true,
+  blockedDomains:['facebook.com'], askFirstDomains:[] as string[], workSliceTokenBudget:1_000_000, contextLimitCeiling:208_000, desktopAllocation:'PerAgentContainers',
+};
+async function withSettings(page: Page, own: Record<string, object>) {
+  const state = await setup(page);
+  const settings: Record<string, any> = {}, posts: any[] = [], refuse = new Set<string>();
+  await page.route(/https:\/\/klive\.dev\/demiurge\/settings(\/update)?(\?|$)/, async route => {
+    const body = route.request().method() === 'POST' ? route.request().postDataJSON() : null;
+    const id = body?.stewardID ?? new URL(route.request().url()).searchParams.get('stewardID');
+    settings[id] ??= { ...structuredClone(BASE), ...own[id] };
+    if (!body) { await route.fulfill({ contentType:'application/json', body:JSON.stringify(settings[id]) }); return; }
+    if (refuse.has(id)) { await route.fulfill({ status:500, contentType:'application/json', body:JSON.stringify({ error:'The disk is full.' }) }); return; }
+    const { stewardID, ...patch } = body;
+    posts.push(body); Object.assign(settings[id], patch);
+    await route.fulfill({ contentType:'application/json', body:JSON.stringify({ applied:Object.keys(patch), unknown:[], settings:settings[id], desktopAllocation:settings[id].desktopAllocation }) });
+  });
+  return { state, settings, posts, refuse };
+}
+const tick = (page: Page, at: number) => rows(page).nth(at).getByRole('checkbox');
+const idOf = (page: Page, at: number) => rows(page).nth(at).getAttribute('data-steward-id') as Promise<string>;
+
+test('settings are changed for the selected Stewards only, and only what was touched', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width:1600, height:1000 });
+  const first = await setup(page).then(async () => [await idOf(page, 0), await idOf(page, 1), await idOf(page, 2)]);
+  const { posts, settings } = await withSettings(page, {
+    [first[1]]: { allowOutboundEmail:false, workSliceTokenBudget:150_000, blockedDomains:['facebook.com', 'reddit.com'] },
+  });
+  await tick(page, 0).click(); await tick(page, 1).click(); await tick(page, 2).click();
+  const bar = page.getByRole('region', { name:'Selected Stewards' });
+  await expect(bar).toContainText('3 selected');
+  await page.screenshot({ path:testInfo.outputPath('list-selected.png') });
+  await bar.getByRole('button', { name:'Change settings' }).click();
+
+  const sheet = page.getByRole('dialog', { name:'Settings of 3 Stewards' });
+  await expect(sheet).toContainText('is set for all 3 Stewards');
+  await expect(sheet).toContainText('On for 2 of 3');
+  await expect(sheet).toContainText('From 150,000 to 1,000,000 now.');
+  await expect(sheet).toContainText('1 has more of their own');
+  await expect(sheet.getByLabel('Blocked sites')).toHaveValue('facebook.com');
+  expect(await sheet.getByLabel('Send email').evaluate((x: HTMLInputElement) => x.indeterminate)).toBe(true);
+  await expect(sheet.getByRole('button', { name:/^Save/ })).toHaveCount(0); // nothing touched, nothing to save
+  await page.screenshot({ path:testInfo.outputPath('several-settings.png') });
+
+  await sheet.getByLabel('Vision').click({ force:true });
+  await sheet.getByLabel('Blocked sites').fill('instagram.com');
+  await sheet.getByLabel('Context limit').fill('400000');
+  await expect(sheet.getByTestId('context-ceiling')).toContainText('Their models take no more than 208,000');
+  await sheet.getByRole('button', { name:'Save for all 3 Stewards' }).click();
+  await expect(sheet.getByRole('button', { name:'Saved' })).toBeDisabled();
+  expect(posts.map(p => p.stewardID).sort()).toEqual([...first].sort());
+  for (const post of posts) expect(post).toEqual({
+    stewardID:post.stewardID, visionEnabled:false, workSliceTokenBudget:400_000,
+    blockedDomains:post.stewardID === first[1] ? ['instagram.com', 'reddit.com'] : ['instagram.com'], // its own site stays
+  });
+  expect(settings[first[1]].allowOutboundEmail).toBe(false); // they still differ where he left it alone
+  await expect(sheet).toContainText('On for 2 of 3');
+  await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+  await expect(bar).toContainText('3 selected');
+  await page.keyboard.press('Escape');
+  await expect(bar).toHaveCount(0);
+});
+
+test('a Steward that cannot be saved is named, and saving again tries it once more', async ({ page }) => {
+  const { posts, refuse } = await withSettings(page, {});
+  const id = await idOf(page, 1), name = (await rows(page).nth(1).locator('.dmx-row__title').textContent())!.trim();
+  refuse.add(id);
+  await tick(page, 0).click(); await tick(page, 1).click();
+  await page.getByRole('button', { name:'Change settings' }).click();
+  const sheet = page.getByRole('dialog', { name:'Settings of 2 Stewards' });
+  await sheet.getByLabel('Send email').click({ force:true });
+  await sheet.getByRole('button', { name:'Save for all 2 Stewards' }).click();
+  await expect(sheet.getByRole('alert')).toContainText(`Saved for 1 of 2. Not for ${name}: The disk is full.`);
+  refuse.clear(); posts.length = 0;
+  await sheet.getByRole('button', { name:'Save for all 2 Stewards' }).click();
+  await expect(sheet.getByRole('button', { name:'Saved' })).toBeDisabled();
+  expect(posts.find(p => p.stewardID === id)).toEqual({ stewardID:id, allowOutboundEmail:false });
+});
+
+test('a range, all of a filter, and a selection that outlives the filter', async ({ page }) => {
+  await page.setViewportSize({ width:390, height:844 });
+  await withSettings(page, {});
+  await tick(page, 1).click(); await tick(page, 4).click({ modifiers:['Shift'] });
+  const bar = page.getByRole('region', { name:'Selected Stewards' });
+  await expect(bar).toContainText('4 selected');
+  await expect(page.locator('.dmx-sheet')).toHaveCount(0); // ticking a row does not open it
+  await page.getByRole('group', { name:'Show' }).getByRole('button', { name:/Needs you/ }).click();
+  await expect(bar).toContainText('not shown here');
+  await page.getByRole('group', { name:'Show' }).getByRole('button', { name:/^All/ }).click();
+  await bar.getByRole('button', { name:/Select all/ }).click();
+  await expect(bar).toContainText(`${await rows(page).count()} selected`);
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+});

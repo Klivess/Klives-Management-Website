@@ -19,6 +19,8 @@ label.dmx-toggle { cursor: pointer; }
 .dmx-switch { position: relative; width: 32px; height: 18px; flex: none; border-radius: 9px; border: 1px solid rgba(168, 176, 214, 0.3); transition: border-color 140ms; }
 .dmx-switch::after { content: ''; position: absolute; left: 3px; top: 3px; width: 10px; height: 10px; border-radius: 50%; background: var(--dmx-ink-3); transition: transform 140ms, background 140ms; }
 .dmx-switch[data-on] { border-color: #a99dff; }
+/* On for some of the selected Stewards: neither end. */
+.dmx-switch[data-differs]::after { width: 12px; height: 4px; left: 9px; top: 6px; border-radius: 2px; }
 .dmx-switch[data-on]::after { transform: translateX(14px); background: #d8d2ff; }
 @media (max-width: 720px) {
   /* A list or a text field beside two lines of copy has no room on a phone: it goes underneath. */
@@ -31,10 +33,14 @@ label.dmx-toggle { cursor: pointer; }
 .dmx-set { display: flex; flex-direction: column; gap: 30px; min-width: 0; }
 .dmx-set__groups { display: grid; gap: 30px 56px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr)); }
 .dmx-set__groups > section { min-width: 0; }
+.dmx-layer .dmx-set__many { margin: 0; font-size: 13.5px; }
+:is(.dmx, .dmx-layer) .dmx-set__differs { margin: 0; font-size: 12.5px; color: var(--dmx-ink-2); }
 :is(.dmx, .dmx-layer) .dmx-set__groups h3 { margin-bottom: 6px; font-size: 15px; font-weight: 600; }
 .dmx-set__sites { display: flex; flex-direction: column; gap: 12px; }
 :is(.dmx, .dmx-layer) .dmx-set__sites .dmx-textarea { min-height: 70px; }
 :is(.dmx, .dmx-layer) .dmx-set__image { max-width: 230px; }
+:is(.dmx, .dmx-layer) .dmx-set__number { width: 124px; flex: none; text-align: right; font-variant-numeric: tabular-nums; }
+:is(.dmx, .dmx-layer) .dmx-set__number[aria-invalid] { border-color: color-mix(in srgb, var(--dmx-fault) 60%, transparent); }
 .dmx-set__models { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 18px; padding-top: 14px; border-top: 1px solid var(--dmx-line); }
 .dmx-set__models b { font-size: 15px; font-weight: 600; }
 .dmx-set__models .dmx-btn { margin-inline: -9px; }

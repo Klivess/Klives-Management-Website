@@ -20,7 +20,7 @@ const HISTORY = [
 ];
 
 /** The page of every Steward's computers, with the host in the given state. */
-async function open(page: Page, recovery: Record<string, any> | null, list = [computer(1, 'unreachable'), computer(2, 'asleep', 'worker')]) {
+async function open(page: Page, recovery: Record<string, any> | null, list = [computer(1, 'unreachable'), computer(2, 'asleep', 'worker')], capacity: Record<string, any> = {}) {
   await installDashboardApiMock(page, 'Klives');
   await page.context().addCookies([{ name: 'password', value: 'e2e-klives', url: dashboardTestOrigin }]);
   const calls: string[] = [];
@@ -38,7 +38,7 @@ async function open(page: Page, recovery: Record<string, any> | null, list = [co
       endpoint: 'npipe://./pipe/docker_engine', daemonProblem: current && current.state !== 'up' ? current.doing : null,
       restartRequired: current?.state === 'needs-restart', recoveryInProgress: current?.state === 'repairing', recoveryStatus: current?.doing,
       diagnostics: 'Docker Desktop 4.2.0; Windows build 19042', lastSupervisionUtc: ago(1), recovery: current,
-      capacity: { daemonMemoryGB: 8, desktopMemoryLimitGB: 1.5, maxRunningDesktops: 5, running: 0, stopped: 1, idleSuspendMinutes: 30 },
+      capacity: { daemonMemoryGB: 8, desktopMemoryLimitGB: 1.5, maxRunningDesktops: 5, running: 0, stopped: 1, idleSuspendMinutes: 30, ...capacity },
     });
     if (url.pathname === '/demiurge/computers/list') return json(list);
     if (url.pathname === '/demiurge/list') return json([{ stewardID: 'shop', name: 'Shop', status: 'Active' }]);
@@ -94,6 +94,25 @@ test('a repair under way is calm, and computers that still answer stay usable', 
   await expect(nav(page).locator('.dmx-nav__badge')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Take control of Commander' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Resume Researcher' })).toBeDisabled();
+});
+
+test('the page says how sharing goes: who waits now, and how often a computer stopped mid-task', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  const day = (date: string, waited: number, waitedSeconds: number, waitedInVain: number, stoppedMidWork: number) => ({ date, waited, waitedSeconds, waitedInVain, handedOver: 1, stoppedMidWork });
+  await open(page, null, [computer(1, 'running'), computer(2, 'asleep', 'worker')], {
+    turnMinutes: 30, line: [{ stewardID: 'shop', agentID: 'worker', since: ago(3) }], sharing: [day('2026-12-29', 3, 90, 1, 0), day('2026-12-30', 1, 70, 1, 0)],
+  });
+  const figure = page.getByTestId('computers-sharing');
+  await expect(figure).toContainText(/Stopped mid-task\s*0\s*this week/);
+  await expect(figure).toContainText('6 waits for a place, 40 s each');
+  await expect(page.getByRole('region', { name: 'Computer host summary' })).toContainText('1 agent waiting');
+  await page.screenshot({ path: testInfo.outputPath('computers-sharing.png'), fullPage: true });
+});
+
+test('a server from before the turns shows no figure for them', async ({ page }) => {
+  await open(page, null);
+  await expect(page.getByRole('region', { name: 'Computer host summary' })).toContainText('Running');
+  await expect(page.getByTestId('computers-sharing')).toHaveCount(0);
 });
 
 test('only a needed Windows restart asks for a person', async ({ page }, testInfo) => {

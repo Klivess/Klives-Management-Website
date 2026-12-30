@@ -52,8 +52,9 @@
           </select>
         </div>
 
-        <div v-if="shown.length" class="dmx-fleet__head" aria-hidden="true">
-          <span>Steward</span><span>Doing now</span><span>Plan</span><span>Main result</span><span>Agent turns</span><span>Spent</span>
+        <div v-if="shown.length" class="dmx-fleet__head">
+          <span class="dmx-fleet__who"><label v-if="canPick" class="dmx-pick"><input type="checkbox" :checked="allPicked" :indeterminate.prop="!allPicked && shownPicked > 0" aria-label="Select every Steward shown" @change="pickShown(!allPicked)" /></label><span aria-hidden="true">Steward</span></span>
+          <span aria-hidden="true">Doing now</span><span aria-hidden="true">Plan</span><span aria-hidden="true">Main result</span><span aria-hidden="true">Agent turns</span><span aria-hidden="true">Spent</span>
         </div>
         <ul v-if="shown.length" class="dmx-fleet" aria-label="Steward list" data-testid="steward-board">
           <DemiurgeFleetRow
@@ -64,7 +65,10 @@
             :active="activeID === p.stewardID"
             :busy="busy"
             :can-manage="can.manage"
+            :pickable="canPick"
+            :picked="picked.has(p.stewardID)"
             @contextmenu="stewardMenu($event, p.stewardID)"
+            @pick="pick"
             @peek="peek"
             @go="go"
             @pause="id => act('pause', id)"
@@ -72,7 +76,14 @@
             @unshelve="id => act('unarchive', id)"
           />
         </ul>
-        <div v-else class="dmx-empty">
+        <div v-if="pickedStewards.length" class="dmx-pickbar" role="region" aria-label="Selected Stewards">
+          <b role="status">{{ pickedStewards.length }} selected<span v-if="pickedStewards.length > shownPicked" class="dmx-dim">, {{ pickedStewards.length - shownPicked }} not shown here</span></b>
+          <button v-if="!allPicked" class="dmx-btn dmx-btn--ghost dmx-btn--sm" @click="pickShown(true)">Select all {{ shown.length }}</button>
+          <span class="dmx-grow"></span>
+          <button class="dmx-btn dmx-btn--ghost dmx-btn--sm" @click="picked = new Set()">Clear</button>
+          <button class="dmx-btn dmx-btn--primary dmx-btn--sm" @click="openSettings"><DemiurgeIcon name="settings" />Change settings</button>
+        </div>
+        <div v-if="!shown.length" class="dmx-empty">
           <DemiurgeIcon :name="search ? 'search' : 'rocket'" />
           <b>{{ search ? 'No Steward matches' : filter === 'shelved' ? 'Nothing on the shelf' : filter === 'all' ? 'No Stewards yet' : 'Nothing here right now' }}</b>
           <span v-if="!search && filter === 'all'">A Steward is a team of agents that works on one goal for as long as it takes.</span>
@@ -94,6 +105,7 @@
       @pin="savePin"
     />
 
+    <DemiurgeBulkSettings :stewards="settingsOf" @close="settingsOf = []" />
     <DemiurgeFleetDialogs :fleet="ops" />
   </DemiurgeShell>
 </template>
@@ -115,6 +127,7 @@ import DemiurgeFigures from '~/components/Demiurge/Figures.vue';
 import DemiurgeNeedCard from '~/components/Demiurge/NeedCard.vue';
 import DemiurgeFleetRow from '~/components/Demiurge/FleetRow.vue';
 import DemiurgeStewardSheet from '~/components/Demiurge/StewardSheet.vue';
+import DemiurgeBulkSettings from '~/components/Demiurge/BulkSettings.vue';
 import DemiurgeFleetDialogs from '~/components/Demiurge/FleetDialogs.vue';
 
 definePageMeta({ layout: 'navbar' });
@@ -155,6 +168,29 @@ const shown = computed(() => {
     .sort((a, b) => (pos.get(a.stewardID) ?? 1e9) - (pos.get(b.stewardID) ?? 1e9));
 });
 
+// ── picking several, to change their settings together ──
+const canPick = computed(() => can.value.manage && can.value.details);
+const picked = ref(new Set<string>());
+const lastPicked = ref('');
+const pickedStewards = computed(() => (data.value?.stewards ?? []).filter(p => picked.value.has(p.stewardID)));
+const shownPicked = computed(() => shown.value.filter(p => picked.value.has(p.stewardID)).length);
+const allPicked = computed(() => shown.value.length > 0 && shownPicked.value === shown.value.length);
+function pick(id: string, range: boolean) {
+  const next = new Set(picked.value), on = !next.has(id);
+  const ids = shown.value.map(p => p.stewardID), from = ids.indexOf(lastPicked.value), to = ids.indexOf(id);
+  for (const one of range && from >= 0 ? ids.slice(Math.min(from, to), Math.max(from, to) + 1) : [id]) on ? next.add(one) : next.delete(one);
+  picked.value = next;
+  lastPicked.value = id;
+}
+function pickShown(on: boolean) {
+  const next = new Set(picked.value);
+  for (const p of shown.value) on ? next.add(p.stewardID) : next.delete(p.stewardID);
+  picked.value = next;
+}
+/** Those whose settings are open, as they were when he opened them: the live list renews itself under the sheet. */
+const settingsOf = ref<{ stewardID: string; name: string }[]>([]);
+function openSettings() { settingsOf.value = pickedStewards.value.map(p => ({ stewardID: p.stewardID, name: p.name || 'Untitled' })); }
+
 const activeID = ref('');
 const sheetID = ref('');
 const sheetSteward = computed(() => data.value?.stewards.find(p => p.stewardID === sheetID.value) ?? null);
@@ -182,6 +218,7 @@ function onKey(e: KeyboardEvent) {
   const target = e.target as HTMLElement | null;
   const typing = !!target && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
   if (e.key === 'Escape' && sheetID.value) { sheetID.value = ''; return; }
+  if (e.key === 'Escape' && picked.value.size && !document.querySelector('.dmx-layer') && (!typing || (target as HTMLInputElement).type === 'checkbox')) { picked.value = new Set(); return; }
   if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
   if (document.querySelector('.dmx-layer.dmx-dialog, .dmx-layer.dmx-palette, .dmx-layer.dmx-sheet')) return;
   if (e.key === '/') { e.preventDefault(); searchInput.value?.focus(); return; }

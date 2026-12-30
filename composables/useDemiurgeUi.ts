@@ -197,7 +197,10 @@ export interface DemiurgeHostHealth {
   available?: boolean; reason?: string;
   endpoint?: string; daemonProblem?: string | null; recoveryInProgress?: boolean; recoveryStatus?: string;
   restartRequired?: boolean; lastAttemptUtc?: string | null; lastSupervisionUtc?: string | null;
-  capacity?: { daemonMemoryGB: number; desktopMemoryLimitGB: number; maxRunningDesktops: number; running: number; stopped: number; idleSuspendMinutes: number };
+  capacity?: { daemonMemoryGB: number; desktopMemoryLimitGB: number; maxRunningDesktops: number; running: number; stopped: number; idleSuspendMinutes: number;
+    /** From here on absent on a server from before computers were taken in turns. */
+    turnMinutes?: number; line?: { stewardID: string; agentID: string; since: string }[];
+    sharing?: { date: string; waited: number; waitedSeconds: number; waitedInVain: number; handedOver: number; stoppedMidWork: number }[] | null };
 }
 
 export interface DemiurgeHostTrouble {

@@ -509,6 +509,29 @@ test('autonomy limits save as hard rules the server enforces', async ({ page }) 
   await expect(page.getByRole('button', { name: 'Saved' })).toBeDisabled();
 });
 
+test('the context limit is set in tokens, and says when the model holds less', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const state = await workspace(page);
+  await page.goto('/demiurge/storefront?tab=settings');
+  await expect(page.getByLabel('Send email')).toBeVisible();
+  await expect(page.getByLabel('Context limit')).toHaveCount(0); // a server that does not send it
+
+  Object.assign(state.settings, { workSliceTokenBudget: 1_000_000, contextLimitCeiling: 208_000 });
+  await page.reload();
+  const limit = page.getByLabel('Context limit');
+  await expect(limit).toHaveValue('1000000');
+  await expect(page.getByTestId('context-ceiling')).toContainText('208,000');
+  await page.screenshot({ path: testInfo.outputPath('context-limit.png'), fullPage: true });
+
+  await limit.fill('5');
+  await expect(page.getByRole('alert')).toContainText('from 16,000 to 2,000,000');
+  await expect(page.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+  await limit.fill('150000');
+  await expect(page.getByTestId('context-ceiling')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect.poll(() => state.mutations.find(m => m.path === '/demiurge/settings/update')?.body).toEqual({ stewardID: 'storefront', workSliceTokenBudget: 150000 });
+});
+
 test('settings pick no model: they lead to the routing in KliveLLM', async ({ page }) => {
   const state = await workspace(page);
   // A server from before the change still sends its lists. They are not shown and never sent back.

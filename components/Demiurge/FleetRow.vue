@@ -6,12 +6,14 @@
     :data-active="active || undefined"
     :data-attention="attention || undefined"
     :data-still="shelved || undefined"
+    :data-picked="picked || undefined"
     :aria-label="`${p.name || 'Untitled Steward'}: ${state.label}`"
     @click="$emit('peek', p.stewardID)"
     @keydown.enter.prevent="$emit('go', p.stewardID)"
     @keydown.space.prevent="$emit('peek', p.stewardID)"
   >
     <div class="dmx-row__who">
+      <label v-if="pickable" class="dmx-pick" @click.stop @keydown.stop><input type="checkbox" :checked="picked" :aria-label="`Select ${p.name || 'this Steward'}`" @click="$emit('pick', p.stewardID, $event.shiftKey)" /></label>
       <DemiurgeFace :name="p.name || '?'" :size="46" :steward-id="p.stewardID" :artifact-id="p.latestMade?.artifactID" :file-path="cover" :state="attention ? 'need' : state.tone === 'work' ? 'work' : 'rest'" :live="state.live" />
       <div class="dmx-row__name">
         <NuxtLink class="dmx-row__title" :to="`/demiurge/${p.stewardID}`" :title="p.name" @click.stop>{{ p.name || '(untitled)' }}</NuxtLink>
@@ -70,10 +72,12 @@ import DemiurgeRoad from '~/components/Demiurge/Road.vue';
 import DemiurgeIcon from '~/components/Demiurge/Icon.vue';
 import DemiurgeSpark from '~/components/Demiurge/Spark.vue';
 
-const props = defineProps<{ p: OverviewSteward; now: number; active?: boolean; busy?: boolean; canManage?: boolean }>();
+const props = defineProps<{ p: OverviewSteward; now: number; active?: boolean; busy?: boolean; canManage?: boolean; pickable?: boolean; picked?: boolean }>();
 defineEmits<{
   (e: 'peek', id: string): void; (e: 'go', id: string): void;
   (e: 'pause', id: string): void; (e: 'resume', id: string): void; (e: 'unshelve', id: string): void;
+  /** `range`: with Shift, everything between this one and the last one he clicked. */
+  (e: 'pick', id: string, range: boolean): void;
 }>();
 
 const state = computed(() => stewardState(props.p));

@@ -16,11 +16,11 @@
     <DemiurgeHostTrouble :health="health" :now="now" :titled="false" @tried="load" />
 
     <section class="dfig dmpcs__figures" aria-label="Computer host summary">
-      <div class="dfig__one" title="When every place is taken, the computer unused for longest sleeps to make room.">
+      <div class="dfig__one" :title="health?.capacity?.turnMinutes ? `When every place is taken, agents wait their turn. While somebody waits, a turn lasts ${health.capacity.turnMinutes} minutes.` : 'When every place is taken, the computer unused for longest sleeps to make room.'">
         <div class="dmpcs__label">Running</div>
         <div class="dfig__value">{{ loading ? '…' : counts.running }}<small>of {{ slots ?? '?' }}</small></div>
         <div class="dfig__trend dmpcs__slots" role="img" :aria-label="`${counts.running} of ${slots ?? 'an unknown number of'} places in use`"><i v-for="n in Math.min(24, Math.max(slots ?? 0, counts.running))" :key="n" :data-on="n <= counts.running || undefined"></i></div>
-        <div class="dfig__sub">{{ full ? 'every place taken' : `up to ${health?.capacity?.desktopMemoryLimitGB ?? '?'} GB each` }}</div>
+        <div class="dfig__sub">{{ inLine ? `${countText(inLine, 'agent')} waiting` : full ? 'every place taken' : `up to ${health?.capacity?.desktopMemoryLimitGB ?? '?'} GB each` }}</div>
       </div>
       <div class="dfig__one">
         <div class="dmpcs__label">Asleep</div>
@@ -34,6 +34,12 @@
         <span class="dfig__trend dmpcs__slots"><i v-for="n in Math.min(24, counts.problems)" :key="n" data-need></i></span>
         <span class="dfig__sub">{{ counts.problems ? 'show them' : 'all is well' }}</span>
       </button>
+      <div v-if="sharing" class="dfig__one" data-testid="computers-sharing" title="The last seven days. Stopped mid-task: a computer went to sleep while its agent was still working on it and had not been told. It should stay at nought.">
+        <div class="dmpcs__label">Stopped mid-task</div>
+        <div class="dfig__value">{{ sharing.stopped }}<small>this week</small></div>
+        <div class="dfig__trend"></div>
+        <div class="dfig__sub">{{ sharing.waits ? `${sharing.waits} ${sharing.waits === 1 ? 'wait' : 'waits'} for a place${sharing.average ? `, ${sharing.average} each` : ''}` : 'nobody had to wait' }}</div>
+      </div>
       <div class="dfig__one">
         <div class="dmpcs__label">Memory in use</div>
         <div class="dfig__value">{{ loading ? '…' : megabytes(memory.used) }}</div>
@@ -154,6 +160,14 @@ const memory = computed(() => computers.value.reduce((sum, c) => {
   return m?.usedMB != null && m.limitMB ? { used: sum.used + m.usedMB, limit: sum.limit + m.limitMB } : sum;
 }, { used: 0, limit: 0 }));
 const slots = computed(() => health.value?.capacity?.maxRunningDesktops ?? null);
+const inLine = computed(() => health.value?.capacity?.line?.length ?? 0);
+const sharing = computed(() => {
+  const days = health.value?.capacity?.sharing;
+  if (!days) return null;
+  const sum = (pick: (d: typeof days[number]) => number) => days.reduce((n, d) => n + pick(d), 0);
+  const waited = sum(d => d.waited), seconds = waited ? sum(d => d.waitedSeconds) / waited : 0;
+  return { stopped: sum(d => d.stoppedMidWork), waits: waited + sum(d => d.waitedInVain), average: !seconds ? '' : seconds < 90 ? `${Math.round(seconds)} s` : `${Math.round(seconds / 60)} min` };
+});
 const full = computed(() => slots.value != null && counts.value.running >= slots.value);
 const filters = computed(() => [
   { key: 'all' as const, label: 'All', count: computers.value.length },

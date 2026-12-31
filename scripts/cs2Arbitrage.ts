@@ -175,6 +175,9 @@ export interface Cs2Purchase {
   RelistTotalExposure?: number;
   RelistRepriceCount?: number;
   ResaleSoldAtUtc?: string;
+  /** The bot's own delivery of the sold item: offer confirmed, buyer accepted (absent when sent by hand). */
+  DeliveryConfirmedUtc?: string;
+  DeliveryAcceptedUtc?: string;
   NextExitReviewUtc?: string;
   SaleDeferrals?: number;
   SaleDeferredUntilUtc?: string;
@@ -400,6 +403,20 @@ export interface Cs2StatusRelist {
   listingId?: string;
   soldUtc?: string | null;
   overdue?: boolean;
+  /** When the bot's confirmed trade offer went to the buyer, and when they accepted it (absent on older servers). */
+  sentUtc?: string | null;
+  buyerAcceptedUtc?: string | null;
+  sendProblem?: string | null;
+  /** The bot sends this one itself; nothing for Klives to do. */
+  botSends?: boolean;
+}
+
+/** `/status` → `sending`: whether the bot can send and confirm the trades of sold items (absent on older servers). */
+export interface Cs2Sending {
+  state: 'Off' | 'NeedsSecret' | 'Checking' | 'Ready' | 'Problem';
+  problem?: string | null;
+  checkedUtc?: string | null;
+  lastSent?: { name: string; atUtc: string } | null;
 }
 
 export interface Cs2StatusPosition {
@@ -445,6 +462,9 @@ export interface Cs2Status {
   inventoryCheck?: { lastCheckUtc?: string | null; lastOkUtc?: string | null } | null;
   exitModel?: Cs2ExitModelStatus | null;
   buying?: Cs2Buying | null;
+  sending?: Cs2Sending | null;
+  /** A Steam identity secret is kept on the server (never which). Known, and removable, before the rest of the bot has started. */
+  steamSecretKept?: boolean;
   positions?: Cs2StatusPosition[];
   totals?: Record<string, any> | null;
   startupSteps?: { step: string; ms: number }[];
@@ -677,7 +697,8 @@ export function matchesDeal(o: Cs2Evaluation, query: string) {
 export function needsYou(p: Cs2Purchase, live?: Cs2StatusPosition | null) {
   const state = String(p.LastTradeState ?? '');
   if (p.CurrentStrategicStage === 2) return 'accept';
-  if (/^resale:(pending|queued|sold)$/.test(state)) return 'send';
+  // The sale stays "pending" for the week CSFloat waits after delivery, so its state alone doesn't mean it is unsent.
+  if (/^resale:(pending|queued|sold)$/.test(state)) return live?.relist?.sentUtc || live?.relist?.botSends ? null : 'send';
   if (p.CurrentStrategicStage === 9 && (live?.relist?.overdue || (!isRealDate(p.ResaleSoldAtUtc) && (p.RelistTotalExposure ?? 0) >= RELIST_OVERDUE_EXPECTED_SALES))) return 'stuck';
   if (p.CurrentStrategicStage === 3 && live && live.autoSelling === false) return 'manual';
   return null;
@@ -694,6 +715,7 @@ export function positionLine(p: Cs2Purchase, nowMs: number) {
   }
   if (stage === 9) {
     if (p.LastTradeState === 'resale:sold') return `Sold on CSFloat ${fmtCents(p.CSFloatResalePriceCents)} · trade not seen`;
+    if (isRealDate(p.ResaleSoldAtUtc) && isRealDate(p.DeliveryConfirmedUtc) && !isRealDate(p.DeliveryAcceptedUtc)) return `Sold ${fmtCents(p.CSFloatResalePriceCents)} · trade offer sent, waiting for the buyer to accept`;
     if (isRealDate(p.ResaleSoldAtUtc)) return `Sold ${fmtCents(p.CSFloatResalePriceCents)} · waiting on the buyer's protection`;
     const parts = [`Relisted ${fmtCents(p.CSFloatResalePriceCents)}`];
     if (isRealDate(p.ListedOnCSFloatAtUtc)) parts.push(`up ${fmtCountdown(p.ListedOnCSFloatAtUtc, nowMs)}`);
@@ -721,6 +743,8 @@ export function positionTimeline(p: Cs2Purchase, nowMs: number): Cs2TimelineEven
     { label: 'Listed on CSFloat', at: p.ListedOnCSFloatAtUtc },
     { label: 'Listed on Steam', at: p.ActualTimeResoldOnSteam },
     { label: 'Sold on CSFloat', at: p.ResaleSoldAtUtc },
+    { label: 'Sent by the bot', at: p.DeliveryConfirmedUtc },
+    { label: 'Buyer accepted', at: p.DeliveryAcceptedUtc },
     { label: 'Cash collected', at: p.TimeOfCollectedRevenue },
   ];
   if (p.CurrentStrategicStage === 9 && !isRealDate(p.ResaleSoldAtUtc)) events.push({ label: 'Next relist review', at: p.NextExitReviewUtc, future: true });
@@ -782,7 +806,7 @@ export function balanceSummary(points: Cs2BalancePoint[]) {
 
 // ── Verdict and the things that need Klives ────────────────────────────────
 
-export type Cs2ActionKind = 'steam-login' | 'recheck' | 'open-position' | 'settings' | 'link';
+export type Cs2ActionKind = 'steam-login' | 'recheck' | 'open-position' | 'settings' | 'secret' | 'link';
 
 export interface Cs2Attention {
   key: string;
@@ -860,6 +884,23 @@ export function fmtEvery(span: unknown, fallback: string): string {
   return seconds === 60 ? 'every minute' : seconds < 60 ? `every ${seconds} s` : `every ${Math.round(seconds / 60)} min`;
 }
 
+/** Whether sold items are sent by the bot, in one word and one line (null on servers that don't report it). */
+export function sendingSummary(s: Cs2Status | null, nowMs: number): { word: string; detail: string; tone: Cs2xTone } | null {
+  const sending = s?.sending;
+  if (!sending) return null;
+  const checked = isRealDate(sending.checkedUtc) ? fmtAgo(sending.checkedUtc, nowMs) : '';
+  switch (sending.state) {
+    case 'Ready': return { word: 'automatic', tone: 'ok', detail: sending.lastSent ? `last sent ${fmtAgo(sending.lastSent.atUtc, nowMs)}` : `confirmation tested ${checked}` };
+    case 'Problem': return { word: 'not working', tone: 'crit', detail: sending.problem ?? '' };
+    case 'Checking': return { word: 'checking', tone: 'neutral', detail: '' };
+    case 'NeedsSecret': return { word: 'by hand', tone: 'neutral', detail: 'needs your Steam identity secret' };
+    default: return { word: 'by hand', tone: 'neutral', detail: 'switched off' };
+  }
+}
+
+/** Steam turned down the secret the bot has, so only another one helps. */
+export const secretRefused = (s: Cs2Status | null) => s?.sending?.state === 'Problem' && /identity secret/i.test(s.sending.problem ?? '');
+
 /** Everything that needs Klives, most urgent first, each with the one action that deals with it. */
 export function cs2Attention(ctx: Cs2Context): Cs2Attention[] {
   const items: Cs2Attention[] = [];
@@ -874,7 +915,8 @@ export function cs2Attention(ctx: Cs2Context): Cs2Attention[] {
       items.push({ key: `accept-${p.CSFloatListingID}`, tone: 'warn', title: 'Accept the trade offer', detail: p.ItemMarketHashName,
         action: p.CSFloatToSteamTradeOfferLink ? { kind: 'link', label: 'Open in Steam', href: p.CSFloatToSteamTradeOfferLink } : { kind: 'open-position', label: 'Open', id: p.CSFloatListingID } });
     } else if (need === 'send') {
-      items.push({ key: `send-${p.CSFloatListingID}`, tone: 'warn', title: 'Send the CSFloat trade', detail: `${p.ItemMarketHashName} sold — send it from CSFloat's Trades page (2-hour deadline)`,
+      items.push({ key: `send-${p.CSFloatListingID}`, tone: 'warn', title: 'Send the CSFloat trade',
+        detail: `${p.ItemMarketHashName} sold — send it from CSFloat's Trades page (2-hour deadline)${live.get(p.CSFloatListingID)?.relist?.sendProblem ? `. The bot couldn't: ${live.get(p.CSFloatListingID)!.relist!.sendProblem}` : ''}`,
         action: { kind: 'link', label: 'CSFloat trades', href: 'https://csfloat.com/profile/trades' } });
     } else if (need === 'stuck') {
       const up = isRealDate(p.ListedOnCSFloatAtUtc) ? fmtCountdown(p.ListedOnCSFloatAtUtc, now) : 'long';
@@ -901,6 +943,11 @@ export function cs2Attention(ctx: Cs2Context): Cs2Attention[] {
         : `${session.problem}${isRealDate(since) ? ` (since ${fmtDateTime(since)})` : ''}. Selling on Steam and the Steam wallet are unavailable until then.`,
       action: session.loginPromptOpen ? undefined : { kind: 'steam-login', label: 'Ask me to approve' },
     });
+  }
+  // A login that is down has its own line above, and is then the reason for this too.
+  if (s?.sending?.state === 'Problem' && !session?.problem && ctx.purchases.some((p) => p.CurrentStrategicStage === 9)) {
+    items.push({ key: 'sending', tone: 'warn', title: "Can't send sold items", detail: `${s.sending.problem ?? 'The Steam confirmation does not work'}. The next sale would have to be sent by hand.`,
+      ...(secretRefused(s) ? { action: { kind: 'secret' as const, label: 'Enter it again' } } : {}) });
   }
   const locks = s?.exitModel?.locks;
   if (locks?.csfloatSellingPaused && ctx.purchases.some((p) => p.CurrentStrategicStage === 3 || p.CurrentStrategicStage === 9)) {
@@ -945,7 +992,7 @@ export function engineLoops(s: Cs2Status | null, nowMs: number): Cs2Loop[] {
 
 export const BUDGET_LABELS: Record<string, string> = {
   listings: 'Listing search', trades: 'Trades', history: 'Sales graph', 'history-sales': 'Recent sales', me: 'Account', inventory: 'Inventory',
-  'price-list': 'Price list', 'modify-listing': 'Re-price', 'single-listing': 'One listing',
+  'price-list': 'Price list', 'modify-listing': 'Re-price', 'single-listing': 'One listing', 'single-trade': 'One trade', 'trade-action': 'Accept a sale', 'offer-report': 'Report a trade',
 };
 
 export function budgetRows(s: Cs2Status | null, nowMs: number) {
@@ -985,6 +1032,7 @@ export const CS2_SETTINGS: Record<string, Cs2SettingMeta> = {
   PurchaseCSFloatArbitrageOpportunities: { group: 'Engine', order: 2, label: 'Buy automatically', help: 'Off = find and log only. On = buy what the exit model confirms, at once.' },
   CS2ArbitrageAllowSteamExit: { group: 'Engine', order: 2.5, label: 'Allow Steam exit', help: 'Consider selling on the Steam Market. Off = nothing is bought for or sold on Steam, and items waiting on a Steam login are relisted instead.' },
   CS2ArbitrageAllowCSFloatRelistExit: { group: 'Engine', order: 3, label: 'Allow CSFloat relist exit', help: 'Consider reselling on CSFloat after trade protection (no Steam fee, no wallet conversion).' },
+  CS2ArbitrageAutoSendSales: { group: 'Engine', order: 3.5, label: 'Send sold items automatically', help: 'Accept the sale, send the Steam trade and confirm it. Needs your Steam identity secret (Engine card); until then you send them yourself.' },
   CS2ArbitrageAlertOnUnboughtOpportunities: { group: 'Engine', order: 4, label: 'Alert on unbought deals', help: 'Discord message when a qualifying listing is skipped (caps, balance, rejected purchase).' },
   CS2ArbitrageMinimumRelistROIPercent: { group: 'Buying thresholds', order: 1, label: 'Relist exit: minimum return', suffix: '%', min: 0, help: "Risk-adjusted: after CSFloat's fee, how long it takes to sell, the 7-day lock before and the buyer's protection after." },
   CS2ArbitrageMinimumSteamROIPercent: { group: 'Buying thresholds', order: 2, label: 'Steam exit: minimum return', suffix: '%', min: 0, help: "Risk-adjusted: after Steam fees, the conversion and the converters' 7-day hold. To turn the Steam exit off, use its switch under Engine." },

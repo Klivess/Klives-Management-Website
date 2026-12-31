@@ -1,5 +1,6 @@
+import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
-import { openCs2 } from './fixtures/cs2-api';
+import { CS2_TEST_SECRET, openCs2 } from './fixtures/cs2-api';
 
 /**
  * The CS2 Arbitrage console (.cs2x) against a fake of the bot shaped like the live server on 2026-11-13: buying off,
@@ -35,6 +36,118 @@ test.describe('CS2 Arbitrage console', () => {
     await expect(buying.getByTestId('limit-slow-resales')).toContainText('6.0× longer than predicted');
     await expect(buying).toContainText('Last bought 4d ago · up to $11.03 an item now');
     await expect(page.getByTestId('loop-sweep')).toContainText('every minute');
+  });
+
+  test('a sold item needs Klives only when the bot can not send it', async ({ page }) => {
+    await openCs2(page);
+    const row = page.getByTestId('sale-sending');
+    await expect(row).toContainText('by hand');
+    await expect(row.getByRole('button', { name: 'needs your Steam identity secret' })).toBeVisible();
+    await expect(page.getByTestId('need-sending')).toHaveCount(0); // sending by hand is a choice, not a fault
+
+    await openCs2(page, { sold: 'blocked' });
+    await expect(row).toContainText('not working');
+    await expect(page.getByTestId('need-send-buy-stuck')).toContainText("The bot couldn't: Steam refused the identity secret");
+
+    await openCs2(page, { sold: 'sent' });
+    await expect(row).toContainText('automatic');
+    await expect(row).toContainText('last sent 18m ago');
+    await expect(page.getByTestId('need-send-buy-stuck')).toHaveCount(0);
+    await expect(page.getByTestId('cs2x-positions')).toContainText('trade offer sent, waiting for the buyer to accept');
+  });
+
+  test('takes the identity secret out of an authenticator file, and sends nothing else from it', async ({ page }) => {
+    const api = await openCs2(page);
+    await page.getByTestId('enter-secret').click();
+    const dialog = page.getByTestId('cs2x-secret-dialog');
+    await expect(dialog.getByTestId('secret-save')).toBeDisabled();
+    await dialog.getByText("I don't have that file yet").click();
+    await expect(dialog).toContainText('15 days without trades or Market sales');
+    await expect(dialog.getByTestId('secret-steps').locator('li')).toHaveCount(8);
+    await expect(dialog.getByTestId('secret-save')).toBeInViewport(); // however long the instructions are
+    const [config] = await Promise.all([page.waitForEvent('download'), dialog.getByTestId('secret-config').click()]);
+    expect(config.suggestedFilename()).toBe('Main.json');
+    expect(JSON.parse(await readFile((await config.path())!, 'utf8'))).toEqual({ Enabled: true, FarmingPreferences: 1 });
+
+    const choose = (name: string, text: string) => dialog.getByTestId('secret-file').setInputFiles({ name, mimeType: 'application/octet-stream', buffer: Buffer.from(text) });
+    await choose('manifest.json', '{"version":1,"entries":[{"filename":"someone.maFile","steam_id":76561197960287930}]}');
+    await expect(dialog.getByTestId('secret-problem')).toContainText('only the list of accounts');
+    await choose('someone.maFile', 'q83vEjRWeJCrze8SNFZ4kKvN7xI0VniQq83vEjRWeJCrze8SNFZ4kKvN7xI0VniQ');
+    await expect(dialog.getByTestId('secret-problem')).toContainText('encrypted');
+    await expect(dialog.getByTestId('secret-save')).toBeDisabled();
+
+    await choose('Main.maFile.NEW', `{"account_name":"someone","steam_id":76561197960287930,"revocation_code":"R12345","shared_secret":"FBMSERAPDg0MCwoJCAcGBQQDAgE=","identity_secret":"${CS2_TEST_SECRET}"}`);
+    await expect(dialog.getByTestId('secret-problem')).toHaveCount(0);
+    await expect(dialog.getByTestId('secret-drop')).toContainText('Steam account 76561197960287930');
+    await dialog.getByTestId('secret-save').click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByTestId('cs2x-toast')).toContainText('The bot now sends and confirms sold items itself');
+    expect(api.posts.filter((p) => p.path.endsWith('identity-secret')).map((p) => p.body)).toEqual([{ secret: CS2_TEST_SECRET, steamId: '76561197960287930' }]);
+    await expect(page.getByTestId('sale-sending')).toContainText('automatic', { timeout: 10_000 });
+  });
+
+  test('a pasted secret Steam refuses is not lost silently, and is gone once the form closes', async ({ page }) => {
+    const api = await openCs2(page, { sold: 'blocked' });
+    await page.getByTestId('enter-secret').click();
+    const paste = page.getByTestId('secret-paste');
+    await paste.fill('R12345');
+    await page.getByTestId('secret-save').click();
+    await expect(page.getByTestId('secret-problem')).toContainText('28 characters');
+    expect(api.posts).toEqual([]);
+
+    await paste.fill('"FBMSERAPDg0MCwoJCAcGBQQDAgE="'); // the other secret in the file, copied with its quotes
+    await paste.press('Enter');
+    await expect(page.getByTestId('secret-problem')).toContainText('not shared_secret');
+    await page.keyboard.press('Escape');
+    await page.getByTestId('enter-secret').click();
+    await expect(paste).toHaveValue('');
+    await paste.fill(CS2_TEST_SECRET);
+    await paste.press('Enter');
+    await expect(page.getByTestId('cs2x-secret-dialog')).toHaveCount(0);
+    await expect(page.getByTestId('sale-sending')).toContainText('automatic', { timeout: 10_000 });
+  });
+
+  test('a lost answer never says the secret was not saved, or that it is gone', async ({ page }) => {
+    const api = await openCs2(page);
+    api.loseSecretAnswer = true;
+    await page.getByTestId('enter-secret').click();
+    await page.getByTestId('secret-paste').fill(CS2_TEST_SECRET);
+    await page.getByTestId('secret-save').click();
+    await expect(page.getByTestId('secret-problem')).toContainText('may or may not have been saved');
+    await expect(page.getByTestId('secret-kept')).toContainText('kept, encrypted', { timeout: 10_000 }); // the page looked again
+    await page.keyboard.press('Escape');
+
+    await page.getByTestId('remove-secret').click();
+    await page.getByTestId('remove-secret-confirm').click();
+    await expect(page.getByTestId('cs2x-toast').filter({ hasText: 'No answer from the server' })).toHaveCount(1);
+    await expect(page.getByTestId('secret-kept')).toHaveCount(0, { timeout: 10_000 });
+  });
+
+  test('the secret can be removed while the bot is still starting', async ({ page }) => {
+    const api = await openCs2(page, { scenario: 'starting', secretSaved: true });
+    await expect(page.getByTestId('secret-kept')).toContainText('kept, encrypted');
+    await page.getByTestId('remove-secret').click();
+    await page.getByTestId('remove-secret-confirm').click();
+    await expect(page.getByTestId('cs2x-toast')).toContainText('gone from the server');
+    expect(api.posts.map((p) => p.path)).toEqual(['/cs2arbitragebot/steam/identity-secret/remove']);
+  });
+
+  test('the identity secret is removed in two clicks, and never shown', async ({ page }) => {
+    const api = await openCs2(page, { sold: 'sent' });
+    await expect(page.getByTestId('secret-kept')).toContainText('kept, encrypted');
+    await page.getByTestId('remove-secret').click();
+    const dialog = page.getByTestId('cs2x-remove-secret-dialog');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(api.posts).toEqual([]);
+
+    await page.getByTestId('remove-secret').click();
+    await page.getByTestId('remove-secret-confirm').click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByTestId('cs2x-toast')).toContainText('gone from the server');
+    expect(api.posts.map((p) => p.path)).toEqual(['/cs2arbitragebot/steam/identity-secret/remove']);
+    await expect(page.getByTestId('secret-kept')).toHaveCount(0, { timeout: 10_000 });
+    await expect(page.getByTestId('sale-sending')).toContainText('by hand');
   });
 
   test('asks for a Steam login in one click and then says it is waiting for approval', async ({ page }) => {

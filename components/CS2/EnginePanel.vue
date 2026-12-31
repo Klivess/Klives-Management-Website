@@ -46,11 +46,27 @@
           <CS2Icon :name="loginPending ? 'refresh' : 'key'" :class="{ 'cs2x-spin': loginPending }" />{{ session.loginPromptOpen ? 'Waiting for your approval' : 'Ask me to approve a Steam login' }}
         </button>
       </div>
+      <div v-if="sending" class="cs2x-kv" data-testid="sale-sending">
+        <span>Sending sold items</span>
+        <strong :class="{ 'cs2x-up': sending.tone === 'ok', 'cs2x-down': sending.tone === 'crit' }">{{ sending.word }}</strong>
+        <em :title="sending.detail">
+          <button v-if="canSecret && status?.sending?.state === 'NeedsSecret'" class="cs2x-linkbtn" data-testid="enter-secret" @click="emit('enter-secret')">{{ sending.detail }}</button>
+          <template v-else>{{ sending.detail }}</template>
+        </em>
+      </div>
+      <div v-if="canSecret && secretRefused(status)" style="margin-top: 8px">
+        <button class="cs2x-btn cs2x-btn--sm" data-testid="enter-secret" @click="emit('enter-secret')"><CS2Icon name="key" />Enter the identity secret again</button>
+      </div>
+      <div v-if="status?.steamSecretKept" class="cs2x-kv" data-testid="secret-kept">
+        <span>Steam identity secret</span>
+        <strong>kept, encrypted</strong>
+        <em><button v-if="canSecret" class="cs2x-linkbtn" data-testid="remove-secret" @click="emit('remove-secret')">remove it</button></em>
+      </div>
       <div class="cs2x-kv"><span>Bulk Steam prices</span><strong>{{ fmtCompactCount(status?.bulkSteamPrices?.Count) }}</strong><em>{{ status?.bulkSteamPrices?.LoadedAtUtc ? `loaded ${fmtAgo(status.bulkSteamPrices.LoadedAtUtc, now)}` : '' }}</em></div>
 
       <template v-if="alerts">
         <h3 class="cs2x-sub" style="margin-top: 14px">Discord alerts sent</h3>
-        <div v-for="a in alerts" :key="a.key" class="cs2x-kv" data-testid="engine-alert">
+        <div v-for="a in alerts" :key="`${a.key}|${a.atUtc}`" class="cs2x-kv" data-testid="engine-alert">
           <span class="cs2x-truncate" :title="a.key">{{ (a.title ?? a.key).replace(/^CS2 Arbitrage — /, '') }}</span>
           <em>{{ fmtAgo(a.atUtc, now) }}</em>
         </div>
@@ -75,14 +91,15 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import CS2Icon from '~/components/CS2/Icon.vue';
-import { budgetRows, engineLoops, fmtAgo, fmtCompactCount, fmtCount, fmtDateTime, isRealDate, type Cs2Status } from '~/scripts/cs2Arbitrage';
+import { budgetRows, engineLoops, fmtAgo, fmtCompactCount, fmtCount, fmtDateTime, isRealDate, secretRefused, sendingSummary, type Cs2Status } from '~/scripts/cs2Arbitrage';
 
-const props = defineProps<{ status: Cs2Status | null; now: number; canManage: boolean; loginPending: boolean; flash?: boolean }>();
-const emit = defineEmits<{ 'steam-login': [] }>();
+const props = defineProps<{ status: Cs2Status | null; now: number; canManage: boolean; canSecret: boolean; loginPending: boolean; flash?: boolean }>();
+const emit = defineEmits<{ 'steam-login': []; 'enter-secret': []; 'remove-secret': [] }>();
 
 const loops = computed(() => engineLoops(props.status, props.now));
 const budgets = computed(() => budgetRows(props.status, props.now));
 const session = computed(() => props.status?.steamSession ?? null);
+const sending = computed(() => sendingSummary(props.status, props.now));
 const steamRate = computed(() => {
   const s = props.status?.steam;
   if (!s) return null;

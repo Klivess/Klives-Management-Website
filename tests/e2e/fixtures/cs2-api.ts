@@ -14,11 +14,19 @@ import { dashboardTestOrigin, installDashboardApiMock, type DashboardRole } from
 
 export type Cs2Scenario = 'normal' | 'legacy' | 'starting' | 'failed';
 
+/** The relist has sold: the bot is sending it, has sent it, or can't. */
+export type Cs2SoldRelist = 'bot-sends' | 'sent' | 'blocked';
+
+/** The made-up identity secret this server accepts. */
+export const CS2_TEST_SECRET = 'AQIDBAUGBwgJCgsMDQ4PEBESExQ=';
+
 export interface Cs2ApiMock {
   requestedPaths: string[];
   batchCalls: string[][];
   posts: Array<{ path: string; body: any }>;
-  state: { loginPromptOpen: boolean };
+  state: { loginPromptOpen: boolean; secretSaved: boolean; secretRefused: boolean };
+  /** The server saves or removes the secret, but its answer never arrives. */
+  loseSecretAnswer?: boolean;
 }
 
 const H = 3_600_000;
@@ -37,12 +45,12 @@ async function fulfil(route: Route, payload: unknown, status = 200) {
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
 /** `holdPositions` keeps the analytics back until it settles; 'unreadable' then answers them with a 500. */
-export async function installCs2ApiMock(page: Page, options: { scenario?: Cs2Scenario; role?: DashboardRole; holdPositions?: Promise<void | 'unreadable'>; steamUnreachableForMs?: number } = {}): Promise<Cs2ApiMock> {
+export async function installCs2ApiMock(page: Page, options: { scenario?: Cs2Scenario; role?: DashboardRole; holdPositions?: Promise<void | 'unreadable'>; steamUnreachableForMs?: number; sold?: Cs2SoldRelist; secretSaved?: boolean } = {}): Promise<Cs2ApiMock> {
   const scenario = options.scenario ?? 'normal';
   const legacy = scenario === 'legacy';
   const now = Date.now();
   const iso = (offset: number) => new Date(now + offset).toISOString();
-  const mock: Cs2ApiMock = { requestedPaths: [], batchCalls: [], posts: [], state: { loginPromptOpen: false } };
+  const mock: Cs2ApiMock = { requestedPaths: [], batchCalls: [], posts: [], state: { loginPromptOpen: false, secretSaved: options.secretSaved ?? Boolean(options.sold), secretRefused: options.sold === 'blocked' } };
 
   const relistDecision = {
     AtUtc: iso(-9 * D), Stage: 'review', Action: 'keep', Route: 'CSFloatRelist', Price: 294, ExpectedDaysToSell: 4.9, SellProbability: 0.79,
@@ -61,6 +69,7 @@ export async function installCs2ApiMock(page: Page, options: { scenario?: Cs2Sce
     ExitHistory: [relistDecision], ExitHistoryCount: 4, Notes: '',
     comparison: { CSFloatURL: 'https://csfloat.com/item/buy-stuck', CSFloatListing: { PriceText: '£1.79', PriceInPounds: 1.79, ImageURL: '' } },
   };
+  if (options.sold) Object.assign(stuck, { LastTradeState: 'resale:pending', ResaleSoldAtUtc: iso(-20 * 60_000), ...(options.sold === 'sent' ? { DeliveryConfirmedUtc: iso(-18 * 60_000) } : {}) });
   const locked: any = {
     CSFloatListingID: 'buy-locked', ItemMarketHashName: 'Sticker | Vitality (Holo) | Austin 2025', CurrentStrategicStage: 3, PlannedExit: 'CSFloatRelist',
     TimeOfPurchase: iso(-4 * D), TimeOfItemRetrieval: iso(-4 * D + H), PredictedTimeToBeResoldOnSteam: iso(3 * D + 5 * H), PurchaseCostPence: 52,
@@ -164,10 +173,17 @@ export async function installCs2ApiMock(page: Page, options: { scenario?: Cs2Sce
       ItemMarketHashName: p.ItemMarketHashName, CSFloatListingID: p.CSFloatListingID, stage: p.CurrentStrategicStage === 9 ? 'WaitingForCSFloatResale' : 'JustRetrieved',
       PlannedExit: p.PlannedExit, LastTradeState: p.LastTradeState, saleAttempts: 0, lastSaleFailure: null, autoSelling: true,
       relist: p.CurrentStrategicStage === 9 ? { priceCents: p.CSFloatResalePriceCents, listedUtc: p.ListedOnCSFloatAtUtc, expectedDaysToSell: 0.28, nextReviewUtc: p.NextExitReviewUtc,
-        ...(legacy ? {} : { totalExposure: p.RelistTotalExposure, listingId: p.CSFloatResaleListingID, soldUtc: null, overdue: true }) } : null,
+        ...(legacy ? {} : { totalExposure: p.RelistTotalExposure, listingId: p.CSFloatResaleListingID, soldUtc: p.ResaleSoldAtUtc ?? null, overdue: !options.sold,
+          sentUtc: p.DeliveryConfirmedUtc ?? null, buyerAcceptedUtc: null, botSends: Boolean(options.sold) && options.sold !== 'blocked',
+          sendProblem: options.sold === 'blocked' ? "Steam refused the identity secret" : null }) } : null,
     })),
     totals: { TotalEvaluated: 1_164_002, QualifiedOpportunities: 4543, Purchases: 20 },
     ...(legacy ? {} : {
+      steamSecretKept: Boolean(mock.state.secretSaved),
+      sending: scenario === 'starting' || scenario === 'failed' ? null
+        : !mock.state.secretSaved ? { state: 'NeedsSecret', problem: null, checkedUtc: null, lastSent: null }
+        : { state: mock.state.secretRefused ? 'Problem' : 'Ready', problem: mock.state.secretRefused ? 'Steam refused the identity secret' : null, checkedUtc: iso(-60_000),
+          lastSent: options.sold === 'sent' ? { name: stuck.ItemMarketHashName, atUtc: iso(-18 * 60_000) } : null },
       buying: scenario === 'starting' || scenario === 'failed' ? null : {
         Limits: [
           { Key: 'buying-off', Text: 'Buying is switched off. 26 deals worth buying went by in the last 7 days.', NeedsKlives: true },
@@ -298,13 +314,24 @@ export async function installCs2ApiMock(page: Page, options: { scenario?: Cs2Sce
       let body: any = null;
       try { body = JSON.parse(request.postData() || 'null'); } catch { body = null; }
       mock.posts.push({ path: url.pathname, body });
-      const isNew = ['/cs2arbitragebot/steam/login', '/cs2arbitragebot/positions/recheck', '/cs2arbitragebot/positions/close'].includes(url.pathname);
+      const isNew = ['/cs2arbitragebot/steam/login', '/cs2arbitragebot/steam/identity-secret', '/cs2arbitragebot/steam/identity-secret/remove', '/cs2arbitragebot/positions/recheck', '/cs2arbitragebot/positions/close'].includes(url.pathname);
       if (legacy && isNew) { await fulfil(route, 'Route not found', 404); return; }
       switch (url.pathname) {
         case '/cs2arbitragebot/scanNow': await fulfil(route, { queued: true }, 202); return;
         case '/cs2arbitragebot/steam/login':
           mock.state.loginPromptOpen = true;
           await fulfil(route, { requested: true, message: 'Approve the sign-in request in the Steam app (a Discord message explains it).' }, 202);
+          return;
+        case '/cs2arbitragebot/steam/identity-secret':
+          if (body?.secret !== CS2_TEST_SECRET) { await fulfil(route, { error: 'Steam refused the identity secret. The file holds two secrets that look alike: it has to be identity_secret, not shared_secret.' }, 422); return; }
+          Object.assign(mock.state, { secretSaved: true, secretRefused: false });
+          if (mock.loseSecretAnswer) { await route.abort('connectionreset'); return; }
+          await fulfil(route, { saved: true, works: true, message: 'Steam accepted it. The bot now sends and confirms sold items itself.' });
+          return;
+        case '/cs2arbitragebot/steam/identity-secret/remove':
+          mock.state.secretSaved = false;
+          if (mock.loseSecretAnswer) { await route.abort('connectionreset'); return; }
+          await fulfil(route, { removed: true, message: 'The secret and its key are gone from the server. Sold items have to be sent by hand again.' });
           return;
         case '/cs2arbitragebot/positions/recheck': {
           const p = purchases.find((x) => x.CSFloatListingID === body?.id);
@@ -331,7 +358,7 @@ export async function installCs2ApiMock(page: Page, options: { scenario?: Cs2Sce
   return mock;
 }
 
-export async function openCs2(page: Page, options: { scenario?: Cs2Scenario; role?: DashboardRole; path?: string; holdPositions?: Promise<void | 'unreadable'>; steamUnreachableForMs?: number } = {}): Promise<Cs2ApiMock> {
+export async function openCs2(page: Page, options: { scenario?: Cs2Scenario; role?: DashboardRole; path?: string; holdPositions?: Promise<void | 'unreadable'>; steamUnreachableForMs?: number; sold?: Cs2SoldRelist; secretSaved?: boolean } = {}): Promise<Cs2ApiMock> {
   const api = await installCs2ApiMock(page, options);
   const role = options.role ?? 'Klives';
   await page.context().addCookies([{ name: 'password', value: `e2e-${role.toLowerCase()}`, url: dashboardTestOrigin }]);

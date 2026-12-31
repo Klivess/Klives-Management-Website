@@ -131,7 +131,7 @@
             </section>
           </div>
 
-          <div class="cs2x-span-4"><CS2EnginePanel :status="status" :now="slowNow" :can-manage="allowed.manage" :login-pending="Boolean(pending['steam-login'])" :flash="flashing === 'engine'" @steam-login="requestSteamLogin()" /></div>
+          <div class="cs2x-span-4"><CS2EnginePanel :status="status" :now="slowNow" :can-manage="allowed.manage" :can-secret="allowed.secret" :login-pending="Boolean(pending['steam-login'])" :flash="flashing === 'engine'" @steam-login="requestSteamLogin()" @enter-secret="secretOpen = true" @remove-secret="removeSecretOpen = true" /></div>
           <div class="cs2x-span-5"><CS2ExitModel :model="status?.exitModel ?? null" :settings="status?.settings" :now="slowNow" /></div>
           <div class="cs2x-span-3"><CS2Converters :status="status" :plan="plan" :now="slowNow" /></div>
 
@@ -180,6 +180,15 @@
     </CS2Dialog>
 
     <CS2Palette :open="paletteOpen" :commands="commands" :loading="positionsComing" :ready="Boolean(analytics)" @close="paletteOpen = false" />
+    <CS2SecretDialog :open="secretOpen" :busy="Boolean(pending['steam-secret'])" :save="handOverSecret" @close="secretOpen = false" />
+    <CS2Dialog :open="removeSecretOpen" title="Remove the Steam identity secret" sub="The secret and the key that opens it are destroyed on the server." icon="key" tone="warn" testid="cs2x-remove-secret-dialog" @close="removeSecretOpen = false">
+      <p class="cs2x-note">From then on you send sold items yourself, within CSFloat's two hours. Your authenticator keeps working, and you can enter the secret again later.</p>
+      <p class="cs2x-note">Do you think someone has got hold of it? Then also remove the authenticator in the Steam app: that makes every copy of the secret worthless.</p>
+      <template #actions>
+        <button class="cs2x-btn cs2x-btn--ghost" @click="removeSecretOpen = false">Cancel</button>
+        <button class="cs2x-btn cs2x-btn--primary" :disabled="Boolean(pending['steam-secret'])" data-testid="remove-secret-confirm" @click="confirmRemoveSecret">Remove it</button>
+      </template>
+    </CS2Dialog>
     <CS2SettingsDrawer :open="settingsOpen" @close="settingsOpen = false" @saved="refreshFast()" />
 
     <Teleport to="body">
@@ -213,6 +222,7 @@ import CS2Converters from '~/components/CS2/Converters.vue';
 import CS2TrackRecord from '~/components/CS2/TrackRecord.vue';
 import CS2Palette from '~/components/CS2/Palette.vue';
 import CS2Dialog from '~/components/CS2/Dialog.vue';
+import CS2SecretDialog from '~/components/CS2/SecretDialog.vue';
 import CS2SettingsDrawer from '~/components/CS2/SettingsDrawer.vue';
 import { useCs2Console } from '~/composables/useCs2Console';
 import {
@@ -229,11 +239,13 @@ const router = useRouter();
 const cs2 = useCs2Console();
 const {
   allowed, accessReady, status, deals, analytics, plan, balances, busy, pending, toasts, now, prefs, starting, lastLoadedAt,
-  refreshAll, refreshFast, scanNow, requestSteamLogin, recheck, closePosition, dismiss, zoneError, loaded,
+  refreshAll, refreshFast, scanNow, requestSteamLogin, handOverSecret, removeSecret, recheck, closePosition, dismiss, zoneError, loaded,
 } = cs2;
 
 const paletteOpen = ref(false);
 const settingsOpen = ref(false);
+const secretOpen = ref(false);
+const removeSecretOpen = ref(false);
 const firstPaint = ref(true);
 const flashing = ref<string | null>(null);
 const dealFlow = ref<{ focus: () => void } | null>(null);
@@ -405,6 +417,10 @@ async function confirmClose() {
   if (ok) closeFor.value = null;
 }
 
+async function confirmRemoveSecret() {
+  if (await removeSecret()) removeSecretOpen.value = false;
+}
+
 // ── attention actions ──
 function runAttention(item: Cs2Attention) {
   const a = item.action;
@@ -413,6 +429,7 @@ function runAttention(item: Cs2Attention) {
   else if (a.kind === 'recheck' && a.id) recheck(a.id);
   else if (a.kind === 'open-position' && a.id) openPosition(a.id);
   else if (a.kind === 'settings') settingsOpen.value = true;
+  else if (a.kind === 'secret') secretOpen.value = true;
 }
 
 // ── jumping ──
@@ -433,6 +450,8 @@ const commands = computed<Cs2Command[]>(() => {
   const list: Cs2Command[] = [];
   if (allowed.value.scan) list.push({ id: 'scan', group: 'Actions', icon: 'radar', title: 'Scan the market now', keywords: 'sweep structural', run: () => scanNow() });
   if (allowed.value.manage && status.value?.steamSession?.problem) list.push({ id: 'steam-login', group: 'Actions', icon: 'key', title: 'Ask me to approve a Steam login', keywords: 'steam login session', run: () => requestSteamLogin() });
+  if (allowed.value.secret && status.value?.steamSecretKept) list.push({ id: 'steam-secret-remove', group: 'Actions', icon: 'key', title: 'Remove the Steam identity secret', keywords: 'delete send sold items confirm authenticator', run: () => { removeSecretOpen.value = true; } });
+  if (allowed.value.secret && status.value?.sending) list.push({ id: 'steam-secret', group: 'Actions', icon: 'key', title: status.value.steamSecretKept ? 'Replace the Steam identity secret' : 'Enter the Steam identity secret', keywords: 'send sold items automatic confirm authenticator mafile', run: () => { secretOpen.value = true; } });
   if (allowed.value.settings) list.push({ id: 'settings', group: 'Actions', icon: 'settings', title: 'Bot settings', keywords: 'buy threshold relist steam bar', run: () => { settingsOpen.value = true; } });
   list.push({ id: 'refresh', group: 'Actions', icon: 'refresh', title: 'Refresh now', hint: 'R', run: () => refreshAll() });
   list.push({ id: 'live', group: 'Actions', icon: prefs.live ? 'pause' : 'play', title: prefs.live ? 'Pause live updates' : 'Resume live updates', run: () => { prefs.live = !prefs.live; } });

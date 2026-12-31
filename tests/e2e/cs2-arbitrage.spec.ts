@@ -28,6 +28,15 @@ test.describe('CS2 Arbitrage console', () => {
     await expect(page.getByTestId('kpi-made')).toContainText('+£0.40');
   });
 
+  test('says in plain words what holds buying back', async ({ page }) => {
+    await openCs2(page);
+    const buying = page.getByTestId('cs2x-buying');
+    await expect(buying.getByTestId('limit-buying-off')).toContainText('26 deals worth buying went by in the last 7 days');
+    await expect(buying.getByTestId('limit-slow-resales')).toContainText('6.0× longer than predicted');
+    await expect(buying).toContainText('Last bought 4d ago · up to $11.03 an item now');
+    await expect(page.getByTestId('loop-sweep')).toContainText('every minute');
+  });
+
   test('asks for a Steam login in one click and then says it is waiting for approval', async ({ page }) => {
     const api = await openCs2(page);
     await page.getByTestId('need-action-steam-login').click();
@@ -235,7 +244,7 @@ test.describe('CS2 Arbitrage console', () => {
 
   test('when the bot failed to start the palette does not wait for positions', async ({ page }) => {
     await openCs2(page, { scenario: 'failed' });
-    await expect(page.getByTestId('cs2x-verdict')).toContainText('The bot failed to start.');
+    await expect(page.getByTestId('cs2x-verdict')).toContainText('The bot could not start and is trying again.');
     await page.keyboard.press('Control+K');
     const palette = page.getByTestId('cs2x-palette');
     await palette.getByTestId('palette-input').fill('vitality');

@@ -35,7 +35,7 @@
       <template v-else>
         <!-- ── verdict + figures ── -->
         <div class="cs2x-top">
-          <CS2Verdict :verdict="verdict" :chips="chips" :items="attention" :pending="pending" :can-manage="allowed.manage" :ready="Boolean(status)" @action="runAttention" />
+          <CS2Verdict :verdict="verdict" :chips="chips" :buying="buying" :items="attention" :pending="pending" :can-manage="allowed.manage" :ready="Boolean(status)" @action="runAttention" />
 
           <div class="cs2x-kpis">
             <CS2Kpi label="Bankroll" icon="wallet" :value="bankroll.total != null ? fmtGbp(bankroll.total) : null" :state="bankroll.steamStale ? 'Steam stale' : ''" state-tone="warn" testid="kpi-bankroll">
@@ -216,7 +216,7 @@ import CS2Dialog from '~/components/CS2/Dialog.vue';
 import CS2SettingsDrawer from '~/components/CS2/SettingsDrawer.vue';
 import { useCs2Console } from '~/composables/useCs2Console';
 import {
-  balanceSeries, balanceSummary, cs2Attention, cs2Verdict, fmtAgo, fmtCents, fmtCompactCount, fmtCount, fmtDateTime, fmtGbp, fmtNumber,
+  balanceSeries, balanceSummary, cs2Attention, cs2Buying, cs2Verdict, fmtAgo, fmtCents, fmtCompactCount, fmtCount, fmtDateTime, fmtGbp, fmtNumber,
   fmtRoi, fmtSignedGbp, funnelDays, funnelTotals, isOpenPurchase, lastPurchaseAt, needsYou, openBook, stageMeta, steamExitDisabled, steamExitOff, trackRecord,
   type Cs2Attention, type Cs2Command, type Cs2Purchase, type Cs2StatusPosition,
 } from '~/scripts/cs2Arbitrage';
@@ -261,6 +261,7 @@ const profitCurve = computed(() => {
 // ── verdict ──
 const context = computed(() => ({ status: status.value, statusError: zoneError('status'), analytics: analytics.value, purchases: purchases.value, nowMs: slowNow.value }));
 const verdict = computed(() => cs2Verdict(context.value));
+const buying = computed(() => cs2Buying(status.value, slowNow.value));
 const attention = computed(() => cs2Attention(context.value));
 const steamOff = computed(() => steamExitOff(status.value?.settings));
 const chips = computed(() => {

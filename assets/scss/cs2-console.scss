@@ -261,6 +261,12 @@
   .cs2x-verdict__detail { color: var(--x-ink-2); font-size: 12.5px; }
   .cs2x-verdict__chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
 
+  .cs2x-limits { display: flex; flex-direction: column; gap: 5px; margin-top: 2px; font-size: 12px; }
+  .cs2x-limits ul { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
+  .cs2x-limits li { position: relative; padding-left: 13px; color: var(--x-ink-2); }
+  .cs2x-limits li::before { content: ''; position: absolute; top: 0.55em; left: 1px; width: 5px; height: 5px; border-radius: 50%; background: var(--tone, var(--x-ink-4)); }
+  .cs2x-limits p { margin: 0; color: var(--x-ink-3); }
+
   .cs2x-needs { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
   .cs2x-need {
     display: grid; grid-template-columns: 4px minmax(0, 1fr) auto; align-items: center; gap: 10px;

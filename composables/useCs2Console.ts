@@ -39,6 +39,7 @@ export function useCs2Console() {
     read: access.can('cs2.scans.read'),
     scan: access.can('cs2.scans.run'),
     manage: access.can('cs2.positions.manage'),
+    secret: access.can('cs2.steam.secret'),
     settings: access.can('system.settings.write'),
   }));
 
@@ -171,8 +172,11 @@ export function useCs2Console() {
   }
   const dismiss = (id: number) => { toasts.value = toasts.value.filter((t) => t.id !== id); };
 
+  /** The request helper answers 504 itself when no answer came, so the server may have done it all the same. */
+  const unanswered = (code: number, body: any) => (code === 502 || code === 504) && !body?.error;
+
   /** POST an action; returns the parsed body on success, null (after a toast) on failure. */
-  async function act(key: string, path: string, body: object | null): Promise<any | null> {
+  async function act(key: string, path: string, body: object | null, noAnswer?: string): Promise<any | null> {
     if (pending[key]) return null;
     pending[key] = true;
     try {
@@ -181,12 +185,13 @@ export function useCs2Console() {
       try { parsed = await response.json(); } catch { parsed = null; }
       if (!response.ok) {
         notify(response.status === 404 && !parsed?.error ? 'warn' : 'crit',
-          response.status === 404 && !parsed?.error ? 'This server build does not have that yet — it arrives with the next backend deploy.' : describe(response.status, parsed));
+          response.status === 404 && !parsed?.error ? 'This server build does not have that yet — it arrives with the next backend deploy.'
+            : noAnswer && unanswered(response.status, parsed) ? noAnswer : describe(response.status, parsed));
         return null;
       }
       return parsed ?? {};
     } catch {
-      notify('crit', 'Network error.');
+      notify('crit', noAnswer ?? 'Network error.');
       return null;
     } finally {
       pending[key] = false;
@@ -205,6 +210,38 @@ export function useCs2Console() {
     if (!r) return;
     notify(r.open ? 'info' : 'ok', r.message ?? 'Approve the sign-in request in the Steam app.');
     setTimeout(refreshFast, 3000);
+  }
+
+  /** Hands over the Steam identity secret. The answer goes back to the form, which stays open when it isn't the right one. */
+  async function handOverSecret(secret: string, steamId: string | null): Promise<{ ok: boolean; message: string } | null> {
+    if (pending['steam-secret']) return null;
+    pending['steam-secret'] = true;
+    const noAnswer = { ok: false, message: 'No answer from the server, so it may or may not have been saved. Trying again is safe.' };
+    try {
+      const response = await RequestPOSTFromKliveAPI('/cs2arbitragebot/steam/identity-secret', JSON.stringify({ secret, steamId }), false, true);
+      let parsed: any = null;
+      try { parsed = await response.json(); } catch { parsed = null; }
+      if (response.status === 404 && !parsed?.error) return { ok: false, message: 'This server build does not have that yet — it arrives with the next backend deploy.' };
+      if (unanswered(response.status, parsed)) { refreshFast(); return noAnswer; }
+      if (!response.ok) return { ok: false, message: describe(response.status, parsed) };
+      notify(parsed?.works ? 'ok' : 'warn', parsed?.message ?? 'Saved.');
+      refreshFast();
+      return { ok: true, message: '' };
+    } catch {
+      return noAnswer;
+    } finally {
+      pending['steam-secret'] = false;
+    }
+  }
+
+  /** Destroys the secret on the server. */
+  async function removeSecret(): Promise<boolean> {
+    const r = await act('steam-secret', '/cs2arbitragebot/steam/identity-secret/remove', {},
+      'No answer from the server. If this page still says the secret is kept, remove it again.');
+    refreshFast(); // also when it failed: part of it may be gone
+    if (!r) return false;
+    notify('ok', r.message ?? 'The secret is gone from the server.');
+    return true;
   }
 
   async function recheck(id: string) {
@@ -268,6 +305,6 @@ export function useCs2Console() {
 
   return {
     allowed, accessReady, status, deals, analytics, cycles, plan, balances, busy, pending, toasts, now, prefs, starting, lastLoadedAt,
-    refreshAll, refreshFast, refreshSlow, scanNow, requestSteamLogin, recheck, closePosition, notify, dismiss, zoneError, loaded,
+    refreshAll, refreshFast, refreshSlow, scanNow, requestSteamLogin, handOverSecret, removeSecret, recheck, closePosition, notify, dismiss, zoneError, loaded,
   };
 }

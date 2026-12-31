@@ -38,7 +38,7 @@
         </div>
       </template>
       <template v-else>
-        <div class="cs2x-kv"><span>Relist time vs prediction</span><strong>×{{ fmtNumber(model?.calibration?.RelistTimeMultiplier, 2) }}</strong><em>{{ model?.calibration?.RelistSales ?? 0 }}/{{ model?.calibration?.RelistEpisodes ?? 0 }} sold</em></div>
+        <div class="cs2x-kv"><span>Relist time vs prediction</span><strong>×{{ fmtNumber(model?.calibration?.RelistTimeMultiplier, 2) }}</strong><em>{{ model?.calibration?.RelistSales ?? 0 }}/{{ model?.calibration?.RelistEpisodes ?? 0 }} sold<template v-if="model?.calibration?.RelistsIgnored"> · {{ model.calibration.RelistsIgnored }} left out (taken down)</template></em></div>
         <div class="cs2x-kv"><span>Purchase forecasts vs sale</span><strong>Steam {{ fmtSignedPct(Math.exp(model?.calibration?.SteamForecastBiasLog ?? 0) - 1) }} · CSFloat {{ fmtSignedPct(Math.exp(model?.calibration?.CSFloatForecastBiasLog ?? 0) - 1) }}</strong></div>
         <div class="cs2x-kv"><span>Realised ÷ expected cash</span><strong>{{ model?.calibration?.RealisedVsExpected != null ? fmtPct(model.calibration.RealisedVsExpected) : '—' }}</strong><em>{{ model?.calibration?.CompletedPositions ?? 0 }} finished</em></div>
         <div class="cs2x-kv"><span>Forecast checks within ±1σ</span><strong>{{ model?.market?.coverageWithinOneSigma != null ? fmtPct(model.market.coverageWithinOneSigma) : '—' }}</strong><em>68% is honest · {{ fmtCount(model?.market?.forecastChecks) }} checks</em></div>

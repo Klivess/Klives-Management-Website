@@ -6,6 +6,14 @@
     <div v-if="chips.length" class="cs2x-verdict__chips">
       <span v-for="chip in chips" :key="chip.label" class="cs2x-pill" :data-tone="chip.tone" :title="chip.title">{{ chip.label }}</span>
     </div>
+    <div v-if="buying" class="cs2x-limits" data-testid="cs2x-buying">
+      <h3 class="cs2x-sub">What holds buying back</h3>
+      <ul v-if="buying.limits.length">
+        <li v-for="limit in buying.limits" :key="limit.key" :data-tone="limit.tone" :data-testid="`limit-${limit.key}`">{{ limit.text }}</li>
+      </ul>
+      <p v-else>Nothing. It buys as soon as a good listing shows up.</p>
+      <p class="cs2x-faint">{{ buying.last }}</p>
+    </div>
 
     <div v-if="items.length" class="cs2x-needs" data-testid="cs2x-needs">
       <div v-for="item in items" :key="item.key" class="cs2x-need" :data-tone="item.tone" :data-testid="`need-${item.key}`">
@@ -42,6 +50,7 @@ import type { Cs2Attention } from '~/scripts/cs2Arbitrage';
 const props = defineProps<{
   verdict: { tone: string; word: string; headline: string; detail: string };
   chips: { label: string; tone: string; title?: string }[];
+  buying?: { last: string; limits: { key: string; text: string; tone: string }[] } | null;
   items: Cs2Attention[];
   pending: Record<string, boolean>;
   canManage: boolean;

@@ -108,6 +108,9 @@ export interface Cs2ExitModelStatus {
     RelistTimeMultiplier: number;
     RelistEpisodes: number;
     RelistSales: number;
+    /** Expected sales behind the multiplier, and relists left out because CSFloat had taken them down (absent on older servers). */
+    RelistExposure?: number;
+    RelistsIgnored?: number;
     SteamForecastBiasLog: number;
     CSFloatForecastBiasLog: number;
     ForecastChecks: number;
@@ -416,6 +419,16 @@ export interface Cs2StatusPosition {
 export interface Cs2Budget { Name: string; Limit: number; Remaining: number; ResetUtc?: string; TooManyRequestsCount?: number; RequestsSent?: number; Known?: boolean }
 
 /** `/cs2arbitragebot/status`, loosely: only what the console reads. */
+/** `/status` → `buying`: what holds purchases back, most important first (absent on older servers). */
+export interface Cs2Buying {
+  Limits: { Key: string; Text: string; NeedsKlives: boolean }[];
+  LastPurchaseUtc?: string | null;
+  MostPerItemCents?: number | null;
+  NextMoneyBackUtc?: string | null;
+  TiedUpGbp?: number;
+  Stalled?: boolean;
+}
+
 export interface Cs2Status {
   startupState?: string;
   automationEnabled?: boolean;
@@ -431,6 +444,7 @@ export interface Cs2Status {
   steamSession?: Cs2SteamSession | null;
   inventoryCheck?: { lastCheckUtc?: string | null; lastOkUtc?: string | null } | null;
   exitModel?: Cs2ExitModelStatus | null;
+  buying?: Cs2Buying | null;
   positions?: Cs2StatusPosition[];
   totals?: Record<string, any> | null;
   startupSteps?: { step: string; ms: number }[];
@@ -797,7 +811,11 @@ export function cs2Verdict(ctx: Cs2Context): { tone: Cs2xTone; word: string; hea
       : { tone: 'neutral', word: 'Connecting', headline: 'Reading the bot…', detail: '' };
   }
   const state = String(s.startupState ?? '');
-  if (state.startsWith('failed')) return { tone: 'crit', word: 'Failed', headline: 'The bot failed to start.', detail: state };
+  if (state.startsWith('failed')) {
+    // The bot retries by itself and says so in the state; older servers stayed down until a restart.
+    const retrying = state.includes('trying again');
+    return { tone: 'crit', word: 'Failed', headline: retrying ? 'The bot could not start and is trying again.' : 'The bot failed to start.', detail: state };
+  }
   if (isStarting(s)) return { tone: 'info', word: 'Starting', headline: `Starting up: ${state}.`, detail: 'Scanning and selling begin once every model has loaded (a few minutes after a restart).' };
   if (!s.automationEnabled) return { tone: 'neutral', word: 'Viewer', headline: 'This instance only watches.', detail: 'Scanning, buying and selling run on the server only.' };
   const e = s.engine ?? {};
@@ -820,6 +838,26 @@ export function cs2Verdict(ctx: Cs2Context): { tone: Cs2xTone; word: string; hea
     return { tone: 'ok', word: 'Hunting', headline: 'Hunting. Nothing worth buying yet today.', detail: `Valuing ${rate}; the exit model turned down all ${checked} of today's ${screen} screen passes.` };
   }
   return { tone: 'ok', word: 'Hunting', headline: 'Hunting for underpriced listings.', detail: `Valuing ${rate}; ${screen} passed the quick screen today.` };
+}
+
+/** What holds buying back, in the bot's own words, plus when it last bought (null on a server that does not say). */
+export function cs2Buying(s: Cs2Status | null, nowMs: number): { last: string; limits: { key: string; text: string; tone: Cs2xTone }[] } | null {
+  const b = s?.buying;
+  if (!b || !s?.automationEnabled) return null;
+  const last = isRealDate(b.LastPurchaseUtc) ? `Last bought ${fmtAgo(b.LastPurchaseUtc, nowMs)}` : 'Nothing bought yet';
+  return {
+    last: b.MostPerItemCents ? `${last} · up to $${(b.MostPerItemCents / 100).toFixed(2)} an item now` : last,
+    limits: (b.Limits ?? []).map((l) => ({ key: l.Key, text: l.Text, tone: l.NeedsKlives ? 'warn' : 'info' })),
+  };
+}
+
+/** "every minute", "every 5 min" from the server's "hh:mm:ss". */
+export function fmtEvery(span: unknown, fallback: string): string {
+  const m = /^(\d+):(\d\d):(\d\d)/.exec(String(span ?? ''));
+  if (!m) return fallback;
+  const seconds = Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+  if (!seconds) return fallback;
+  return seconds === 60 ? 'every minute' : seconds < 60 ? `every ${seconds} s` : `every ${Math.round(seconds / 60)} min`;
 }
 
 /** Everything that needs Klives, most urgent first, each with the one action that deals with it. */
@@ -898,7 +936,7 @@ export function engineLoops(s: Cs2Status | null, nowMs: number): Cs2Loop[] {
   return [
     { id: 'feed', label: 'Listing feed', at: e.LastFeedPollUtc, every: typeof e.CurrentFeedIntervalSeconds === 'number' ? `every ${Math.round(e.CurrentFeedIntervalSeconds)} s` : 'continuous',
       tone: fresh(e.LastFeedPollUtc, 2 * 60_000, 5 * 60_000), detail: `${fmtCount(e.FeedPolls)} polls · ${e.FeedCoverageGaps ?? 0} coverage gaps` },
-    { id: 'sweep', label: 'Discount sweeps', at: e.LastSweepUtc, every: 'every 5 min', tone: fresh(e.LastSweepUtc, 12 * 60_000, 30 * 60_000) },
+    { id: 'sweep', label: 'Discount sweeps', at: e.LastSweepUtc, every: fmtEvery(s?.settings?.SweepInterval, 'every 5 min'), tone: fresh(e.LastSweepUtc, 12 * 60_000, 30 * 60_000) },
     { id: 'structural', label: 'Whole-market scan', at: e.LastStructuralScanUtc, every: 'hourly', tone: fresh(e.LastStructuralScanUtc, 90 * 60_000, 3 * 3_600_000), detail: e.LastStructuralSummary ?? undefined },
     { id: 'conversion', label: 'Conversion model', at: e.LastConversionModelUtc ?? s?.conversion?.computedAtUtc, every: 'every 3 h', tone: fresh(e.LastConversionModelUtc ?? s?.conversion?.computedAtUtc, 4 * 3_600_000, 12 * 3_600_000) },
     { id: 'trades', label: 'Trade monitor', at: s?.trades?.lastPollUtc, every: '90 s while trading', tone: s?.trades?.pollRunningSinceUtc ? 'crit' : fresh(s?.trades?.lastPollUtc, 20 * 60_000, 60 * 60_000), detail: s?.trades?.lastError ?? undefined },

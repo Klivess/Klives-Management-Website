@@ -100,11 +100,11 @@ export async function installCs2ApiMock(page: Page, options: { scenario?: Cs2Sce
   });
 
   const status = () => ({
-    startupState: scenario === 'starting' ? 'loading positions and scan history' : scenario === 'failed' ? 'failed to start: the CSFloat key was refused' : 'running',
+    startupState: scenario === 'starting' ? 'loading positions and scan history' : scenario === 'failed' ? 'failed to start (the CSFloat key was refused); trying again in 5 min' : 'running',
     automationEnabled: true,
     startupMs: 49_000_000,
     settings: scenario === 'starting' || scenario === 'failed' ? null : {
-      ScanningEnabled: true, PurchasingEnabled: false, AutoManageRelists: true,
+      ScanningEnabled: true, PurchasingEnabled: false, AutoManageRelists: true, ...(legacy ? {} : { SweepInterval: '00:01:00' }),
       Evaluation: {
         MinimumSteamRoiPercent: 888, MinimumRelistRoiPercent: 9, MinimumProfitPence: 10,
         // As the bot does: re-read from its settings, so a saved switch shows in the next status.
@@ -168,6 +168,13 @@ export async function installCs2ApiMock(page: Page, options: { scenario?: Cs2Sce
     })),
     totals: { TotalEvaluated: 1_164_002, QualifiedOpportunities: 4543, Purchases: 20 },
     ...(legacy ? {} : {
+      buying: scenario === 'starting' || scenario === 'failed' ? null : {
+        Limits: [
+          { Key: 'buying-off', Text: 'Buying is switched off. 26 deals worth buying went by in the last 7 days.', NeedsKlives: true },
+          { Key: 'slow-resales', Text: "The bot's own resales took 6.0× longer than predicted, so it asks for a much bigger discount.", NeedsKlives: false },
+        ],
+        LastPurchaseUtc: iso(-4 * D), MostPerItemCents: 1103, NextMoneyBackUtc: iso(3 * D), TiedUpGbp: 2.31, Stalled: false,
+      },
       startupSteps: [{ step: 'loading settings', ms: 1200 }, { step: 'loading positions and scan history', ms: 221_000 }, { step: 'reading the CSFloat balance', ms: 900 }],
       alerts: [
         { key: 'relist-overdue:buy-stuck', atUtc: iso(-1.5 * H), title: 'CS2 Arbitrage — relist overdue' },
